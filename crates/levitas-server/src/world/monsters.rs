@@ -968,6 +968,8 @@ impl World {
             return;
         }
         let (mut gx, mut gz) = (x, z);
+        // Only one husk of a pack may come riding a camel husk.
+        let mut camel_jockey = false;
         for _ in 0..size {
             gx += self.rng.below(11) as i32 - 5;
             gz += self.rng.below(11) as i32 - 5;
@@ -989,7 +991,10 @@ impl World {
                     kind
                 };
                 let mob = Mob::new(actual_kind, at, &mut self.rng);
-                super::jockeys::spawn_natural(self, mob);
+                let id = super::jockeys::spawn_natural(self, mob);
+                if actual_kind == MobKind::Husk && !camel_jockey {
+                    camel_jockey = super::camel_jockeys::roll(self, id);
+                }
             }
         }
     }

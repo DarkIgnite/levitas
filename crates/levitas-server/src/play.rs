@@ -369,6 +369,7 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
                 id,
                 sneaking: flags & INPUT_SNEAK != 0,
                 forward: flags & INPUT_FORWARD != 0,
+                input: flags,
             }
         }
         serverbound::CLIENT_INFORMATION => match crate::connection::client_settings(&mut r) {

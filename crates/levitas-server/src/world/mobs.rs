@@ -1264,6 +1264,8 @@ pub struct Mob {
     pub leash: Option<super::leads::Leash>,
     /// Set while its lead is stretched: the lead steers it, and its own pathing waits.
     pub leash_pull: bool,
+    /// Whether it holds the leads of other mobs, as its viewers were told (`leads.rs`).
+    pub leash_holder: bool,
     /// Its own walking goals: wandering, fleeing, doors (`ai.rs`).
     pub(super) ai: super::ai::Ai,
     /// Riders, mounts, spawned equipment and traps (see `jockeys.rs`).
@@ -1361,6 +1363,7 @@ impl Mob {
             kin: None,
             leash: None,
             leash_pull: false,
+            leash_holder: false,
             ai: Default::default(),
             jockey: None,
             owner: None,

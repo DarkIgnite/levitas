@@ -19,7 +19,7 @@
 //! - Camel husks are undead camels: they do not burn in sunlight and cannot breed.
 //!   A rabbit's foot heals them (cactus does nothing for them), and once a player has
 //!   used one it is marked persistent. Husk jockeys (a husk and a parched riding a
-//!   camel husk in deserts) are not spawned.
+//!   camel husk) spawn with husks (`camel_jockeys.rs`).
 //! - Saved as vanilla: `LastPoseTick`, negative while sitting.
 
 use levitas_nbt::Compound;
