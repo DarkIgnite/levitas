@@ -494,6 +494,8 @@ pub enum View {
     Lectern(BlockPos),
     /// A loom: banner, dye and pattern item live in the window, with the result.
     Loom(BlockPos),
+    /// The inventory of the horse (donkey, llama, ...) with this entity ID.
+    Horse(i32, click::HorseSlots),
 }
 
 impl View {
@@ -515,6 +517,7 @@ impl View {
             View::CartChest(_, slots) => slots,
             View::Lectern(_) => 1,
             View::Loom(_) => 4,
+            View::Horse(_, h) => 2 + h.chest,
         }
     }
 
@@ -537,7 +540,8 @@ impl View {
             | View::Merchant(_)
             | View::CartChest(..)
             | View::Lectern(_)
-            | View::Loom(_) => Vec::new(),
+            | View::Loom(_)
+            | View::Horse(..) => Vec::new(),
         }
     }
 
@@ -560,6 +564,7 @@ impl View {
             View::Cartography(_) => click::Layout::Cartography,
             View::Beacon(_) => click::Layout::Beacon,
             View::Loom(_) => click::Layout::Loom,
+            View::Horse(_, h) => click::Layout::Horse(h),
         }
     }
 }
@@ -784,6 +789,7 @@ impl World {
                 open.grid[..4].to_vec()
             }
             View::Lectern(_) => Vec::new(),
+            View::Horse(target, _) => super::horse_gear::window_slots(self, target, view),
             View::CartChest(cart, _) => self
                 .carts
                 .get(&cart)
@@ -863,6 +869,9 @@ impl World {
                 open.grid[..4].copy_from_slice(&slots[..4]);
             }
             View::Lectern(_) => {}
+            View::Horse(target, _) => {
+                super::horse_gear::store_window(self, id, target, &slots[..n])
+            }
             View::CartChest(cart, _) => {
                 if let Some(chest) = self.carts.get_mut(&cart).and_then(|c| c.chest.as_mut()) {
                     chest.copy_from_slice(&slots[..n]);
@@ -1362,7 +1371,7 @@ impl World {
                     self.container_opened(open.view, false);
                 }
             }
-            View::Inventory | View::CartChest(..) | View::Lectern(_) => {}
+            View::Inventory | View::CartChest(..) | View::Lectern(_) | View::Horse(..) => {}
         }
         self.return_to_inventory(id, returned);
     }

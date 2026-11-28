@@ -97,6 +97,13 @@ pub fn carpet(mob: &Mob) -> Option<&str> {
     peek(mob).and_then(|l| l.carpet.as_deref())
 }
 
+/// Puts a carpet on llama `id` (or takes it off), returning the packet its viewers
+/// need (the horse inventory screen, `horse_gear.rs`).
+pub fn set_carpet(id: i32, mob: &mut Mob, carpet: Option<&str>) -> Writer {
+    state(mob).carpet = carpet.map(str::to_owned);
+    carpet_packet(id, carpet)
+}
+
 fn is_carpet(item: &str) -> bool {
     levitas_registry::item_has_tag(item, "minecraft:wool_carpets")
 }

@@ -47,6 +47,11 @@ pub struct Horse {
     pub markings: u8,
     /// Ticks an untamed horse has been ridden this time.
     pub ridden_for: u32,
+    /// The horse armour it wears in its body slot (horses and zombie horses; a llama's
+    /// carpet lives in `llamas.rs`). See `horse_gear.rs`.
+    pub armor: Stack,
+    /// The slots of the chest on its back (donkeys, mules, llamas), if it carries one.
+    pub chest: Option<Vec<Stack>>,
 }
 
 /// Whether `kind` is a horse of some kind.
@@ -66,7 +71,7 @@ pub fn is_horse(kind: MobKind) -> bool {
 
 /// Whether it has to be tamed before it lets a rider stay on (camels and skeleton
 /// horses never need it).
-fn needs_taming(kind: MobKind) -> bool {
+pub(super) fn needs_taming(kind: MobKind) -> bool {
     matches!(
         kind,
         MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::ZombieHorse | MobKind::Llama
@@ -74,7 +79,7 @@ fn needs_taming(kind: MobKind) -> bool {
 }
 
 /// Whether it can wear a saddle (llamas wear carpets instead).
-fn takes_saddle(kind: MobKind) -> bool {
+pub(super) fn takes_saddle(kind: MobKind) -> bool {
     is_horse(kind) && kind != MobKind::Llama
 }
 
@@ -109,6 +114,8 @@ pub fn roll(kind: MobKind, rng: &mut Rng) -> Horse {
             _ => 0,
         },
         ridden_for: 0,
+        armor: Stack::EMPTY,
+        chest: None,
     }
 }
 
@@ -235,6 +242,7 @@ pub fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     if horse.rider.is_some() {
         out.push(passengers(id, horse.rider));
     }
+    out.extend(super::horse_gear::spawn_extras(id, mob));
     out
 }
 
@@ -280,9 +288,11 @@ pub fn write_nbt(mob: &Mob, kept: Option<&Compound>, nbt: &mut Compound) {
                 .with("count", 1i32),
         );
     }
-    if !equipment.is_empty() {
-        nbt.insert("equipment", equipment);
-    }
+    super::horse_gear::write_equipment(mob, &mut equipment);
+    // Written even when empty, so that gear taken off is not brought back from the copy
+    // kept of what was loaded.
+    nbt.insert("equipment", equipment);
+    super::horse_gear::write_nbt(mob, nbt);
     let attribute =
         |id: &str, base: f64| Tag::Compound(Compound::new().with("id", id).with("base", base));
     nbt.insert(
@@ -332,6 +342,7 @@ pub fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         .is_some_and(|e| e.get("saddle").is_some())
         // Before 1.21.5 the saddle had its own tag.
         || nbt.get("SaddleItem").is_some();
+    super::horse_gear::read_nbt(mob.kind, horse, nbt);
     for attr in nbt.list("attributes").into_iter().flatten() {
         let Some(a) = attr.as_compound() else {
             continue;
@@ -358,6 +369,10 @@ impl World {
     /// A player uses a horse: feeding it, saddling or unsaddling it, or getting on.
     /// Returns whether the horse took it.
     pub(super) fn use_on_horse(&mut self, id: i32, target: i32, slot: usize, held: &str) -> bool {
+        // Its inventory, armour and chest (`horse_gear.rs`).
+        if super::horse_gear::use_on(self, id, target, slot, held) {
+            return true;
+        }
         let Some(mob) = self.mobs.get(&target) else {
             return false;
         };

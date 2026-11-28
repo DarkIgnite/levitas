@@ -720,6 +720,7 @@ impl World {
             mob.fire_ticks = 0;
         } else if mob.kind.burns_in_daylight()
             && !super::jockeys::wears_helmet(mob)
+            && !super::horse_gear::armored(mob)
             && mob.effect_level(levitas_registry::mob_effect::FIRE_RESISTANCE) == 0
             && !self.weather.is_raining()
         {
