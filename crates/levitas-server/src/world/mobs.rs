@@ -2720,7 +2720,7 @@ impl World {
             let (dx, dz) = (target[0] - mob.pos[0], target[1] - mob.pos[2]);
             let distance = dx.hypot(dz).max(1e-6);
             let mut speed = mob.kind.speed() * if mob.panic > 0 { 2.0 } else { 1.0 };
-            speed *= super::jockeys::speed_factor(mob);
+            speed *= super::jockeys::speed_factor(mob) * super::rabbits::speed_factor(mob);
             let speed_boost = mob.effect_level(levitas_registry::mob_effect::SPEED);
             let slowness = mob.effect_level(levitas_registry::mob_effect::SLOWNESS);
             if speed_boost > 0 || slowness > 0 {

@@ -180,7 +180,8 @@ impl World {
                     if mob.health < mob.max_health() {
                         mob.health = (mob.health + heal).min(mob.max_health());
                         used = true;
-                        let sound = format!("minecraft:entity.{}.ambient", mob.kind.sound());
+                        let sound =
+                            format!("minecraft:entity.{}.ambient", super::kin::sound_name(&mob));
                         self.play_sound_at(&sound, mob.pos, 1.0, 1.0, None);
                     } else if mob.age >= 0 {
                         // Fed at full health it falls in love instead.

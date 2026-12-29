@@ -11,7 +11,8 @@
 //! - `RabbitType` 99 is the killer bunny: it is named "The Killer Bunny", has 8 armor,
 //!   hunts survival players within 16 blocks (wolves when there is no player, and on
 //!   Peaceful only wolves), and bites for 8 on Normal (5 on Easy, 12 on Hard). It does
-//!   not flee players as other rabbits do.
+//!   not flee players as other rabbits do, and is faster; hit, it runs off for a moment
+//!   and then comes back.
 //! - A rabbit named Toast looks like Toast: the client draws that from its name alone.
 //! - With `mob_griefing` on and `MoreCarrotTicks` at 0, a rabbit seeks out a fully grown
 //!   carrot crop within 16 blocks and eats from it: the crop loses a growth stage, and goes when
@@ -96,6 +97,15 @@ pub fn is_killer(mob: &Mob) -> bool {
     mob.kind == MobKind::Rabbit && mob.variant == KILLER
 }
 
+/// How much faster than other rabbits this one is: the killer bunny on the hunt is.
+pub fn speed_factor(mob: &Mob) -> f64 {
+    if is_killer(mob) && mob.panic == 0 {
+        1.4
+    } else {
+        1.0
+    }
+}
+
 fn in_biome_tag(biome: &str, tag: &str) -> bool {
     let Some(id) = SyncedRegistry::get("minecraft:worldgen/biome").and_then(|r| r.id_of(biome))
     else {
@@ -157,7 +167,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         s.more_carrot_ticks -= w.rng.below(3) as i32;
         s.more_carrot_ticks = s.more_carrot_ticks.max(0);
     }
-    if is_killer(mob) && hunt(w, id, mob) {
+    if is_killer(mob) && mob.panic == 0 && hunt(w, id, mob) {
         return false;
     }
     raid_carrots(w, id, mob);
@@ -443,6 +453,12 @@ mod tests {
         tick(&mut w, 1, &mut bunny);
         assert!(bunny.target.is_some(), "hunting");
         assert!(w.players[&alice].health < before, "bitten");
+        assert!(speed_factor(&bunny) > 1.0);
+        let bitten = w.players[&alice].health;
+        bunny.panic = 10;
+        bunny.attack_cooldown = 0;
+        tick(&mut w, 1, &mut bunny);
+        assert_eq!(w.players[&alice].health, bitten, "runs off when hit");
         let hit = damage_taken(&mut w, 1, &mut bunny, 10.0, "minecraft:player_attack", None);
         assert!(hit < 10.0 && hit > 0.0);
         let mut plain = Mob::new(MobKind::Rabbit, [3.5, -60.0, 3.5], &mut w.rng);
