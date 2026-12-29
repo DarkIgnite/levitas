@@ -193,7 +193,7 @@ fn default_weapon(mob: &Mob) -> Option<&'static str> {
         MobKind::Pillager => Some("minecraft:crossbow"),
         MobKind::Vindicator => Some("minecraft:iron_axe"),
         k if k.family() == MobKind::Skeleton => Some("minecraft:bow"),
-        _ => super::piglins::weapon(mob),
+        _ => super::piglins::default_weapon(mob),
     }
 }
 
@@ -687,30 +687,43 @@ fn better(kind: MobKind, slot: usize, new: Stack, old: Stack) -> bool {
     }
 }
 
-/// What a piglin takes besides the gold it admires: armour, gold before anything else,
-/// and golden weapons, but a crossbow only for a crossbow.
+fn golden(stack: Stack) -> bool {
+    ItemInfo::get(stack.item)
+        .is_some_and(|i| !stack.is_empty() && i.name.starts_with("minecraft:golden_"))
+}
+
+/// What a piglin puts on at once: better armour, but none over gold, and a better
+/// crossbow for its crossbow. Gold it inspects first (`piglin_puts_on`).
 fn piglin_wants(mob: &Mob, stack: Stack, name: &str) -> Option<usize> {
-    let gold = |s: Stack| {
-        ItemInfo::get(s.item).is_some_and(|i| !s.is_empty() && i.name.contains("golden_"))
-    };
+    if levitas_registry::item_has_tag(name, "minecraft:piglin_loved") {
+        return None;
+    }
     let slot = slot_for(stack);
     let old = get(mob, slot);
-    if slot == MAIN_HAND {
-        let crossbow = name == "minecraft:crossbow";
-        let weapon = crossbow || (gold(stack) && is_gear(stack));
-        let holds_crossbow = mob.variant == super::piglins::CROSSBOW;
-        if !weapon || crossbow != holds_crossbow {
-            return None;
-        }
-    } else if slot == OFF_HAND || !is_gear(stack) {
+    let fits = if slot == MAIN_HAND {
+        name == "minecraft:crossbow" && mob.variant == super::piglins::CROSSBOW
+    } else {
+        slot != OFF_HAND && is_gear(stack) && !golden(old)
+    };
+    (fits && better(mob.kind, slot, stack, old)).then_some(slot)
+}
+
+/// Where a piglin puts the gold it has just inspected: armour over anything not gold or
+/// worse, a sword or spear in place of a crossbow or a weapon that is not gold.
+pub(super) fn piglin_puts_on(mob: &Mob, stack: Stack) -> Option<usize> {
+    let name = ItemInfo::get(stack.item)?.name;
+    let slot = slot_for(stack);
+    let old = get(mob, slot);
+    if !golden(stack) || old.enchants.level_of("minecraft:binding_curse") > 0 {
         return None;
-    } else if !old.is_empty()
-        && gold(stack) != gold(old)
-        && old.enchants.level_of("minecraft:binding_curse") == 0
-    {
-        return gold(stack).then_some(slot);
     }
-    better(mob.kind, slot, stack, old).then_some(slot)
+    let fits = match slot {
+        MAIN_HAND => matches!(name, "minecraft:golden_sword" | "minecraft:golden_spear"),
+        OFF_HAND => false,
+        _ => is_gear(stack),
+    };
+    (fits && (!golden(old) || (slot != MAIN_HAND && better(mob.kind, slot, stack, old))))
+        .then_some(slot)
 }
 
 /// Where the dropped `stack` would go on the mob, if it wants it.
@@ -1065,8 +1078,14 @@ mod tests {
             tick(w, id, p);
         };
         take(&mut w, &mut p, "minecraft:iron_helmet");
+        assert_eq!(name(get(&p, HEAD)), "minecraft:iron_helmet", "at once");
+        // Gold is inspected first (`piglins.rs`), then goes over anything else.
+        let gold = item("minecraft:golden_helmet").unwrap();
         take(&mut w, &mut p, "minecraft:golden_helmet");
-        assert_eq!(name(get(&p, HEAD)), "minecraft:golden_helmet");
+        assert_eq!(name(get(&p, HEAD)), "minecraft:iron_helmet");
+        assert_eq!(piglin_puts_on(&p, gold), Some(HEAD));
+        set(&mut p, HEAD, gold);
+        assert_eq!(piglin_puts_on(&p, gold), None, "no better than its own");
         take(&mut w, &mut p, "minecraft:diamond_helmet");
         assert_eq!(name(get(&p, HEAD)), "minecraft:golden_helmet", "gold first");
         take(&mut w, &mut p, "minecraft:diamond_sword");
@@ -1080,11 +1099,11 @@ mod tests {
         assert!(zv.gear.is_none());
         let left: Vec<&str> = w.items.values().map(|i| name(i.stack())).collect();
         assert_eq!(left, ["minecraft:diamond"]);
-        // A golden spear is as dear to them as a crossbow, and not given up for a sword.
-        take(&mut w, &mut p, "minecraft:golden_spear");
-        assert_eq!(name(get(&p, MAIN_HAND)), "minecraft:golden_spear");
-        take(&mut w, &mut p, "minecraft:golden_sword");
-        assert_eq!(name(get(&p, MAIN_HAND)), "minecraft:golden_spear");
+        // A golden sword takes the place of a crossbow, not of another golden weapon.
+        let sword = item("minecraft:golden_sword").unwrap();
+        assert_eq!(piglin_puts_on(&p, sword), None);
+        set(&mut p, MAIN_HAND, item("minecraft:crossbow").unwrap());
+        assert_eq!(piglin_puts_on(&p, sword), Some(MAIN_HAND));
         w.items.clear();
         // A skeleton with a sword hits harder than with bare hands.
         let mut s = Mob::new(MobKind::Skeleton, [0.5, -60.0, 0.5], &mut w.rng);

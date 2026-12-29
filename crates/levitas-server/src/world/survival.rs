@@ -249,11 +249,11 @@ impl World {
         if !rule.is_empty() && !crate::rules::bool(rule) {
             return false;
         }
-        if let Some(attacker) = source.filter(|s| self.mobs.contains_key(s)) {
+        if let Some(attacker) = source.filter(|&s| self.known_mob(s).is_some()) {
             self.rally_wolves(id, attacker);
         }
         // Monsters hit harder or softer with the difficulty.
-        let by_mob = source.is_some_and(|s| self.mobs.contains_key(&s))
+        let by_mob = source.is_some_and(|s| self.known_mob(s).is_some())
             || matches!(kind, Damage::Explosion("Creeper"));
         let amount = if by_mob {
             match crate::rules::difficulty() {
@@ -277,7 +277,7 @@ impl World {
         }
         let now = self.tick;
         let hurt_by = source
-            .and_then(|s| self.mobs.get(&s))
+            .and_then(|s| self.known_mob(s))
             .map(|m| m.kind.entity_type());
         let Some(p) = self.players.get_mut(&id) else {
             return false;
@@ -396,6 +396,9 @@ impl World {
             };
             if self.mobs.contains_key(&attacker) {
                 self.hit_mob(attacker, damage, Some(id), [0.0, 0.0], "minecraft:thorns");
+            } else if self.known_mob(attacker).is_some() {
+                self.retaliations
+                    .push(super::mobs::Retaliation::Thorns(attacker, damage, id));
             } else if attacker != id && self.players.contains_key(&attacker) {
                 self.damage_from(attacker, damage, Damage::Magic, None);
             }

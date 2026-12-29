@@ -638,22 +638,19 @@ fn chase(w: &mut World, id: i32, mob: &mut Mob, kind: Gene, pid: i32) -> bool {
         return true;
     }
     mob.attack_cooldown = ATTACK_COOLDOWN;
-    let damage = attack_damage(kind, difficulty);
+    let damage = attack_damage(kind);
     w.damage_from(pid, damage, Damage::Mob("Panda"), Some(id));
     w.play_sound_at("minecraft:entity.panda.bite", mob.pos, 1.0, 1.0, None);
     // Only an aggressive panda keeps fighting after its first bite.
     kind == Gene::Aggressive
 }
 
-/// A panda's bite: aggressive ones bite far harder.
-pub fn attack_damage(kind: Gene, difficulty: crate::rules::Difficulty) -> f32 {
-    use crate::rules::Difficulty;
-    match (kind == Gene::Aggressive, difficulty) {
-        (true, Difficulty::Easy) => 4.0,
-        (true, Difficulty::Hard) => 9.0,
-        (true, _) => 6.0,
-        (false, Difficulty::Hard) => 3.0,
-        (false, _) => 2.0,
+/// A panda's bite on Normal: aggressive ones bite far harder.
+pub fn attack_damage(kind: Gene) -> f32 {
+    if kind == Gene::Aggressive {
+        6.0
+    } else {
+        2.0
     }
 }
 

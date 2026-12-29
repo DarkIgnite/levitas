@@ -130,6 +130,9 @@ impl World {
         if let Some(m) = self.mobs.get_mut(&attacker) {
             let v = push(m.pos);
             m.push(v);
+        } else if let Some(m) = self.known_mob(attacker) {
+            self.retaliations
+                .push(super::mobs::Retaliation::Push(attacker, push(m.pos)));
         } else if let Some(from) = self.players.get(&attacker).map(|p| p.pos) {
             if attacker != id {
                 self.push_player(attacker, push(from));
@@ -144,7 +147,7 @@ impl World {
             let axe = ItemInfo::get(held.item).is_some_and(|i| i.name.ends_with("_axe"));
             return Some((p.pos, axe));
         }
-        self.mobs.get(&source).map(|m| (m.pos, false))
+        self.known_mob(source).map(|m| (m.pos, false))
     }
 }
 
@@ -270,5 +273,76 @@ mod tests {
         let after = w.players[&alice].pos;
         assert!(before != after);
         assert!((after[0] - before[0]).abs() <= 8.0 && (after[2] - before[2]).abs() <= 8.0);
+    }
+
+    /// A mob is out of `World::mobs` during its own turn; its blows still count as its.
+    #[test]
+    fn blows_from_a_mobs_own_turn_are_known_as_its() {
+        let dir = std::env::temp_dir().join(format!("levitas-turn-{}", std::process::id()));
+        let (mut w, _) = World::new(
+            dir,
+            NewWorld {
+                kind: WorldKind::Flat,
+                seed: Some(0),
+            },
+        );
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                w.chunk(cx, cz);
+            }
+        }
+        w.day_time = 18_000;
+        let alice = player(&mut w, "Alice", [0.5, -60.0, 0.5]);
+        let uuid = w.players[&alice].profile.uuid;
+        let mob = |w: &mut World, kind, at: [f64; 3]| {
+            let id = next_entity_id();
+            let mut m = super::super::mobs::Mob::new(kind, at, &mut w.rng);
+            m.age = 0;
+            w.mobs.insert(id, m);
+            id
+        };
+        let zombie = mob(
+            &mut w,
+            super::super::mobs::MobKind::Zombie,
+            [0.5, -60.0, 1.7],
+        );
+        let wolf = mob(
+            &mut w,
+            super::super::mobs::MobKind::Wolf,
+            [-6.5, -60.0, -6.5],
+        );
+        w.mobs.get_mut(&wolf).unwrap().owner = Some(uuid);
+        let turns = |w: &mut World, done: &dyn Fn(&World) -> bool| {
+            for _ in 0..200 {
+                w.tick += 1;
+                w.tick_mobs();
+                if done(w) {
+                    return true;
+                }
+            }
+            false
+        };
+
+        // It connects: harder on Hard, the player's wolf takes note, and so do the stats.
+        crate::rules::set_difficulty(crate::rules::Difficulty::Hard);
+        assert!(turns(&mut w, &|w| w.players[&alice].last_damage > 0.0));
+        crate::rules::set_difficulty(crate::rules::Difficulty::Normal);
+        assert_eq!(w.players[&alice].last_damage, 4.5);
+        assert!(w.players[&alice].hurt_by.is_some());
+        assert_eq!(w.mobs[&wolf].prey, Some(zombie));
+
+        // Against a raised shield it does nothing but push the zombie away.
+        w.mobs.remove(&wolf);
+        let p = w.players.get_mut(&alice).unwrap();
+        p.inventory.slots[OFFHAND] = item("shield");
+        p.hurt_ticks = 0;
+        let health = p.health;
+        w.mobs.get_mut(&zombie).unwrap().pos = [0.5, -60.0, 1.7];
+        assert!(w.raise_shield(alice, 1));
+        w.tick += RAISE_TICKS;
+        assert!(turns(&mut w, &|w| {
+            w.mobs[&zombie].knockback != [0.0; 2]
+        }));
+        assert_eq!(w.players[&alice].health, health);
     }
 }

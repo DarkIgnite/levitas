@@ -1186,7 +1186,7 @@ pub struct Mob {
     /// worked out again.
     pub path: Vec<BlockPos>,
     pub path_ticks: u32,
-    blocked: bool,
+    pub(super) blocked: bool,
     ambient: i32,
     /// Sheep: wool colour (0-15) and whether sheared.
     pub color: u8,
@@ -1279,6 +1279,35 @@ pub struct Mob {
     pub gear: Option<Box<super::equipment::Equipment>>,
     /// A zombie drowning or a skeleton freezing into another kind (`conversions.rs`).
     pub(super) conversion: super::conversions::Conversion,
+}
+
+/// What others need to know of a mob during its own turn.
+#[derive(Clone, Copy)]
+pub struct Acting {
+    pub id: i32,
+    pub kind: MobKind,
+    pub pos: [f64; 3],
+    pub alive: bool,
+    pub owner: Option<u128>,
+}
+
+impl Acting {
+    pub fn new(id: i32, mob: &Mob) -> Self {
+        Self {
+            id,
+            kind: mob.kind,
+            pos: mob.pos,
+            alive: mob.alive(),
+            owner: mob.owner,
+        }
+    }
+}
+
+/// What a mob gets back for hitting a player: a shield's push, or thorns (their damage
+/// and the player).
+pub enum Retaliation {
+    Push(i32, [f64; 3]),
+    Thorns(i32, f32, i32),
 }
 
 impl Mob {
@@ -1532,6 +1561,7 @@ impl Mob {
         }
         packets.extend(super::horses::spawn_extras(id, self));
         packets.extend(super::shulkers::spawn_extras(id, self));
+        packets.extend(super::piglins::spawn_extras(id, self));
         packets.extend(super::critters::spawn_extras(id, self));
         packets.extend(super::kin::spawn_extras(id, self));
         packets.extend(super::leads::spawn_extras(id, self));
@@ -1557,7 +1587,8 @@ impl Mob {
         if self.effect_level(levitas_registry::mob_effect::INVISIBILITY) > 0 {
             packets.push(invisible_data(id, true));
         }
-        if self.age < 0 {
+        // A piglin's baby flag sits elsewhere (`piglins::spawn_extras`).
+        if self.age < 0 && self.kind != MobKind::Piglin {
             packets.push(super::breeding::baby_data(id, true));
         }
         if self.kind.family() == MobKind::MagmaCube {
@@ -1642,6 +1673,7 @@ impl Mob {
             MobKind::Shulker => {
                 nbt.insert("AttachFace", self.variant as i8);
                 nbt.insert("Peek", self.charge as i8);
+                nbt.insert("Color", super::shulkers::color(self) as i8);
             }
             MobKind::Wolf | MobKind::Cat => {
                 let name = if self.kind == MobKind::Cat {
@@ -1705,6 +1737,7 @@ impl Mob {
         super::jockeys::write_nbt(self, &mut nbt);
         super::equipment::write_nbt(self, &mut nbt);
         super::conversions::write_nbt(self, &mut nbt);
+        super::piglins::write_nbt(self, &mut nbt);
         if let (MobKind::Parrot, Some(owner)) = (self.kind, self.owner) {
             let owner = [
                 (owner >> 96) as i32,
@@ -1729,7 +1762,7 @@ impl Mob {
         Mob::from_nbt(nbt, rng)
     }
 
-    fn from_nbt(nbt: &Compound, rng: &mut Rng) -> Option<Mob> {
+    pub(super) fn from_nbt(nbt: &Compound, rng: &mut Rng) -> Option<Mob> {
         let kind = MobKind::from_name(nbt.str("id")?)?;
         let pos: Vec<f64> = nbt.list("Pos")?.iter().filter_map(Tag::as_f64).collect();
         let &[x, y, z] = &pos[..] else {
@@ -1758,6 +1791,8 @@ impl Mob {
             MobKind::Mooshroom => Some(u8::from(nbt.str("Type") == Some("brown"))),
             MobKind::Shulker => {
                 mob.charge = nbt.int("Peek").unwrap_or(0).clamp(0, 100) as i32;
+                let color = nbt.int("Color").unwrap_or(16).clamp(0, 16);
+                super::shulkers::set_color(&mut mob, color as u8);
                 nbt.int("AttachFace").map(|f| f.clamp(0, 5) as u8)
             }
             _ => None,
@@ -1832,6 +1867,7 @@ impl Mob {
         super::jockeys::read_nbt(&mut mob, nbt);
         super::equipment::read_nbt(&mut mob, nbt);
         super::conversions::read_nbt(&mut mob, nbt);
+        super::piglins::read_nbt(&mut mob, nbt);
         if mob.horse.is_some() {
             mob.health = nbt
                 .get("Health")
@@ -2184,6 +2220,7 @@ impl World {
         super::cats::list_scarers(self);
         let ids: Vec<i32> = self.mobs.keys().copied().collect();
         for id in ids {
+            self.end_turn();
             let Some(mut mob) = self.mobs.remove(&id) else {
                 continue;
             };
@@ -2222,6 +2259,7 @@ impl World {
                 self.mobs.insert(id, mob);
                 continue;
             }
+            self.acting = Some(Acting::new(id, &mob));
             self.think(&mut mob);
             if mob.kind == MobKind::Villager {
                 self.tick_villager(id, &mut mob);
@@ -2307,13 +2345,13 @@ impl World {
             self.elder_guardian_curse(&mob);
             if mob.kind == MobKind::IronGolem {
                 self.tick_golem(id, &mut mob);
-            } else if !mob.kind.is_monster() {
+            } else if !mob.kind.is_monster() || mob.kind == MobKind::Hoglin {
                 self.tick_breeding(id, &mut mob);
             }
             if matches!(mob.kind, MobKind::Wolf | MobKind::Cat | MobKind::Ocelot) {
                 self.tick_wolf(id, &mut mob);
             }
-            let admiring = super::piglins::is_piglin(mob.kind) && self.tick_piglin(id, &mut mob);
+            let admiring = super::piglins::nether_kin(mob.kind) && self.tick_piglin(id, &mut mob);
             if matches!(
                 mob.kind,
                 MobKind::Piglin | MobKind::PiglinBrute | MobKind::Hoglin
@@ -2368,13 +2406,43 @@ impl World {
                 self.fly_mob(&mut mob);
             } else {
                 self.step(&mut mob);
+                super::spiders::after_step(self, id, &mut mob);
             }
             self.burn_in_daylight(id, &mut mob);
             self.animal_chores(id, &mut mob);
             self.mobs.insert(id, mob);
         }
+        self.end_turn();
         super::foxes::defend_all(self);
         self.track_mobs();
+    }
+
+    /// The acting mob is back in `mobs` (if it still exists): it gets what its blows
+    /// earned it.
+    pub(super) fn end_turn(&mut self) {
+        self.acting = None;
+        for r in std::mem::take(&mut self.retaliations) {
+            match r {
+                Retaliation::Push(id, push) => {
+                    if let Some(m) = self.mobs.get_mut(&id) {
+                        m.push(push);
+                    }
+                }
+                Retaliation::Thorns(id, damage, by) => {
+                    if self.mobs.contains_key(&id) {
+                        self.hit_mob(id, damage, Some(by), [0.0, 0.0], "minecraft:thorns");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Who mob `id` is, even while it has its turn.
+    pub(super) fn known_mob(&self, id: i32) -> Option<Acting> {
+        self.mobs
+            .get(&id)
+            .map(|m| Acting::new(id, m))
+            .or(self.acting.filter(|a| a.id == id))
     }
 
     /// A mob in a vehicle goes where it goes. Returns whether it is riding.
@@ -3123,7 +3191,8 @@ impl World {
         let absorbed = past < dealt;
         mob.health -= past;
         if mob.health > 0.0 {
-            self.shulker_hurt(&mut mob);
+            self.shulker_hurt(target, &mut mob, damage_type);
+            self.piglin_hurt(target, &mut mob, by_player.is_some());
         }
         super::kin::hurt(self, target, &mut mob, by_player);
         let anger_piglins = by_player.filter(|_| mob.kind == MobKind::ZombifiedPiglin);
@@ -3289,6 +3358,7 @@ impl World {
         if mob.kind == MobKind::Fox {
             super::foxes::killed(self, mob);
         }
+        super::piglins::killed(self, id, mob, by_player);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {

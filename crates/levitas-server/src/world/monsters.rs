@@ -191,8 +191,8 @@ impl World {
             return false;
         };
         mob.head_yaw = yaw_towards(mob.pos, target);
-        if mob.kind.family() == MobKind::Spider || super::jockeys::mount_of(mob).is_some() {
-            // Spiders climb over whatever is in the way; a rider's mount finds the way.
+        if super::jockeys::mount_of(mob).is_some() {
+            // A rider's mount finds the way (spiders' paths go up walls, `spiders.rs`).
             mob.target = Some(([target[0], target[2]], 20));
         } else if mob.kind.family() == MobKind::MagmaCube || mob.kind.flies() {
             // Magma cubes hop towards their prey, ghasts and blazes fly.
@@ -238,8 +238,8 @@ impl World {
             self.shoot_at(id, mob, target, distance);
             return false;
         }
-        let crossbow_piglin =
-            mob.kind == MobKind::Piglin && mob.variant == super::piglins::CROSSBOW;
+        let crossbow_piglin = mob.kind == MobKind::Piglin
+            && super::piglins::weapon(mob) == Some("minecraft:crossbow");
         if mob.kind == MobKind::Pillager || crossbow_piglin {
             if mob.attack_cooldown == 0 && distance <= 16.0 {
                 self.shoot_at(id, mob, target, distance);
@@ -545,7 +545,7 @@ impl World {
     }
 
     /// A skeleton keeps its distance and shoots when it can see its target.
-    fn shoot_at(&mut self, id: i32, mob: &mut Mob, target: [f64; 3], distance: f64) {
+    pub(super) fn shoot_at(&mut self, id: i32, mob: &mut Mob, target: [f64; 3], distance: f64) {
         if distance <= SKELETON_KEEP_DISTANCE {
             mob.target = None; // stand and shoot
             mob.yaw = mob.head_yaw;

@@ -218,14 +218,7 @@ fn hunt(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         mob.attack_cooldown = BITE_COOLDOWN;
         w.play_sound_at("minecraft:entity.rabbit.attack", mob.pos, 1.0, 1.0, None);
         if is_player {
-            // The bunny is out of `World::mobs` on its turn, so the difficulty is
-            // applied here.
-            let damage = match difficulty {
-                Difficulty::Easy => 5.0,
-                Difficulty::Hard => 12.0,
-                _ => 8.0,
-            };
-            w.damage_from(prey, damage, Damage::Mob("Rabbit"), Some(id));
+            w.damage_from(prey, 8.0, Damage::Mob("Rabbit"), Some(id));
         } else {
             w.hit_mob(prey, 8.0, None, [0.0, 0.0], "minecraft:mob_attack");
         }

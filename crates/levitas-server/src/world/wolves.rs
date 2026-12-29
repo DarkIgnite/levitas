@@ -974,12 +974,12 @@ impl World {
         let Some(uuid) = self.players.get(&owner).map(|p| p.profile.uuid) else {
             return;
         };
-        let Some(foe) = self.mobs.get(&enemy) else {
+        let Some(foe) = self.known_mob(enemy) else {
             return;
         };
         // Wolves leave the owner's own pets alone, and keep away from creepers and
         // ghasts as vanilla's do.
-        if !foe.alive()
+        if !foe.alive
             || foe.owner == Some(uuid)
             || matches!(foe.kind, MobKind::Creeper | MobKind::Ghast)
         {

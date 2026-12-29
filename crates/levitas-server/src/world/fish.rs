@@ -336,14 +336,14 @@ fn puff(w: &mut World, id: i32, mob: &mut Mob) {
         w.play_sound_at(sound, mob.pos, 1.0, 1.0, None);
         w.send_to_viewers(mob, data(id, DATA_PUFF_STATE, i32::from(now)));
     }
-    if now > 0 && threat && state(mob).sting_cooldown == 0 && sting(w, mob, now, mob_near) {
+    if now > 0 && threat && state(mob).sting_cooldown == 0 && sting(w, id, mob, now, mob_near) {
         state(mob).sting_cooldown = STING_COOLDOWN;
     }
 }
 
 /// A puffed pufferfish stings what touches it, mobs only if some are near. Returns
 /// whether it stung anything.
-fn sting(w: &mut World, mob: &Mob, puff: u8, mob_near: bool) -> bool {
+fn sting(w: &mut World, id: i32, mob: &Mob, puff: u8, mob_near: bool) -> bool {
     let half = mob.size().0 / 2.0;
     let touches = |pos: [f64; 3], width: f64, height: f64| {
         (pos[0] - mob.pos[0]).abs() < half + width / 2.0
@@ -359,14 +359,7 @@ fn sting(w: &mut World, mob: &Mob, puff: u8, mob_near: bool) -> bool {
     let difficulty = crate::rules::difficulty();
     let mut stung = false;
     if difficulty != Difficulty::Peaceful {
-        // The fish is out of `World::mobs` on its turn, so the difficulty is applied here.
-        let damage = match (puff, difficulty) {
-            (1, Difficulty::Hard) => 3.0,
-            (1, _) => 2.0,
-            (_, Difficulty::Easy) => 2.5,
-            (_, Difficulty::Hard) => 4.5,
-            _ => 3.0,
-        };
+        let damage = if puff == 1 { 2.0 } else { 3.0 };
         // Players are stung from a little further than mobs.
         let victims: Vec<i32> = w
             .players
@@ -375,7 +368,7 @@ fn sting(w: &mut World, mob: &Mob, puff: u8, mob_near: bool) -> bool {
             .map(|(&pid, _)| pid)
             .collect();
         for pid in victims {
-            if w.damage_from(pid, damage, Damage::Mob("Pufferfish"), None) {
+            if w.damage_from(pid, damage, Damage::Mob("Pufferfish"), Some(id)) {
                 w.add_effect(pid, poison);
             }
             stung = true;

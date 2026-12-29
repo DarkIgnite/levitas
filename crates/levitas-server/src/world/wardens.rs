@@ -110,7 +110,7 @@ const DARKNESS_RANGE: f64 = 20.0;
 const DARKNESS_TICKS: i32 = 260;
 /// Melee: 1.8 seconds between blows.
 const MELEE_COOLDOWN: u32 = 36;
-const MELEE_DAMAGE: [f32; 3] = [16.0, 30.0, 45.0];
+const MELEE_DAMAGE: f32 = 30.0;
 const MELEE_PUSH: f64 = 0.4;
 /// Sonic boom: charging, the whole attack, the wait since the last attack and since the
 /// target was found, range, damage by difficulty and the push it gives.
@@ -119,7 +119,7 @@ const BOOM_TOTAL: u32 = 60;
 const BOOM_IDLE: u32 = 100;
 const BOOM_CHASE: u32 = 200;
 const BOOM_RANGE: (f64, f64) = (14.0, 20.0);
-const BOOM_DAMAGE: [f32; 3] = [6.0, 10.0, 15.0];
+const BOOM_DAMAGE: f32 = 10.0;
 const BOOM_PUSH: (f64, f64) = (1.5, 0.5);
 /// A player hitting it from this close is hunted without a roar.
 const NO_ROAR_RANGE: f64 = 5.0;
@@ -435,21 +435,6 @@ fn feet(pos: [f64; 3]) -> BlockPos {
         (pos[1] + 0.01).floor() as i32,
         pos[2].floor() as i32,
     )
-}
-
-/// A hit from `table` (Easy, Normal, Hard) on `who`: players take it by difficulty
-/// (a warden is ticked outside the mob table, so `damage_from` does not scale it), mobs
-/// always the Normal one.
-fn by_difficulty(table: [f32; 3], who: Who) -> f32 {
-    if matches!(who, Who::Mob(_)) {
-        return table[1];
-    }
-    match crate::rules::difficulty() {
-        Difficulty::Peaceful => 0.0,
-        Difficulty::Easy => table[0],
-        Difficulty::Normal => table[1],
-        Difficulty::Hard => table[2],
-    }
 }
 
 /// Players a warden notices and hunts: survival and adventure ones.
@@ -944,7 +929,7 @@ impl World {
     }
 
     fn warden_strike(&mut self, id: i32, mob: &Mob, who: Who, at: [f64; 3]) {
-        let damage = by_difficulty(MELEE_DAMAGE, who);
+        let damage = MELEE_DAMAGE;
         self.send_to_viewers(mob, entity_event(id, EVENT_ATTACK));
         self.play_sound_at(
             "minecraft:entity.warden.attack_impact",
@@ -996,7 +981,7 @@ impl World {
             1.0,
             None,
         );
-        let damage = by_difficulty(BOOM_DAMAGE, who);
+        let damage = BOOM_DAMAGE;
         let dir = [d[0] / length, d[1] / length, d[2] / length];
         match who {
             Who::Player(pid) => {
@@ -2013,7 +1998,7 @@ mod tests {
         }
         assert!(charged);
         let hurt = full - w.players[&alice].health;
-        let expected = by_difficulty(BOOM_DAMAGE, Who::Player(alice));
+        let expected = BOOM_DAMAGE;
         assert!((hurt - expected).abs() < 1e-3, "{hurt} vs {expected}");
         assert_eq!(state(&mob).attack_cooldown, BOOM_TOTAL - BOOM_CHARGE);
         assert!(!in_boom_range([0.0; 3], [15.0, 0.0, 0.0]));

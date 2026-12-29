@@ -123,15 +123,8 @@ fn block_at(pos: [f64; 3]) -> BlockPos {
     )
 }
 
-/// A dolphin's bite on the current difficulty (none on Peaceful).
-fn bite() -> f32 {
-    match crate::rules::difficulty() {
-        Difficulty::Peaceful => 0.0,
-        Difficulty::Easy => 2.5,
-        Difficulty::Normal => 3.0,
-        Difficulty::Hard => 4.5,
-    }
-}
+/// A dolphin's bite on Normal.
+const BITE: f32 = 3.0;
 
 pub(super) fn spawned(w: &mut World, mob: &mut Mob, _biome: &str) {
     if mob.age == 0 && w.rng.below(10) == 0 {
@@ -266,7 +259,9 @@ fn chase(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         .filter(|p| p.alive && p.mode != GAME_MODE_CREATIVE && p.mode != GAME_MODE_SPECTATOR)
         .map(|p| p.pos)
         .filter(|&at| distance(at, mob.pos) <= CHASE_RANGE);
-    let Some(at) = prey.filter(|_| mob.age >= 0 && bite() > 0.0) else {
+    let Some(at) =
+        prey.filter(|_| mob.age >= 0 && crate::rules::difficulty() != Difficulty::Peaceful)
+    else {
         mob.hunting = None;
         return false;
     };
@@ -274,7 +269,7 @@ fn chase(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     mob.fly_goal = Some([at[0], at[1] + 0.5, at[2]]);
     if mob.attack_cooldown == 0 && distance(at, mob.pos) <= REACH {
         mob.attack_cooldown = ATTACK_COOLDOWN;
-        if w.damage_from(pid, bite(), Damage::Mob("Dolphin"), Some(id)) {
+        if w.damage_from(pid, BITE, Damage::Mob("Dolphin"), Some(id)) {
             w.play_sound_at("minecraft:entity.dolphin.attack", mob.pos, 1.0, 1.0, None);
         }
     }

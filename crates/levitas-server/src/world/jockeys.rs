@@ -143,6 +143,8 @@ fn item(name: &str) -> Option<Stack> {
 pub(super) fn speed_factor(mob: &Mob) -> f64 {
     if mob.age < 0 && zombie_kin(mob.kind) {
         BABY_SPEED
+    } else if mob.age < 0 && mob.kind == MobKind::Piglin {
+        super::piglins::BABY_SPEED
     } else {
         1.0
     }
@@ -296,6 +298,7 @@ pub(super) fn spawn_natural(w: &mut World, mut mob: Mob) -> i32 {
     if kind == MobKind::Drowned {
         arm_drowned(w, &mut mob);
     }
+    super::piglins::spawned(w, &mut mob);
     equipment::finalize_spawn(w, &mut mob);
     let baby = mob.age < 0;
     let pos = mob.pos;

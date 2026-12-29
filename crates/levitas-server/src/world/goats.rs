@@ -198,14 +198,12 @@ fn goat_data(id: i32, g: &Goat) -> Writer {
         .u8(0xFF)
 }
 
-/// Damage of a ram that connects, by age and difficulty.
-fn ram_damage(baby: bool, difficulty: Difficulty) -> f32 {
-    let hard = difficulty == Difficulty::Hard;
-    match (baby, hard) {
-        (false, false) => 2.0,
-        (false, true) => 3.0,
-        (true, false) => 1.0,
-        (true, true) => 1.5,
+/// Damage of a ram that connects, on Normal.
+fn ram_damage(baby: bool) -> f32 {
+    if baby {
+        1.0
+    } else {
+        2.0
     }
 }
 
@@ -521,7 +519,7 @@ impl World {
     fn ram_hit(&mut self, id: i32, mob: &Mob, g: &Goat, victim: Victim, dir: [f64; 2]) {
         let baby = mob.age < 0;
         let difficulty = crate::rules::difficulty();
-        let damage = ram_damage(baby, difficulty);
+        let damage = ram_damage(baby);
         let force = if baby { RAM_PUSH / 2.0 } else { RAM_PUSH };
         let push = [dir[0] * force, RAM_LIFT, dir[1] * force];
         match victim {
@@ -878,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn screaming_goats_ram_more_often_and_hit_by_difficulty() {
+    fn screaming_goats_ram_more_often() {
         let mut rng = Rng::new(1);
         for _ in 0..100 {
             let c = roll_cooldown(&mut rng, true);
@@ -886,9 +884,6 @@ mod tests {
             let c = roll_cooldown(&mut rng, false);
             assert!((600..=6000).contains(&c));
         }
-        assert_eq!(ram_damage(false, Difficulty::Normal), 2.0);
-        assert_eq!(ram_damage(false, Difficulty::Hard), 3.0);
-        assert_eq!(ram_damage(true, Difficulty::Easy), 1.0);
         assert_eq!(
             Goat::new(true).sound("prepare_ram"),
             "minecraft:entity.goat.screaming.prepare_ram"

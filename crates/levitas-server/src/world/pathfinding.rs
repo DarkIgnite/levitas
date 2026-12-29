@@ -19,6 +19,12 @@
 //! villagers and piglins never through fire and avoid being near it twice as much, water
 //! costs nothing to fish, chickens, axolotls, turtles and drowned, foxes do not mind
 //! berry bushes, goats and wolves keep off powder snow, striders walk on lava, and so on.
+//!
+//! Spiders and cave spiders climb walls (Minecraft Wiki, Spider: where a wall bars the
+//! way they climb it vertically to the top): their paths go straight up a wall's
+//! face, as high as [`MAX_CLIMB`] blocks, to the first spot on top they can stand on,
+//! as long as the space in front of the wall is clear all the way up. They never climb
+//! along the underside of blocks.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -39,6 +45,8 @@ const MAX_DROP: i32 = 3;
 const WALK: u32 = 10;
 const JUMP: u32 = 20;
 const DROP_PER_BLOCK: u32 = 5;
+/// Highest wall a climbing mob's path goes up in one go.
+pub(super) const MAX_CLIMB: i32 = 16;
 /// Ticks before a path is worked out again.
 const REPATH_TICKS: u32 = 20;
 
@@ -141,6 +149,8 @@ pub(super) struct PathRules {
     pub open_door: i8,
     /// Walks through closed wooden and copper doors (opening or breaking them).
     pub closed_doors: bool,
+    /// Climbs walls (spiders).
+    pub climbs: bool,
 }
 
 impl PathRules {
@@ -157,6 +167,7 @@ impl PathRules {
         danger_powder_snow: 0,
         open_door: 0,
         closed_doors: false,
+        climbs: false,
     };
 
     /// The penalties for a kind of mob.
@@ -233,6 +244,7 @@ impl PathRules {
         if kind == Villager {
             r.closed_doors = true;
         }
+        r.climbs = matches!(kind, Spider | CaveSpider);
         r
     }
 
@@ -377,6 +389,12 @@ impl Search<'_> {
                     continue;
                 }
             }
+            if self.rules.climbs {
+                if let Some(climb) = self.climb(pos, next) {
+                    out.push(climb);
+                    continue;
+                }
+            }
             if !self.column_clear(next) {
                 continue;
             }
@@ -391,6 +409,29 @@ impl Search<'_> {
                 }
             }
         }
+    }
+}
+
+impl Search<'_> {
+    /// A climber at `pos` going up the face of the wall in `next`: the first spot on
+    /// top it can stand on, and what the climb costs, if the space in front of the wall
+    /// is clear all the way up.
+    fn climb(&mut self, pos: BlockPos, next: BlockPos) -> Option<(BlockPos, u32)> {
+        for rise in 1..=MAX_CLIMB {
+            // Room for the body in front of the wall, one block higher each time.
+            if !self.clear(BlockPos::new(pos.x, pos.y + rise + self.height - 1, pos.z)) {
+                return None;
+            }
+            // The wall must go on up to here, or there is nothing to climb.
+            if self.clear(BlockPos::new(next.x, next.y + rise - 1, next.z)) {
+                return None;
+            }
+            let top = BlockPos::new(next.x, next.y + rise, next.z);
+            if let Some(extra) = self.spot(top) {
+                return Some((top, WALK * (rise as u32 + 1) + extra));
+            }
+        }
+        None
     }
 }
 

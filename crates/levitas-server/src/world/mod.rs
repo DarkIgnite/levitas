@@ -99,6 +99,7 @@ mod shulkers;
 mod signs;
 mod sniffers;
 mod spawners;
+mod spiders;
 mod stats;
 mod storage;
 mod sulfur;
@@ -744,6 +745,10 @@ struct World {
     /// Mobs are saved apart from blocks, in `entities/` region files like vanilla.
     entity_storage: RegionStorage,
     mobs: HashMap<i32, mobs::Mob>,
+    /// The mob whose turn it is: `tick_mobs` takes it out of `mobs` meanwhile.
+    acting: Option<mobs::Acting>,
+    /// What the acting mob gets back for its blows, once its turn is over.
+    retaliations: Vec<mobs::Retaliation>,
     /// The cats, ocelots and wolves other mobs keep away from, listed anew every tick
     /// (`cats.rs`).
     scarers: Vec<(i32, mobs::MobKind, [f64; 3])>,
@@ -906,6 +911,8 @@ impl World {
             mobs: HashMap::new(),
             scarers: Vec::new(),
             fox_defences: Vec::new(),
+            acting: None,
+            retaliations: Vec::new(),
             arrows: HashMap::new(),
             orbs: HashMap::new(),
             mob_chunks: HashSet::new(),

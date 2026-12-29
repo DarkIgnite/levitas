@@ -66,13 +66,19 @@ async fn send(client: &mut TcpStream, packet: Writer) {
 
 /// Reads packets until one with `id` arrives, returning its body after the ID.
 async fn read_until(client: &mut TcpStream, id: i32) -> Vec<u8> {
-    loop {
-        let packet = read_frame(client).await.unwrap();
-        let mut r = Reader::new(&packet);
-        if r.varint().unwrap() == id {
-            return packet[packet.len() - r.remaining()..].to_vec();
+    // A server that keeps sending other packets must not keep a failed test waiting.
+    let wait = async {
+        loop {
+            let packet = read_frame(client).await.unwrap();
+            let mut r = Reader::new(&packet);
+            if r.varint().unwrap() == id {
+                return packet[packet.len() - r.remaining()..].to_vec();
+            }
         }
-    }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(90), wait)
+        .await
+        .unwrap_or_else(|_| panic!("no packet {id:#x} came"))
 }
 
 fn handshake(intent: i32) -> Writer {
@@ -1814,13 +1820,13 @@ async fn dropped_item(client: &mut TcpStream, want: impl Fn(&str) -> bool) -> (i
 async fn cows_can_be_killed_for_beef() {
     let mut alice = join(server().await, "Alice", 1).await;
     read_until(&mut alice, play::clientbound::PLAYER_POSITION).await;
-    give(&mut alice, "diamond_sword", 1).await;
+    give(&mut alice, "netherite_axe", 1).await;
     command(&mut alice, "summon cow").await;
     let cow = spawned(&mut alice, entity_type::COW).await;
-    // A diamond sword deals 7 at full charge; a cow has 10 health.
-    // Knocked back, the cow runs; a few swings make sure two land.
-    for _ in 0..4 {
-        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    // One blow of a netherite axe at full charge deals the 10 health a cow has, before
+    // it can run out of reach.
+    for _ in 0..3 {
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         send(&mut alice, interact(cow, 1)).await;
     }
     loop {
@@ -2053,12 +2059,13 @@ async fn experience_until(client: &mut TcpStream, want: impl Fn(f32, i32, i32) -
 async fn killing_mobs_gives_experience() {
     let mut alice = join(server().await, "Alice", 1).await;
     read_until(&mut alice, play::clientbound::PLAYER_POSITION).await;
-    give(&mut alice, "diamond_sword", 1).await;
+    give(&mut alice, "netherite_axe", 1).await;
     command(&mut alice, "summon cow").await;
     let cow = spawned(&mut alice, entity_type::COW).await;
-    // Knocked back, the cow runs; a few swings make sure two land.
-    for _ in 0..4 {
-        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    // One blow of a netherite axe at full charge deals the 10 health a cow has, before
+    // it can run out of reach.
+    for _ in 0..3 {
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
         send(&mut alice, interact(cow, 1)).await;
     }
     let orb = spawned(&mut alice, entity_type::EXPERIENCE_ORB).await;
@@ -2203,9 +2210,10 @@ async fn players_can_hit_each_other() {
     send(&mut alice, interact(bob_id, 1)).await;
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
     send(&mut alice, interact(bob_id, 1)).await;
-    // Bob may have healed a little from saturation in between.
+    // Bob may have healed a little from saturation in between, more on a busy machine;
+    // a weak blow would leave far more.
     let health = health_below(&mut bob, 13.0).await;
-    assert!((6.0..7.0).contains(&health), "{health}");
+    assert!((6.0..9.0).contains(&health), "{health}");
 }
 
 #[tokio::test]

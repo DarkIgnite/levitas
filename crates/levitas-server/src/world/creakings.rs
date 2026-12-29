@@ -195,15 +195,8 @@ fn minds(p: &Player) -> bool {
     p.alive && matches!(p.mode, GAME_MODE_SURVIVAL | GAME_MODE_ADVENTURE)
 }
 
-/// Damage of a creaking's blow by difficulty.
-fn attack_damage(difficulty: Difficulty) -> f32 {
-    match difficulty {
-        Difficulty::Peaceful => 0.0,
-        Difficulty::Easy => 2.5,
-        Difficulty::Normal => 3.0,
-        Difficulty::Hard => 4.0,
-    }
-}
+/// Damage of a creaking's blow on Normal.
+const ATTACK_DAMAGE: f32 = 3.0;
 
 fn creaking_of(mob: &Mob) -> Option<&Creaking> {
     mob.kin.as_ref().and_then(|k| k.downcast_ref::<Creaking>())
@@ -708,8 +701,12 @@ impl World {
             mob.attack_cooldown = ATTACK_TICKS;
             self.send_to_viewers(mob, entity_event(id, EVENT_ATTACK));
             self.creaking_sound(mob, "attack");
-            let damage = attack_damage(difficulty);
-            if self.damage_from(pid, damage, Damage::Mob(mob.kind.display()), Some(id)) {
+            if self.damage_from(
+                pid,
+                ATTACK_DAMAGE,
+                Damage::Mob(mob.kind.display()),
+                Some(id),
+            ) {
                 let yaw = f64::from(yaw_towards(mob.pos, target)).to_radians();
                 self.push_player(pid, [-yaw.sin() * KNOCKBACK, 0.36, yaw.cos() * KNOCKBACK]);
             }
@@ -1327,9 +1324,6 @@ mod tests {
 
     #[test]
     fn damage_by_difficulty_and_the_nights_of_hearts() {
-        assert_eq!(attack_damage(Difficulty::Easy), 2.5);
-        assert_eq!(attack_damage(Difficulty::Normal), 3.0);
-        assert_eq!(attack_damage(Difficulty::Hard), 4.0);
         let (mut w, _) = world_with_player();
         for (time, awake) in [
             (12_599, false),
