@@ -985,6 +985,7 @@ impl MobKind {
             MobKind::Ravager => 12.0,
             MobKind::Evoker => 6.0,
             MobKind::Wolf => 4.0,
+            MobKind::Fox | MobKind::Axolotl => 2.0,
             MobKind::WitherSkeleton => 8.0,
             MobKind::Phantom => 6.0,
             other if other.is_monster() => other.stats().map_or(0.0, |s| s.attack),
@@ -2374,7 +2375,9 @@ impl World {
                 continue; // gone into its hive
             }
             let resting =
-                (self.tick_critter(id, &mut mob) && mob.kind == MobKind::Fox && mob.sitting)
+                (self.tick_critter(id, &mut mob)
+                    && mob.kind == MobKind::Fox
+                    && super::foxes::still(&mob))
                     | super::kin::tick(self, id, &mut mob);
             if mob.kind.is_monster()
                 && !admiring
@@ -2535,7 +2538,11 @@ impl World {
         let scared_of = (shy && !panicking)
             .then(|| {
                 self.players.values().find(|p| {
-                    p.alive && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < RABBIT_SHY
+                    p.alive
+                        && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < RABBIT_SHY
+                        // Foxes do not flee from players they trust, or who sneak up.
+                        && !(mob.kind == MobKind::Fox
+                            && (p.sneaking || super::foxes::trusts(mob, p.profile.uuid)))
                 })
             })
             .flatten()
@@ -2930,8 +2937,10 @@ impl World {
         mob.ambient += 1;
         if self.rng.below(1000) < mob.ambient.max(0) as u32 {
             mob.ambient = -80;
-            let sound = format!("minecraft:entity.{}.ambient", super::kin::sound_name(mob));
-            self.mob_sound(mob, &sound);
+            if !super::parrots::imitate(self, mob) {
+                let sound = format!("minecraft:entity.{}.ambient", super::kin::sound_name(mob));
+                self.mob_sound(mob, &sound);
+            }
         }
         match mob.kind {
             MobKind::Chicken if !super::jockeys::chicken_jockey(mob) => {
@@ -3290,6 +3299,9 @@ impl World {
             mob.looting.level_of("minecraft:looting"),
         );
         super::jockeys::killed(self, id, mob, by_player, looting);
+        if mob.kind == MobKind::Fox {
+            super::foxes::killed(self, mob);
+        }
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {

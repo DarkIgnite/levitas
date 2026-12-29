@@ -47,6 +47,7 @@ mod fire;
 mod fireballs;
 mod fishing;
 mod fluids;
+mod foxes;
 mod frogs;
 mod goats;
 mod golems;
@@ -69,6 +70,7 @@ mod mobs;
 mod monsters;
 mod nature;
 mod pandas;
+mod parrots;
 mod pathfinding;
 mod piglins;
 mod piston;
@@ -565,6 +567,8 @@ struct Player {
     /// The type of the last mob that hurt the player, for the killed-by statistics.
     /// The type of mob that last hurt the player, and when (for killed_by).
     pub hurt_by: Option<(i32, u64)>,
+    /// The parrots on the left and right shoulder, saved whole as vanilla saves them.
+    pub shoulders: [Option<levitas_nbt::Compound>; 2],
 }
 
 impl Player {
@@ -643,6 +647,7 @@ impl Player {
             advancements: advancements::Progress::default(),
             stats: stats::Stats::default(),
             hurt_by: None,
+            shoulders: [None, None],
         }
     }
 
@@ -1856,6 +1861,7 @@ impl World {
         self.tick_bullets();
         self.tick_hives();
         kin::tick_world(self);
+        parrots::tick_world(self);
         self.tick_bobbers();
         self.tick_area_effect_clouds();
         self.tick_boats();
@@ -2382,15 +2388,15 @@ fn entity_event(id: i32, event: i8) -> Writer {
 /// Entity data of a player others see: the main hand (index 15) and the skin layers
 /// shown (index 16), both set by the client.
 fn player_data(id: i32, p: &Player) -> Writer {
-    Writer::packet(clientbound::SET_ENTITY_DATA)
+    let packet = Writer::packet(clientbound::SET_ENTITY_DATA)
         .varint(id)
         .u8(15)
         .varint(42) // humanoid arm
         .varint(i32::from(p.main_hand))
         .u8(16)
         .varint(0) // byte
-        .u8(p.skin_parts)
-        .u8(0xFF)
+        .u8(p.skin_parts);
+    parrots::write_shoulders(packet, p).u8(0xFF)
 }
 
 /// Packets that make a player's entity appear for others.

@@ -227,6 +227,11 @@ impl World {
             let other = self.mobs[&pid].variant;
             baby.variant = self.axolotl_baby_variant(mob.variant, other);
         }
+        if kind == MobKind::Fox {
+            let other = &self.mobs[&pid];
+            let (coats, breeders) = ([mob.variant, other.variant], [mob.helped_by, other.helped_by]);
+            super::foxes::bred(self, &mut baby, coats, breeders);
+        }
         let child = baby.kind.entity_type();
         if kind == MobKind::Turtle {
             // Turtles carry an egg home instead.

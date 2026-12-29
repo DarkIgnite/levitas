@@ -564,6 +564,10 @@ impl Player {
         for key in ["respawn", "LastDeathLocation"] {
             out.remove(key);
         }
+        for key in super::parrots::SHOULDER_KEYS {
+            out.remove(key);
+        }
+        super::parrots::write_nbt(self, &mut nbt);
         for (key, tag) in nbt.iter() {
             out.insert(key, tag.clone());
         }
@@ -573,6 +577,7 @@ impl Player {
     /// Applies saved data. A player saved while dead comes back alive at spawn.
     pub(super) fn load_nbt(&mut self, nbt: &Compound) {
         self.saved_extra = nbt.clone();
+        super::parrots::read_nbt(self, nbt);
         if let Some(mode) = nbt.int("playerGameType").filter(|m| (0..=1).contains(m)) {
             self.mode = mode as u8;
         }
