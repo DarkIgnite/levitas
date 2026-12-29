@@ -166,7 +166,7 @@ impl World {
     }
 
     /// Saves, shows and tells comparators about changed container slots.
-    fn container_changed(&mut self, pos: BlockPos, slots: &[usize]) {
+    pub(super) fn container_changed(&mut self, pos: BlockPos, slots: &[usize]) {
         self.dirty.insert(pos.chunk());
         self.redstone_dirty.push(pos);
         self.notify_viewers(pos, slots, None);
@@ -286,6 +286,10 @@ impl World {
             return;
         }
 
+        if self.dispense_at_hive(pos, facing, slot, stack) {
+            self.level_event(LEVEL_EVENT_DISPENSE, pos, 0);
+            return;
+        }
         let name = ItemInfo::get(stack.item).map_or("", |i| i.name);
         let front_state = self.loaded_block(front).unwrap_or(block::AIR);
         let replaceable =

@@ -268,17 +268,32 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     false
 }
 
+/// The spits in flight, for a player who just came into the world.
+pub(super) fn projectile_packets(w: &World) -> Vec<Writer> {
+    w.mobs
+        .iter()
+        .filter_map(|(&id, m)| Some((id, peek(m)?)))
+        .flat_map(|(id, l)| l.spits.iter().map(move |s| spit_spawn(s, id)))
+        .collect()
+}
+
+/// A llama dying or leaving the world: its spits, which it keeps, go from the
+/// clients now.
+pub(super) fn removed(w: &mut World, mob: &mut Mob) {
+    if let Some(llama) = mob.kin.as_mut().and_then(|k| k.downcast_mut::<Llama>()) {
+        for spit in llama.spits.drain(..) {
+            w.broadcast(items::remove_entity(spit.id), None);
+        }
+    }
+}
+
 pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>) {
     if !is_llama(mob.kind) {
         return;
     }
     if mob.health <= 0.0 {
-        // A dying llama no longer ticks its spits: take them off the clients now.
-        if let Some(llama) = mob.kin.as_mut().and_then(|k| k.downcast_mut::<Llama>()) {
-            for spit in llama.spits.drain(..) {
-                w.broadcast(items::remove_entity(spit.id), None);
-            }
-        }
+        // A dying llama no longer ticks its spits.
+        removed(w, mob);
         return;
     }
     match attacker {
@@ -718,6 +733,28 @@ mod tests {
         m.health = 0.0;
         hurt(&mut w, llama, &mut m, None);
         assert!(peek(&m).unwrap().spits.is_empty());
+    }
+
+    #[test]
+    fn a_despawning_llama_takes_its_spits_away() {
+        let (mut w, _) = world_with_player();
+        // A trader llama without its trader leaves on its next tick.
+        let llama = add(&mut w, MobKind::TraderLlama, [2.5, -60.0, 2.5]);
+        let mut m = w.mobs.remove(&llama).unwrap();
+        state(&mut m).spits.push(Spit {
+            id: next_entity_id(),
+            pos: [2.5, -58.0, 2.5],
+            vel: [0.5, 0.0, 0.0],
+            age: 0,
+        });
+        w.mobs.insert(llama, m);
+        assert_eq!(projectile_packets(&w).len(), 1, "shown to newcomers");
+        let mut m = w.mobs.remove(&llama).unwrap();
+        super::super::kin::removed(&mut w, &mut m);
+        assert!(peek(&m).unwrap().spits.is_empty());
+        w.mobs.insert(llama, m);
+        w.tick_mobs();
+        assert!(!w.mobs.contains_key(&llama), "despawned");
     }
 
     #[test]

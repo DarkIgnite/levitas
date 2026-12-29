@@ -386,6 +386,29 @@ pub(super) fn damage_taken(
     }
 }
 
+/// Spawn packets of the projectiles modules keep in flight (wind charges, wither
+/// skulls, llama spit), for a player who just came into the world.
+pub(super) fn projectile_packets(w: &World) -> Vec<Writer> {
+    let mut packets = super::breezes::projectile_packets(w);
+    packets.extend(super::withers::projectile_packets(w));
+    packets.extend(super::llamas::projectile_packets(w));
+    packets
+}
+
+/// A chunk came into memory, loaded or freshly generated: blocks modules keep track
+/// of (natural creaking hearts) are noticed in it.
+pub(super) fn chunk_loaded(w: &mut World, chunk: (i32, i32)) {
+    super::creakings::chunk_loaded(w, chunk);
+}
+
+/// A mob taken out of the world without dying (despawned, or unloaded with its
+/// chunk): what it had in flight goes from the clients too.
+pub(super) fn removed(w: &mut World, mob: &mut Mob) {
+    if matches!(mob.kind, MobKind::Llama | MobKind::TraderLlama) {
+        super::llamas::removed(w, mob);
+    }
+}
+
 /// Once a tick, for what a module keeps outside its mobs (projectiles in flight,
 /// shriekers and warning levels, creaking hearts). Module-wide state lives in
 /// `World::kin_state`, under the module's name.

@@ -349,6 +349,62 @@ fn state_ref(w: &World) -> Option<&Wardens> {
         .and_then(|b| b.downcast_ref::<Wardens>())
 }
 
+/// Writes a player's warnings into their saved data, as vanilla's
+/// `warden_spawn_tracker` (all zero when they have none).
+pub(super) fn write_tracker(w: &World, uuid: u128, nbt: &mut Compound) {
+    let warning = state_ref(w)
+        .and_then(|s| s.warnings.get(&uuid))
+        .copied()
+        .unwrap_or(Warning {
+            level: 0,
+            cooldown: 0,
+            quiet: 0,
+        });
+    nbt.insert(
+        "warden_spawn_tracker",
+        Compound::new()
+            .with("warning_level", i32::from(warning.level))
+            .with("cooldown_ticks", warning.cooldown as i32)
+            .with("ticks_since_last_warning", warning.quiet as i32),
+    );
+}
+
+/// Takes a player's warnings from their saved data (on joining, or arriving from
+/// another dimension), in place of any this world still had for them.
+pub(super) fn read_tracker(w: &mut World, uuid: u128, nbt: &Compound) {
+    let tracker = nbt.compound("warden_spawn_tracker");
+    let get = |key: &str| {
+        tracker
+            .and_then(|t| t.int(key))
+            .unwrap_or(0)
+            .clamp(0, i64::from(i32::MAX)) as u32
+    };
+    let warning = Warning {
+        level: get("warning_level").min(u32::from(MAX_WARNING)) as u8,
+        cooldown: get("cooldown_ticks"),
+        quiet: get("ticks_since_last_warning"),
+    };
+    let mut s = take_state(w);
+    if warning.level > 0 || warning.cooldown > 0 {
+        s.warnings.insert(uuid, warning);
+    } else {
+        s.warnings.remove(&uuid);
+    }
+    put_state(w, s);
+}
+
+/// Drops what this world keeps of a player's warnings (they left, or went to another
+/// dimension with them).
+pub(super) fn forget_tracker(w: &mut World, uuid: u128) {
+    if let Some(s) = w
+        .kin_state
+        .get_mut(KEY)
+        .and_then(|b| b.downcast_mut::<Wardens>())
+    {
+        s.warnings.remove(&uuid);
+    }
+}
+
 fn warden_of(mob: &Mob) -> Option<&Warden> {
     mob.kin.as_ref().and_then(|k| k.downcast_ref::<Warden>())
 }
@@ -940,8 +996,8 @@ impl World {
         let dir = [d[0] / length, d[1] / length, d[2] / length];
         match who {
             Who::Player(pid) => {
-                // Magic: through armour and shields.
-                if self.damage_from(pid, damage, Damage::Magic, Some(id)) {
+                // Through armour, shields and enchantments.
+                if self.damage_from(pid, damage, Damage::SonicBoom, Some(id)) {
                     self.push_player(
                         pid,
                         [
@@ -1817,6 +1873,35 @@ mod tests {
         let s = state_ref(&w).unwrap();
         assert_eq!(s.shrieks.len(), 1);
         assert_eq!(s.warnings[&11].level, 1);
+    }
+
+    #[test]
+    fn warnings_are_saved_with_the_player() {
+        let (mut w, _) = world_with_player();
+        let mut s = take_state(&mut w);
+        s.warnings.insert(
+            11,
+            Warning {
+                level: 3,
+                cooldown: 120,
+                quiet: 400,
+            },
+        );
+        put_state(&mut w, s);
+        let mut nbt = Compound::new();
+        write_tracker(&w, 11, &mut nbt);
+        let t = nbt.compound("warden_spawn_tracker").unwrap();
+        assert_eq!(t.int("warning_level"), Some(3));
+        assert_eq!(t.int("cooldown_ticks"), Some(120));
+        assert_eq!(t.int("ticks_since_last_warning"), Some(400));
+        forget_tracker(&mut w, 11);
+        assert!(state_ref(&w).unwrap().warnings.is_empty());
+        read_tracker(&mut w, 11, &nbt);
+        let back = state_ref(&w).unwrap().warnings[&11];
+        assert_eq!((back.level, back.cooldown, back.quiet), (3, 120, 400));
+        // Nothing saved, or all zero: no warnings.
+        read_tracker(&mut w, 11, &Compound::new());
+        assert!(state_ref(&w).unwrap().warnings.is_empty());
     }
 
     #[test]

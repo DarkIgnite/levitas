@@ -30,6 +30,8 @@
 //!   counted as killed by the player who broke it; a heart gone any other way does the
 //!   same without a killer. Creakings from spawn eggs or commands are bound to no heart:
 //!   they take damage normally (they have 1 health) and never vanish.
+//! - Hearts are found when their chunk comes into memory (generated with a pale garden
+//!   or loaded from disk), when placed, and when random-ticked.
 //! - Entity data: can move (16), is active (17), is tearing down (18), home position (19).
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -408,6 +410,39 @@ pub(super) fn block_broken(w: &mut World, player: i32, pos: BlockPos, state: u16
     if survival && crate::blocks::prop(state, "natural") == Some("true") {
         let xp = HEART_XP.0 + w.rng.below((HEART_XP.1 - HEART_XP.0 + 1) as u32) as i32;
         w.spawn_xp(centre(pos), xp);
+    }
+}
+
+/// A chunk came into memory: the hearts in it (those that grew with a pale garden,
+/// or were placed before it was saved) are looked after from now on, without waiting
+/// for a random tick to find them.
+pub(super) fn chunk_loaded(w: &mut World, chunk: (i32, i32)) {
+    let Some(info) = BlockInfo::by_name(HEART) else {
+        return;
+    };
+    let count: usize = info.properties.iter().map(|(_, v)| v.len()).product();
+    let states = info.first_state..info.first_state + count as u16;
+    let Some(c) = w.chunks.get(&chunk) else {
+        return;
+    };
+    let mut found = Vec::new();
+    for (s, section) in c.sections().iter().enumerate() {
+        if section.is_empty() || !states.clone().any(|st| section.blocks().may_contain(st)) {
+            continue;
+        }
+        for i in 0..4096 {
+            if states.contains(&section.blocks().get(i)) {
+                let (x, y, z) = (i % 16, i / 256, (i / 16) % 16);
+                found.push(BlockPos::new(
+                    chunk.0 * 16 + x as i32,
+                    MIN_Y + (s * 16 + y) as i32,
+                    chunk.1 * 16 + z as i32,
+                ));
+            }
+        }
+    }
+    if !found.is_empty() {
+        hearts_mut(w).known.extend(found);
     }
 }
 
@@ -1307,5 +1342,28 @@ mod tests {
         }
         assert!(ticks_randomly(state_of(HEART, &[])));
         assert!(!ticks_randomly(block::STONE));
+    }
+
+    #[test]
+    fn natural_hearts_are_noticed_when_their_chunk_loads() {
+        let (mut w, _) = world_with_player();
+        let log = state_of("minecraft:pale_oak_log", &[("axis", "y")]);
+        w.set_block(BlockPos::new(0, -60, 0), log);
+        w.set_block(BlockPos::new(0, -58, 0), log);
+        // Set as world generation or an old save would leave it, unannounced.
+        let heart = state_of(HEART, &[("axis", "y"), ("natural", "true")]);
+        w.set_block(HEART_AT, heart);
+        let other = BlockPos::new(-20, 40, 7);
+        w.set_block(other, heart);
+        chunk_loaded(&mut w, (0, 0));
+        chunk_loaded(&mut w, (-2, 0));
+        chunk_loaded(&mut w, (1, 1));
+        let known = &hearts_mut(&mut w).known;
+        assert!(known.contains(&HEART_AT) && known.contains(&other));
+        assert_eq!(known.len(), 2);
+        // At night it then wakes without ever having been random-ticked.
+        w.day_time = 18_000;
+        look_at_hearts(&mut w);
+        assert_eq!(heart_state(&w), "awake");
     }
 }

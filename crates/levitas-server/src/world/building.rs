@@ -105,8 +105,10 @@ impl World {
             match placed {
                 Some(blocks) if !self.obstructed(&blocks) => {
                     for &(q, state) in &blocks {
+                        let state = super::bees::placed_state(state, &stack);
                         self.set_block(q, state);
                         if let Some(mut entity) = BlockEntity::for_block(state) {
+                            super::bees::fill_from_item(&mut entity, &stack);
                             if let (BlockEntity::Pot(pot), Some(sides)) =
                                 (&mut entity, stack.sherds)
                             {

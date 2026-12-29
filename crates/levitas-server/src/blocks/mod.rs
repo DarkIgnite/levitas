@@ -256,6 +256,12 @@ pub fn can_survive(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> 
     let n = name(state);
     let below = |get: &mut dyn FnMut(BlockPos) -> u16| get(offset(pos, Dir::Down));
 
+    // Frogspawn floats on a water source, and breaks as soon as that is gone.
+    if n == "minecraft:frogspawn" {
+        return fluid::fluid_at(below(get))
+            .is_some_and(|f| f.fluid == fluid::Fluid::Water && f.source);
+    }
+
     // The two parts of doors, tall plants and beds keep each other.
     if let Some(other) = other_part(state, pos) {
         let partner = get(other);

@@ -697,6 +697,22 @@ mod tests {
     }
 
     #[test]
+    fn frogspawn_breaks_at_once_when_its_water_goes() {
+        let (mut w, _) = world_with_player();
+        let water = pond(&mut w);
+        let pos = BlockPos::new(water.x, water.y + 1, water.z);
+        let spawn = BlockInfo::by_name("minecraft:frogspawn")
+            .unwrap()
+            .default_state;
+        w.set_block(pos, spawn);
+        // Its neighbour changing leaves it alone while the water stays.
+        w.set_block_updating(BlockPos::new(water.x + 1, water.y + 1, water.z), block::STONE);
+        assert_eq!(w.block(pos), spawn);
+        w.set_block_updating(water, block::STONE);
+        assert!(is_air(w.block(pos)), "broke with the water gone");
+    }
+
+    #[test]
     fn placed_frogspawn_gets_one_hatching_timer() {
         let (mut w, _) = world_with_player();
         let water = pond(&mut w);
