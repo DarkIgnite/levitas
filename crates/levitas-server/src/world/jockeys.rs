@@ -162,6 +162,8 @@ pub(super) fn wears_helmet(mob: &Mob) -> bool {
 pub(super) fn speed_factor(mob: &Mob) -> f64 {
     if mob.age < 0 && zombie_kin(mob.kind) {
         BABY_SPEED
+    } else if mob.age < 0 && mob.kind == MobKind::Piglin {
+        super::piglins::BABY_SPEED
     } else {
         1.0
     }

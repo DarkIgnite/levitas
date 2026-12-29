@@ -47,7 +47,7 @@ const SHELL_ARMOR: f32 = 20.0;
 /// Teleporting: tries, and how far each may go along every axis.
 const TELEPORT_TRIES: u32 = 5;
 const TELEPORT_RANGE: i32 = 8;
-/// Other shulkers within this distance each take 20% off the chance to duplicate.
+/// Other shulkers with at most this gap between them and it each take 20% off the chance to duplicate.
 const CROWD_RANGE: f64 = 8.0;
 /// What a bullet's hit counts as.
 const BULLET_DAMAGE_TYPE: &str = "minecraft:mob_projectile";
@@ -279,15 +279,17 @@ impl World {
     /// The face a shulker in `at` could attach to: the first full face around it
     /// (below, above, north, south, west, east) with room to open on the other side.
     fn shulker_face(&self, at: BlockPos) -> Option<Dir> {
-        Dir::ALL.into_iter().find(|&dir| {
-            let wall = blocks::offset(at, dir);
-            let open = blocks::offset(at, dir.opposite());
-            self.loaded_block(wall)
-                .is_some_and(|s| blocks::sturdy(s, dir.opposite()))
-                && self
-                    .loaded_block(open)
-                    .is_some_and(|s| collision_boxes(s).is_empty())
-        })
+        Dir::ALL.into_iter().find(|&dir| self.shulker_fits(at, dir))
+    }
+
+    /// Whether a shulker in `at` can sit on the face in direction `dir`: a full face,
+    /// and room to open on the other side.
+    fn shulker_fits(&self, at: BlockPos, dir: Dir) -> bool {
+        self.loaded_block(blocks::offset(at, dir))
+            .is_some_and(|s| blocks::sturdy(s, dir.opposite()))
+            && self
+                .loaded_block(blocks::offset(at, dir.opposite()))
+                .is_some_and(|s| collision_boxes(s).is_empty())
     }
 
     /// A shulker keeps to its face, moves to another face of its block, or teleports
@@ -297,11 +299,7 @@ impl World {
         let Some(here) = self.loaded_block(at) else {
             return true; // its chunk is going away
         };
-        let face = attach_face(mob);
-        let held = self
-            .loaded_block(blocks::offset(at, face))
-            .is_some_and(|s| blocks::sturdy(s, face.opposite()));
-        if is_air(here) && held {
+        if is_air(here) && self.shulker_fits(at, attach_face(mob)) {
             return true;
         }
         if is_air(here) {
@@ -313,6 +311,27 @@ impl World {
         }
         self.shulker_teleport(id, mob);
         false
+    }
+
+    /// Whether a mob or player is in the block at `at`.
+    fn entity_in(&self, at: BlockPos) -> bool {
+        let low = [at.x, at.y, at.z].map(f64::from);
+        let overlaps = |pos: [f64; 3], (width, height): (f64, f64)| {
+            let half = width / 2.0;
+            pos[0] + half > low[0]
+                && pos[0] - half < low[0] + 1.0
+                && pos[2] + half > low[2]
+                && pos[2] - half < low[2] + 1.0
+                && pos[1] + height > low[1]
+                && pos[1] < low[1] + 1.0
+        };
+        self.mobs
+            .values()
+            .any(|m| m.alive() && overlaps(m.pos, m.size()))
+            || self
+                .players
+                .values()
+                .any(|p| p.alive && overlaps(p.pos, (0.6, 1.8)))
     }
 
     /// A shulker teleports to a random spot within 8 blocks it can attach to (five
@@ -329,19 +348,13 @@ impl World {
             if at.y <= MIN_Y || !self.loaded_block(at).is_some_and(is_air) {
                 continue;
             }
-            let taken = self.mobs.values().any(|m| {
-                m.alive()
-                    && (0..3).all(|i| {
-                        let c = [at.x, at.y, at.z][i];
-                        m.pos[i] > f64::from(c) - 0.3 && m.pos[i] < f64::from(c) + 1.3
-                    })
-            });
-            if taken {
-                continue;
-            }
             let Some(dir) = self.shulker_face(at) else {
                 continue;
             };
+            let open = blocks::offset(at, dir.opposite());
+            if self.entity_in(at) || self.entity_in(open) {
+                continue;
+            }
             let wall = self.loaded_block(blocks::offset(at, dir)).unwrap_or(0);
             if levitas_registry::block_has_tag(wall, "minecraft:shulker_does_not_teleport_to") {
                 continue;
@@ -386,7 +399,7 @@ impl World {
             .filter(|m| {
                 m.kind == MobKind::Shulker
                     && m.alive()
-                    && (0..3).all(|i| (m.pos[i] - was[i]).abs() <= CROWD_RANGE)
+                    && (0..3).all(|i| (m.pos[i] - was[i]).abs() < CROWD_RANGE + 1.0)
             })
             .count() as f64;
         if self.rng.f64() >= 1.0 - crowd * 0.2 {
@@ -580,6 +593,98 @@ mod tests {
         assert!(w.players[&alice]
             .effect(levitas_registry::mob_effect::LEVITATION)
             .is_some());
+    }
+
+    fn flat_world() -> World {
+        let dir = std::env::temp_dir().join(format!(
+            "levitas-shulker-{}-{}",
+            std::process::id(),
+            next_entity_id()
+        ));
+        let (mut w, _) = World::new(
+            dir,
+            NewWorld {
+                kind: WorldKind::Flat,
+                seed: Some(0),
+            },
+        );
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                w.chunk(cx, cz);
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn shulkers_attach_to_walls_and_ceilings() {
+        let mut w = flat_world();
+        let at = BlockPos::new(0, -50, 0);
+        for dir in Dir::ALL {
+            let wall = blocks::offset(at, dir);
+            w.set_block(wall, block::STONE);
+            let mut m = Mob::new(MobKind::Shulker, [0.5, -50.0, 0.5], &mut w.rng);
+            m.variant = dir.opposite() as u8;
+            assert!(w.shulker_holds_on(1, &mut m), "{dir:?}");
+            assert_eq!(attach_face(&m), dir);
+            let saved = Mob::from_nbt(&m.to_nbt(), &mut w.rng).unwrap();
+            assert_eq!(attach_face(&saved), dir);
+            w.set_block(wall, block::AIR);
+        }
+        // With nothing to hold on to it goes elsewhere, attached to something there.
+        let mut m = Mob::new(MobKind::Shulker, [0.5, -57.0, 0.5], &mut w.rng);
+        for _ in 0..500 {
+            if w.shulker_holds_on(1, &mut m) {
+                break;
+            }
+        }
+        assert!(w.shulker_fits(block_of(&m), attach_face(&m)));
+    }
+
+    #[test]
+    fn shulkers_keep_their_colour() {
+        let mut w = flat_world();
+        let mut m = Mob::new(MobKind::Shulker, [0.5, -60.0, 0.5], &mut w.rng);
+        assert_eq!(m.to_nbt().int("Color"), Some(16));
+        assert!(spawn_extras(1, &m).is_empty());
+        set_color(&mut m, 5);
+        let back = Mob::from_nbt(&m.to_nbt(), &mut w.rng).unwrap();
+        assert_eq!(color(&back), 5);
+        assert_eq!(spawn_extras(1, &back).len(), 1, "clients are told");
+    }
+
+    #[test]
+    fn a_shulker_hit_by_a_bullet_leaves_a_copy_of_its_colour() {
+        // How many shulkers there are after one is hit, over many tries.
+        let try_out = |peek: i32, others: usize, damage_type: &str| {
+            let mut w = flat_world();
+            let mut copies = 0;
+            for _ in 0..40 {
+                w.mobs.clear();
+                for i in 0..others {
+                    let at = [f64::from(i as i32) - 1.5, -60.0, 4.5];
+                    let m = Mob::new(MobKind::Shulker, at, &mut w.rng);
+                    w.mobs.insert(next_entity_id(), m);
+                }
+                let id = next_entity_id();
+                let mut m = Mob::new(MobKind::Shulker, [0.5, -60.0, 0.5], &mut w.rng);
+                m.charge = peek;
+                set_color(&mut m, 3);
+                w.mobs.insert(id, m);
+                w.hit_mob(id, 4.0, None, [1.0, 0.0], damage_type);
+                if w.mobs.len() > others + 1 {
+                    copies += 1;
+                    let blue = w.mobs.values().filter(|m| color(m) == 3).count();
+                    assert_eq!(blue, 2, "the copy has its colour");
+                    assert_ne!(w.mobs[&id].pos, [0.5, -60.0, 0.5], "it teleported");
+                }
+            }
+            copies
+        };
+        assert!(try_out(30, 0, BULLET_DAMAGE_TYPE) > 0);
+        assert_eq!(try_out(0, 0, BULLET_DAMAGE_TYPE), 0, "closed");
+        assert_eq!(try_out(30, 0, "minecraft:player_attack"), 0, "no bullet");
+        assert_eq!(try_out(30, 5, BULLET_DAMAGE_TYPE), 0, "too crowded");
     }
 
     #[test]

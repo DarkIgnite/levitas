@@ -228,8 +228,8 @@ impl World {
             self.shoot_at(id, mob, target, distance);
             return false;
         }
-        let crossbow_piglin =
-            mob.kind == MobKind::Piglin && mob.variant == super::piglins::CROSSBOW;
+        let crossbow_piglin = mob.kind == MobKind::Piglin
+            && super::piglins::weapon(mob) == Some("minecraft:crossbow");
         if mob.kind == MobKind::Pillager || crossbow_piglin {
             if mob.attack_cooldown == 0 && distance <= 16.0 {
                 self.shoot_at(id, mob, target, distance);

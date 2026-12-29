@@ -1758,7 +1758,7 @@ impl Mob {
         Mob::from_nbt(nbt, rng)
     }
 
-    fn from_nbt(nbt: &Compound, rng: &mut Rng) -> Option<Mob> {
+    pub(super) fn from_nbt(nbt: &Compound, rng: &mut Rng) -> Option<Mob> {
         let kind = MobKind::from_name(nbt.str("id")?)?;
         let pos: Vec<f64> = nbt.list("Pos")?.iter().filter_map(Tag::as_f64).collect();
         let &[x, y, z] = &pos[..] else {
@@ -3144,7 +3144,7 @@ impl World {
         mob.health -= dealt;
         if mob.health > 0.0 {
             self.shulker_hurt(target, &mut mob, damage_type);
-            self.piglin_hurt(target, &mut mob);
+            self.piglin_hurt(target, &mut mob, by_player.is_some());
         }
         super::kin::hurt(self, target, &mut mob, by_player);
         let anger_piglins = by_player.filter(|_| mob.kind == MobKind::ZombifiedPiglin);
@@ -3299,7 +3299,7 @@ impl World {
             mob.looting.level_of("minecraft:looting"),
         );
         super::jockeys::killed(self, id, mob, by_player, looting);
-        super::piglins::killed(self, id, mob, by_player);
+        super::piglins::killed(self, id, mob, by_player, looting);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {
