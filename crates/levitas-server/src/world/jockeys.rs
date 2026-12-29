@@ -46,17 +46,12 @@ use levitas_nbt::{Compound, Tag};
 use levitas_registry::collision_boxes;
 
 use super::arrows::Shot;
+use super::equipment::{self, HEAD, MAIN_HAND, OFF_HAND};
 use super::mobs::{Mob, MobKind};
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
 use crate::blocks::{sturdy, Dir};
 use crate::rules::Difficulty;
-
-/// Equipment slots, as the equipment packet numbers them and `equipment` names them.
-const MAIN_HAND: usize = 0;
-const OFF_HAND: usize = 1;
-const HEAD: usize = 5;
-const SLOT_NAMES: [&str; 6] = ["mainhand", "offhand", "feet", "legs", "chest", "head"];
 
 /// One spider in this many spawns with a skeleton on its back.
 const SPIDER_JOCKEY_ONE_IN: u32 = 100;
@@ -90,8 +85,6 @@ const SHELL_CHANCE: f64 = 0.03;
 const THROW_TICKS: u32 = 30;
 const THROW_RANGE: f64 = 20.0;
 const THROW_SPEED: f64 = 1.6;
-/// Spawned equipment drops with this chance (and 1% more a level of Looting).
-const EQUIPMENT_DROP: f64 = 0.085;
 
 /// Skeleton traps: how close a player sets one off, how long one waits, and how many
 /// horsemen it becomes.
@@ -112,8 +105,6 @@ pub struct Jockey {
     pub passengers: Vec<i32>,
     /// The mob it rides (also its `Mob::vehicle`).
     pub mount: Option<i32>,
-    /// What it holds and wears, by equipment slot.
-    pub equipment: [Stack; 6],
     /// A chicken that came with a zombie rider (`IsChickenJockey`).
     pub chicken_jockey: bool,
     /// A skeleton trap horse: ticks it has been waiting.
@@ -142,20 +133,6 @@ pub(super) fn zombie_kin(kind: MobKind) -> bool {
 
 fn item(name: &str) -> Option<Stack> {
     ItemInfo::id_of(name).map(|i| Stack::new(i, 1))
-}
-
-fn holds(mob: &Mob, slot: usize, name: &str) -> bool {
-    mob.jockey.as_ref().is_some_and(|j| {
-        !j.equipment[slot].is_empty()
-            && ItemInfo::get(j.equipment[slot].item).is_some_and(|i| i.name == name)
-    })
-}
-
-/// Whether something on its head keeps it from burning in the sun.
-pub(super) fn wears_helmet(mob: &Mob) -> bool {
-    mob.jockey
-        .as_ref()
-        .is_some_and(|j| !j.equipment[HEAD].is_empty())
 }
 
 /// How much faster than its kind it walks: babies of the zombies are quicker.
@@ -221,26 +198,12 @@ pub(super) fn passengers_packet(mount: i32, riders: &[i32]) -> Writer {
     packet
 }
 
-/// One equipment slot.
-fn equipment_packet(id: i32, slot: usize, stack: Stack) -> Writer {
-    let packet = Writer::packet(clientbound::SET_EQUIPMENT)
-        .varint(id)
-        .u8(slot as u8);
-    crate::inventory::write_stack(packet, stack)
-}
-
-/// The packets showing a new viewer what the mob holds and who rides whom.
+/// The packets showing a new viewer who rides whom.
 pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     let Some(j) = &mob.jockey else {
         return Vec::new();
     };
-    let mut out: Vec<Writer> = j
-        .equipment
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| !s.is_empty())
-        .map(|(slot, &s)| equipment_packet(id, slot, s))
-        .collect();
+    let mut out = Vec::new();
     if !j.passengers.is_empty() {
         out.push(passengers_packet(id, &j.passengers));
     }
@@ -305,7 +268,7 @@ pub(super) fn regional_difficulty(w: &World, difficulty: Difficulty) -> f64 {
 }
 
 /// A mob spawned by the world (natural spawning, spawners, reinforcements): babies,
-/// jockeys and weapons are rolled, and it is added. Returns its entity ID.
+/// jockeys, weapons and armour are rolled, and it is added. Returns its entity ID.
 pub(super) fn spawn_natural(w: &mut World, mut mob: Mob) -> i32 {
     let kind = mob.kind;
     if zombie_kin(kind) && w.rng.below(BABY_ONE_IN) == 0 {
@@ -314,6 +277,7 @@ pub(super) fn spawn_natural(w: &mut World, mut mob: Mob) -> i32 {
     if kind == MobKind::Drowned {
         arm_drowned(w, &mut mob);
     }
+    equipment::finalize_spawn(w, &mut mob);
     let baby = mob.age < 0;
     let pos = mob.pos;
     let id = next_entity_id();
@@ -343,15 +307,12 @@ fn arm_drowned(w: &mut World, mob: &mut Mob) {
     let shell = (w.rng.f64() < SHELL_CHANCE)
         .then(|| item("minecraft:nautilus_shell"))
         .flatten();
-    if main.is_none() && shell.is_none() {
-        return;
-    }
-    let j = state(mob);
     if let Some(s) = main {
-        j.equipment[MAIN_HAND] = s;
+        equipment::set(mob, MAIN_HAND, s);
     }
+    // The shell always drops, whoever killed it.
     if let Some(s) = shell {
-        j.equipment[OFF_HAND] = s;
+        equipment::set_always_dropping(mob, OFF_HAND, s);
     }
 }
 
@@ -400,6 +361,9 @@ fn chicken_for(w: &mut World, id: i32, pos: [f64; 3], kind: MobKind) {
 /// each other (the mount walking where its rider steers), and a drowned throwing its
 /// trident. Returns whether the mob is gone.
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
+    if mob.kind == MobKind::Drowned && equipment::holds(mob, MAIN_HAND, "minecraft:trident") {
+        throw_trident(w, id, mob);
+    }
     if mob.jockey.is_none() {
         return false;
     }
@@ -421,9 +385,6 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         }
     }
     keep_seats(w, id, mob);
-    if holds(mob, MAIN_HAND, "minecraft:trident") {
-        throw_trident(w, id, mob);
-    }
     false
 }
 
@@ -516,7 +477,7 @@ fn throw_trident(w: &mut World, id: i32, mob: &mut Mob) {
     {
         return;
     }
-    let trident = mob.jockey.as_ref().expect("made above").equipment[MAIN_HAND];
+    let trident = equipment::get(mob, MAIN_HAND);
     let lift = dx.hypot(dz) * 0.2;
     let inaccuracy = f64::from(14 - 4 * crate::rules::difficulty() as i32).max(2.0);
     w.shoot_arrow(
@@ -537,9 +498,9 @@ fn throw_trident(w: &mut World, id: i32, mob: &mut Mob) {
     state(mob).throw_cooldown = THROW_TICKS;
 }
 
-/// The mob died: its riders and mount part from it, spawned equipment may drop, and
-/// jockeys give their extra experience.
-pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool, looting: u32) {
+/// The mob died: its riders and mount part from it, and jockeys give their extra
+/// experience (its equipment drops in `equipment.rs`).
+pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool) {
     let Some(j) = mob.jockey.as_mut() else {
         if by_player && mob.age < 0 && zombie_kin(mob.kind) && crate::rules::bool("mob_drops") {
             w.spawn_xp(mob.pos, BABY_EXTRA_XP);
@@ -548,7 +509,6 @@ pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool, loo
     };
     let riders = std::mem::take(&mut j.passengers);
     let mount = j.mount.take();
-    let equipment = j.equipment;
     let chicken = j.chicken_jockey;
     if mob.vehicle.is_some() && mob.vehicle == mount {
         mob.vehicle = None;
@@ -576,19 +536,8 @@ pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool, loo
             w.mobs.insert(m, mm);
         }
     }
-    // A drowned's spawned nautilus shell always drops, whoever killed it.
-    let shell = mob.kind == MobKind::Drowned && holds(mob, OFF_HAND, "minecraft:nautilus_shell");
-    if shell {
-        w.scatter_item(mob.pos, equipment[OFF_HAND]);
-    }
     if !by_player {
         return;
-    }
-    let chance = EQUIPMENT_DROP + 0.01 * f64::from(looting);
-    for (slot, stack) in equipment.into_iter().enumerate() {
-        if !stack.is_empty() && !(shell && slot == OFF_HAND) && w.rng.f64() < chance {
-            w.scatter_item(mob.pos, stack);
-        }
     }
     if crate::rules::bool("mob_drops") {
         let extra = if chicken {
@@ -858,7 +807,7 @@ fn horseman(w: &mut World, at: [f64; 3]) -> i32 {
             for (e, l) in crate::enchanting::select(&mut w.rng, stack.item, level) {
                 stack.enchants.set(e, l);
             }
-            state(&mut skeleton).equipment[slot] = stack;
+            equipment::set(&mut skeleton, slot, stack);
         }
     }
     let id = next_entity_id();
@@ -866,14 +815,8 @@ fn horseman(w: &mut World, at: [f64; 3]) -> i32 {
     id
 }
 
-/// The mobs whose held and worn items this module shows and saves: the zombies and
-/// the skeletons (other modules keep the items of the mobs that use theirs).
-fn armed(kind: MobKind) -> bool {
-    zombie_kin(kind) || kind.family() == MobKind::Skeleton || kind == MobKind::WitherSkeleton
-}
-
 /// Saved tags: `IsBaby` for the zombies, `IsChickenJockey`, `SkeletonTrap` and
-/// `SkeletonTrapTime`, and spawned `equipment`.
+/// `SkeletonTrapTime`.
 pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
     if zombie_kin(mob.kind) {
         nbt.insert("IsBaby", mob.age < 0);
@@ -885,19 +828,6 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
         let trap = mob.jockey.as_ref().and_then(|j| j.trap);
         nbt.insert("SkeletonTrap", trap.is_some());
         nbt.insert("SkeletonTrapTime", trap.unwrap_or(0) as i32);
-    }
-    let Some(j) = &mob.jockey else {
-        return;
-    };
-    if armed(mob.kind) && j.equipment.iter().any(|s| !s.is_empty()) {
-        // Into what other modules saved there already.
-        let mut equipment = nbt.compound("equipment").cloned().unwrap_or_default();
-        for (slot, stack) in j.equipment.iter().enumerate() {
-            if !stack.is_empty() {
-                equipment.insert(SLOT_NAMES[slot], stack.to_nbt());
-            }
-        }
-        nbt.insert("equipment", equipment);
     }
 }
 
@@ -913,17 +843,6 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     if mob.kind == MobKind::SkeletonHorse && nbt.int("SkeletonTrap").unwrap_or(0) != 0 {
         let time = nbt.int("SkeletonTrapTime").unwrap_or(0).max(0) as u32;
         state(mob).trap = Some(time);
-    }
-    if let Some(e) = nbt.compound("equipment").filter(|_| armed(mob.kind)) {
-        let mut equipment = [Stack::EMPTY; 6];
-        for (slot, name) in SLOT_NAMES.iter().enumerate() {
-            if let Some(s) = e.compound(name) {
-                equipment[slot] = Stack::from_nbt(s);
-            }
-        }
-        if equipment.iter().any(|s| !s.is_empty()) {
-            state(mob).equipment = equipment;
-        }
     }
 }
 
@@ -1182,9 +1101,9 @@ mod tests {
         for _ in 0..20_000 {
             let mut d = Mob::new(MobKind::Drowned, [0.5, -60.0, 0.5], &mut w.rng);
             arm_drowned(&mut w, &mut d);
-            tridents += i32::from(holds(&d, MAIN_HAND, "minecraft:trident"));
-            rods += i32::from(holds(&d, MAIN_HAND, "minecraft:fishing_rod"));
-            shells += i32::from(holds(&d, OFF_HAND, "minecraft:nautilus_shell"));
+            tridents += i32::from(equipment::holds(&d, MAIN_HAND, "minecraft:trident"));
+            rods += i32::from(equipment::holds(&d, MAIN_HAND, "minecraft:fishing_rod"));
+            shells += i32::from(equipment::holds(&d, OFF_HAND, "minecraft:nautilus_shell"));
         }
         let share = |n: i32| f64::from(n) / 20_000.0;
         assert!(
@@ -1197,7 +1116,7 @@ mod tests {
 
         let player = add_player(&mut w, [10.5, -60.0, 0.5]);
         let mut d = Mob::new(MobKind::Drowned, [0.5, -60.0, 0.5], &mut w.rng);
-        state(&mut d).equipment[MAIN_HAND] = item("minecraft:trident").unwrap();
+        equipment::set(&mut d, MAIN_HAND, item("minecraft:trident").unwrap());
         d.hunting = Some(player);
         let id = next_entity_id();
         throw_trident(&mut w, id, &mut d);
@@ -1205,7 +1124,7 @@ mod tests {
         assert!(w.arrows.values().all(|a| a.trident.is_some() && !a.pickup));
         throw_trident(&mut w, id, &mut d);
         assert_eq!(w.arrows.len(), 1, "not again at once");
-        assert!(spawn_extras(id, &d).len() == 1, "shown holding it");
+        assert!(equipment::spawn_extras(id, &d).len() == 1, "shown holding it");
         let nbt = d.to_nbt();
         let main = nbt
             .compound("equipment")
@@ -1287,10 +1206,10 @@ mod tests {
         assert_eq!(skeletons.len(), 4);
         for s in &skeletons {
             assert!(s.persistent);
-            assert!(wears_helmet(s));
+            assert!(equipment::wears_helmet(s));
             let j = s.jockey.as_ref().unwrap();
-            assert!(!j.equipment[HEAD].enchants.is_empty(), "enchanted helmet");
-            assert!(!j.equipment[MAIN_HAND].enchants.is_empty(), "enchanted bow");
+            assert!(!equipment::get(s, HEAD).enchants.is_empty(), "enchanted helmet");
+            assert!(!equipment::get(s, MAIN_HAND).enchants.is_empty(), "enchanted bow");
             let mount = j.mount.expect("on a horse");
             assert!(horses.contains(&mount));
             assert_eq!(s.vehicle, Some(mount));
@@ -1380,9 +1299,8 @@ mod tests {
         let mut w = flat_world();
         let mut d = Mob::new(MobKind::Drowned, [0.5, -60.0, 0.5], &mut w.rng);
         let shell = item("minecraft:nautilus_shell").unwrap();
-        state(&mut d).equipment[OFF_HAND] = shell;
-        let id = next_entity_id();
-        killed(&mut w, id, &mut d, false, 0);
+        equipment::set_always_dropping(&mut d, OFF_HAND, shell);
+        equipment::killed(&mut w, &mut d, false, 0);
         assert!(
             w.items.values().any(|i| i.stack().item == shell.item),
             "dropped without a player"

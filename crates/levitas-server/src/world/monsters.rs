@@ -719,7 +719,6 @@ impl World {
         } else if in_water {
             mob.fire_ticks = 0;
         } else if mob.kind.burns_in_daylight()
-            && !super::jockeys::wears_helmet(mob)
             && mob.effect_level(levitas_registry::mob_effect::FIRE_RESISTANCE) == 0
             && !self.weather.is_raining()
         {
@@ -731,7 +730,11 @@ impl World {
             let under_sky = self.light_at(head).is_some_and(|(sky, _)| sky == 15);
             let level = f64::from(self.light_level(head).clamp(0, 15)) / 15.0;
             let brightness = level / (4.0 - 3.0 * level);
-            if under_sky && brightness > 0.5 && self.rng.f64() * 30.0 < (brightness - 0.4) * 2.0 {
+            if under_sky
+                && brightness > 0.5
+                && self.rng.f64() * 30.0 < (brightness - 0.4) * 2.0
+                && !super::equipment::helmet_shields(self, id, mob)
+            {
                 mob.fire_ticks = 160;
             }
         }
@@ -759,6 +762,7 @@ impl World {
     pub(super) fn hurt_mob(&mut self, id: i32, mob: &mut Mob, amount: f32, damage_type: &str) {
         // Mobs whose module decides what hurts them (creakings, withers, ...).
         let mut amount = super::kin::damage_taken(self, id, mob, amount, damage_type, None);
+        amount = super::equipment::after_armor(mob, amount, damage_type);
         if amount <= 0.0 {
             return;
         }

@@ -1266,8 +1266,12 @@ pub struct Mob {
     pub leash_pull: bool,
     /// Its own walking goals: wandering, fleeing, doors (`ai.rs`).
     pub(super) ai: super::ai::Ai,
-    /// Riders, mounts, spawned equipment and traps (see `jockeys.rs`).
+    /// Riders, mounts and traps (see `jockeys.rs`).
     pub jockey: Option<Box<super::jockeys::Jockey>>,
+    /// What it holds and wears, and whether it picks up loot (`equipment.rs`).
+    pub gear: Option<Box<super::equipment::Equipment>>,
+    /// A zombie drowning or a skeleton freezing into another kind (`conversions.rs`).
+    pub(super) conversion: super::conversions::Conversion,
 }
 
 impl Mob {
@@ -1284,7 +1288,7 @@ impl Mob {
         };
         let horse = super::horses::is_horse(kind).then(|| Box::new(super::horses::roll(kind, rng)));
         let health = horse.as_ref().map_or(health, |h| h.max_health);
-        Mob {
+        let mut mob = Mob {
             kind,
             uuid: (u128::from(rng.next_u64()) << 64) | u128::from(rng.next_u64()),
             pos,
@@ -1373,7 +1377,11 @@ impl Mob {
             },
             sitting: false,
             collar: super::wolves::DEFAULT_COLLAR,
-        }
+            gear: None,
+            conversion: Default::default(),
+        };
+        super::equipment::give_defaults(&mut mob);
+        mob
     }
 
     /// Full health: tamed wolves have far more than wild ones.
@@ -1422,7 +1430,7 @@ impl Mob {
             (MobKind::MagmaCube, 1) => 3.0,
             (MobKind::MagmaCube, 2) => 4.0,
             (MobKind::MagmaCube, _) => 6.0,
-            (kind, _) => kind.attack_damage(),
+            (kind, _) => kind.attack_damage() + super::equipment::attack_bonus(self),
         };
         let strength = self.effect_level(levitas_registry::mob_effect::STRENGTH) as f32;
         let weakness = self.effect_level(levitas_registry::mob_effect::WEAKNESS) as f32;
@@ -1527,11 +1535,8 @@ impl Mob {
         if self.kind == MobKind::Mooshroom && self.variant != 0 {
             packets.push(self.mooshroom_data(id));
         }
-        let weapon = held_item(self.kind).or_else(|| super::piglins::weapon(self));
-        if let Some(item) = weapon.and_then(ItemInfo::id_of) {
-            let packet = Writer::packet(clientbound::SET_EQUIPMENT).varint(id).u8(0);
-            packets.push(crate::inventory::write_stack(packet, Stack::new(item, 1)));
-        }
+        packets.extend(super::equipment::spawn_extras(id, self));
+        packets.extend(super::conversions::spawn_extras(id, self));
         if let Some(name) = self.name {
             packets.push(name_data(id, name));
         }
@@ -1551,52 +1556,6 @@ impl Mob {
                     .u8(0xFF),
             );
         }
-        if self.kind == MobKind::ZombifiedPiglin {
-            if let Some(sword) = ItemInfo::id_of("minecraft:golden_sword") {
-                let packet = Writer::packet(clientbound::SET_EQUIPMENT).varint(id).u8(0);
-                packets.push(crate::inventory::write_stack(packet, Stack::new(sword, 1)));
-            }
-        }
-        if self.kind.family() == MobKind::Skeleton {
-            // Skeletons and strays hold a bow.
-            if let Some(bow) = ItemInfo::id_of("minecraft:bow") {
-                let packet = Writer::packet(clientbound::SET_EQUIPMENT).varint(id).u8(0); // main hand, the last entry
-                packets.push(crate::inventory::write_stack(packet, Stack::new(bow, 1)));
-            }
-        }
-        if self.kind == MobKind::Pillager {
-            if let Some(crossbow) = ItemInfo::id_of("minecraft:crossbow") {
-                if self.is_patrol_leader {
-                    if let Some(banner) = ItemInfo::id_of("minecraft:white_banner") {
-                        let packet = Writer::packet(clientbound::SET_EQUIPMENT)
-                            .varint(id)
-                            .u8(0x80);
-                        let packet = crate::inventory::write_stack(packet, Stack::new(crossbow, 1));
-                        let packet = packet.u8(5); // Head slot, last entry
-                        packets.push(crate::inventory::write_stack(packet, Stack::new(banner, 1)));
-                    } else {
-                        let packet = Writer::packet(clientbound::SET_EQUIPMENT).varint(id).u8(0);
-                        packets.push(crate::inventory::write_stack(
-                            packet,
-                            Stack::new(crossbow, 1),
-                        ));
-                    }
-                } else {
-                    let packet = Writer::packet(clientbound::SET_EQUIPMENT).varint(id).u8(0);
-                    packets.push(crate::inventory::write_stack(
-                        packet,
-                        Stack::new(crossbow, 1),
-                    ));
-                }
-            }
-        }
-        if self.kind == MobKind::Vindicator {
-            if let Some(axe) = ItemInfo::id_of("minecraft:iron_axe") {
-                let packet = Writer::packet(clientbound::SET_EQUIPMENT).varint(id).u8(0);
-                packets.push(crate::inventory::write_stack(packet, Stack::new(axe, 1)));
-            }
-        }
-        // After the default weapons, which spawned equipment replaces.
         packets.extend(super::jockeys::spawn_extras(id, self));
         for effect in &self.effects {
             packets.push(super::effects::update_packet(id, effect));
@@ -1730,6 +1689,8 @@ impl Mob {
         super::leads::write_nbt(self, &mut nbt);
         super::ai::write_nbt(self, &mut nbt);
         super::jockeys::write_nbt(self, &mut nbt);
+        super::equipment::write_nbt(self, &mut nbt);
+        super::conversions::write_nbt(self, &mut nbt);
         if let (MobKind::Parrot, Some(owner)) = (self.kind, self.owner) {
             let owner = [
                 (owner >> 96) as i32,
@@ -1855,6 +1816,8 @@ impl Mob {
         super::leads::read_nbt(&mut mob, nbt);
         super::ai::read_nbt(&mut mob, nbt);
         super::jockeys::read_nbt(&mut mob, nbt);
+        super::equipment::read_nbt(&mut mob, nbt);
+        super::conversions::read_nbt(&mut mob, nbt);
         if mob.horse.is_some() {
             mob.health = nbt
                 .get("Health")
@@ -1883,18 +1846,11 @@ const MANAGED_TAGS: &[&str] = &[
     "leash",
     // Riders are their own mobs, saved back by `jockeys::to_nbt`.
     "Passengers",
+    // Conversions under way (`conversions.rs`).
+    "InWaterTime",
+    "DrownedConversionTime",
+    "StrayConversionTime",
 ];
-
-/// What a mob holds in its main hand when it spawns, for mobs Levitas does not arm in
-/// their own code.
-fn held_item(kind: MobKind) -> Option<&'static str> {
-    match kind {
-        MobKind::WitherSkeleton => Some("minecraft:stone_sword"),
-        MobKind::Vex => Some("minecraft:iron_sword"),
-        MobKind::Illusioner => Some("minecraft:bow"),
-        _ => None,
-    }
-}
 
 /// A natural wool colour, with vanilla's odds: mostly white, sometimes grey, black or
 /// brown, and rarely pink.
@@ -2399,6 +2355,8 @@ impl World {
             if super::jockeys::tick(self, id, &mut mob) {
                 continue; // a skeleton trap that ran out
             }
+            super::equipment::tick(self, id, &mut mob);
+            super::conversions::tick(self, id, &mut mob);
             if self.ride_along(&mut mob) {
                 // Sitting in a boat or minecart: carried, not walking.
             } else if Self::horse_steered(&mob) {
@@ -3106,6 +3064,7 @@ impl World {
             return false;
         }
         let mut damage = super::shulkers::through_shell(&mob, damage);
+        damage = super::equipment::after_armor(&mob, damage, damage_type);
         let resistance = mob.effect_level(levitas_registry::mob_effect::RESISTANCE);
         if resistance > 0 {
             damage *= (1.0 - 0.2 * resistance as f32).max(0.0);
@@ -3289,7 +3248,8 @@ impl World {
             mob.killed_by_player,
             mob.looting.level_of("minecraft:looting"),
         );
-        super::jockeys::killed(self, id, mob, by_player, looting);
+        super::jockeys::killed(self, id, mob, by_player);
+        super::equipment::killed(self, mob, by_player, looting);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {
@@ -3857,7 +3817,7 @@ impl World {
             return String::new();
         };
         let pos = p.pos;
-        let mob = if kind == MobKind::Villager {
+        let mut mob = if kind == MobKind::Villager {
             let biome = self
                 .biome_at(pos[0] as i32, pos[1] as i32, pos[2] as i32)
                 .unwrap_or_default();
@@ -3865,6 +3825,7 @@ impl World {
         } else {
             Mob::new(kind, pos, &mut self.rng)
         };
+        super::equipment::finalize_spawn(self, &mut mob);
         self.mobs.insert(next_entity_id(), mob);
         format!("Summoned new {}", kind.display())
     }
