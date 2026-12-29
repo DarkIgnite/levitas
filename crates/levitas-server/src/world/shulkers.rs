@@ -10,7 +10,8 @@
 //!
 //! A shulker whose block face goes away first tries the other faces around it (below,
 //! above, north, south, west, east) and otherwise teleports, every tick until it can
-//! attach again. Teleporting makes five tries at a random spot within 8 blocks: an air
+//! attach again. In a boat or minecart it sits upright, holds on to nothing and does not
+//! teleport. Teleporting makes five tries at a random spot within 8 blocks: an air
 //! block no other shulker sits in, next to a full face (not one tagged
 //! `minecraft:shulker_does_not_teleport_to`) with room to open on the other side.
 //!
@@ -295,6 +296,13 @@ impl World {
     /// A shulker keeps to its face, moves to another face of its block, or teleports
     /// away when it has none. Returns whether it is still where it was.
     fn shulker_holds_on(&mut self, id: i32, mob: &mut Mob) -> bool {
+        if mob.vehicle.is_some() {
+            if attach_face(mob) != Dir::Down {
+                mob.variant = Dir::Down as u8;
+                self.send_to_viewers(mob, attach_data(id, mob.variant));
+            }
+            return true;
+        }
         let at = block_of(mob);
         let Some(here) = self.loaded_block(at) else {
             return true; // its chunk is going away
@@ -335,8 +343,11 @@ impl World {
     }
 
     /// A shulker teleports to a random spot within 8 blocks it can attach to (five
-    /// tries). Returns whether it went.
+    /// tries). Returns whether it went; one in a boat or minecart stays there.
     pub(super) fn shulker_teleport(&mut self, id: i32, mob: &mut Mob) -> bool {
+        if mob.vehicle.is_some() {
+            return false;
+        }
         let from = block_of(mob);
         let span = (TELEPORT_RANGE * 2 + 1) as u32;
         for _ in 0..TELEPORT_TRIES {
@@ -345,7 +356,7 @@ impl World {
                 from.y + self.rng.below(span) as i32 - TELEPORT_RANGE,
                 from.z + self.rng.below(span) as i32 - TELEPORT_RANGE,
             );
-            if at.y <= MIN_Y || !self.loaded_block(at).is_some_and(is_air) {
+            if at == from || at.y <= MIN_Y || !self.loaded_block(at).is_some_and(is_air) {
                 continue;
             }
             let Some(dir) = self.shulker_face(at) else {
@@ -685,6 +696,30 @@ mod tests {
         assert_eq!(try_out(0, 0, BULLET_DAMAGE_TYPE), 0, "closed");
         assert_eq!(try_out(30, 0, "minecraft:player_attack"), 0, "no bullet");
         assert_eq!(try_out(30, 5, BULLET_DAMAGE_TYPE), 0, "too crowded");
+    }
+
+    #[test]
+    fn a_shulker_in_a_boat_sits_upright_and_stays() {
+        let mut w = flat_world();
+        // The boat floats: the shulker's block is water, with no face to hold on to.
+        w.set_block(BlockPos::new(0, -50, 0), block::WATER);
+        let id = next_entity_id();
+        let mut m = Mob::new(MobKind::Shulker, [0.5, -50.0, 0.5], &mut w.rng);
+        m.vehicle = Some(next_entity_id());
+        m.variant = Dir::Up as u8;
+        for _ in 0..50 {
+            assert!(w.shulker_holds_on(id, &mut m));
+            assert!(!w.shulker_teleport(id, &mut m));
+        }
+        assert_eq!(m.pos, [0.5, -50.0, 0.5]);
+        assert_eq!(attach_face(&m), Dir::Down);
+        // A bullet leaves no copy behind either.
+        m.charge = 30;
+        w.shulker_hurt(id, &mut m, BULLET_DAMAGE_TYPE);
+        assert!(w.mobs.is_empty());
+        // Out of it, it goes looking for a face again.
+        m.vehicle = None;
+        assert!(!w.shulker_holds_on(id, &mut m));
     }
 
     #[test]

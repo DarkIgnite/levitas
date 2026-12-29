@@ -114,6 +114,9 @@ pub struct Jockey {
     pub mount: Option<i32>,
     /// What it holds and wears, by equipment slot.
     pub equipment: [Stack; 6],
+    /// Which of it always drops, whatever killed the mob: what a piglin had picked up
+    /// before it turned (saved in `drop_chances`).
+    pub always_drops: [bool; 6],
     /// A chicken that came with a zombie rider (`IsChickenJockey`).
     pub chicken_jockey: bool,
     /// A skeleton trap horse: ticks it has been waiting.
@@ -551,7 +554,8 @@ pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool, loo
     };
     let riders = std::mem::take(&mut j.passengers);
     let mount = j.mount.take();
-    let equipment = j.equipment;
+    let mut equipment = j.equipment;
+    let always_drops = j.always_drops;
     let chicken = j.chicken_jockey;
     if mob.vehicle.is_some() && mob.vehicle == mount {
         mob.vehicle = None;
@@ -583,6 +587,14 @@ pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool, loo
     let shell = mob.kind == MobKind::Drowned && holds(mob, OFF_HAND, "minecraft:nautilus_shell");
     if shell {
         w.scatter_item(mob.pos, equipment[OFF_HAND]);
+    }
+    for (slot, stack) in equipment.iter_mut().enumerate() {
+        if always_drops[slot] {
+            let stack = std::mem::take(stack);
+            if !stack.is_empty() && crate::rules::bool("mob_drops") {
+                w.scatter_item(mob.pos, stack);
+            }
+        }
     }
     if !by_player {
         return;
@@ -901,6 +913,15 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
             }
         }
         nbt.insert("equipment", equipment);
+        if j.always_drops.contains(&true) {
+            // Over the chances it was loaded with.
+            let kept = mob.kept.as_ref().and_then(|k| k.compound("drop_chances"));
+            let mut chances = kept.cloned().unwrap_or_default();
+            for (slot, _) in j.always_drops.iter().enumerate().filter(|(_, &a)| a) {
+                chances.insert(SLOT_NAMES[slot], super::piglins::DROPS_ALWAYS);
+            }
+            nbt.insert("drop_chances", chances);
+        }
     }
 }
 
@@ -926,6 +947,8 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         }
         if equipment.iter().any(|s| !s.is_empty()) {
             state(mob).equipment = equipment;
+            state(mob).always_drops =
+                std::array::from_fn(|slot| super::piglins::saved_as_picked(nbt, slot));
         }
     }
 }
