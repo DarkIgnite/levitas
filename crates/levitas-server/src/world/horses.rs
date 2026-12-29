@@ -36,6 +36,9 @@ const MAX_MOVE: f64 = 10.0;
 #[derive(Debug, Clone)]
 pub struct Horse {
     pub saddled: bool,
+    /// The saddle it wears, with its name and other components, or empty for a plain one
+    /// (see `Horse::saddle_item`).
+    pub saddle: Stack,
     pub temper: u32,
     /// The player on its back.
     pub rider: Option<i32>,
@@ -52,6 +55,30 @@ pub struct Horse {
     pub armor: Stack,
     /// The slots of the chest on its back (donkeys, mules, llamas), if it carries one.
     pub chest: Option<Vec<Stack>>,
+}
+
+impl Horse {
+    /// The saddle on its back, or an empty stack.
+    pub fn saddle_item(&self) -> Stack {
+        if !self.saddled {
+            return Stack::EMPTY;
+        }
+        if !self.saddle.is_empty() {
+            return self.saddle;
+        }
+        ItemInfo::id_of("minecraft:saddle").map_or(Stack::EMPTY, |s| Stack::new(s, 1))
+    }
+
+    /// Puts `stack` on its back as its saddle; an empty stack takes the saddle off.
+    pub fn put_saddle(&mut self, stack: Stack) {
+        self.saddled = !stack.is_empty();
+        self.saddle = stack.with_count(stack.count.min(1));
+    }
+}
+
+/// Whether `stack` is a saddle.
+fn is_saddle(stack: &Stack) -> bool {
+    !stack.is_empty() && ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:saddle")
 }
 
 /// Whether `kind` is a horse of some kind.
@@ -99,6 +126,7 @@ pub fn roll(kind: MobKind, rng: &mut Rng) -> Horse {
     };
     Horse {
         saddled: false,
+        saddle: Stack::EMPTY,
         temper: 0,
         rider: None,
         speed,
@@ -194,14 +222,11 @@ pub fn horse_data(id: i32, mob: &Mob) -> Writer {
     packet.u8(0xFF)
 }
 
-/// The saddle a horse wears, or none.
-pub fn saddle_packet(id: i32, saddled: bool) -> Writer {
+/// The saddle a horse wears, or none (an empty stack).
+pub fn saddle_packet(id: i32, saddle: Stack) -> Writer {
     let packet = Writer::packet(clientbound::SET_EQUIPMENT)
         .varint(id)
         .u8(SLOT_SADDLE);
-    let saddle = ItemInfo::id_of("minecraft:saddle")
-        .filter(|_| saddled)
-        .map_or(Stack::EMPTY, |item| Stack::new(item, 1));
     crate::inventory::write_stack(packet, saddle)
 }
 
@@ -237,7 +262,7 @@ pub fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     };
     let mut out = vec![horse_data(id, mob), attributes_packet(id, horse)];
     if horse.saddled {
-        out.push(saddle_packet(id, true));
+        out.push(saddle_packet(id, horse.saddle_item()));
     }
     if horse.rider.is_some() {
         out.push(passengers(id, horse.rider));
@@ -281,12 +306,7 @@ pub fn write_nbt(mob: &Mob, kept: Option<&Compound>, nbt: &mut Compound) {
         .unwrap_or_default();
     equipment.remove("saddle");
     if horse.saddled {
-        equipment.insert(
-            "saddle",
-            Compound::new()
-                .with("id", "minecraft:saddle")
-                .with("count", 1i32),
-        );
+        equipment.insert("saddle", horse.saddle_item().to_nbt());
     }
     super::horse_gear::write_equipment(mob, &mut equipment);
     // Written even when empty, so that gear taken off is not brought back from the copy
@@ -336,12 +356,18 @@ pub fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         // Tamed by someone, unknown who.
         mob.owner = Some(0);
     }
-    horse.saddled = nbt
+    let saddle = nbt
         .get("equipment")
         .and_then(Tag::as_compound)
-        .is_some_and(|e| e.get("saddle").is_some())
+        .and_then(|e| e.get("saddle"))
         // Before 1.21.5 the saddle had its own tag.
-        || nbt.get("SaddleItem").is_some();
+        .or_else(|| nbt.get("SaddleItem"));
+    horse.saddled = saddle.is_some();
+    horse.saddle = saddle
+        .and_then(Tag::as_compound)
+        .map(Stack::from_nbt)
+        .filter(is_saddle)
+        .map_or(Stack::EMPTY, |s| s.with_count(1));
     super::horse_gear::read_nbt(mob.kind, horse, nbt);
     for attr in nbt.list("attributes").into_iter().flatten() {
         let Some(a) = attr.as_compound() else {
@@ -421,10 +447,19 @@ impl World {
             return true;
         }
         if held == "minecraft:saddle" && takes_saddle(kind) && tame && adult && !saddled {
+            let saddle = self
+                .players
+                .get(&id)
+                .and_then(|p| p.inventory.slots.get(slot).copied())
+                .filter(is_saddle)
+                .map_or(Stack::EMPTY, |s| s.with_count(1));
             let mob = self.mobs.get_mut(&target).expect("checked");
-            mob.horse.as_mut().expect("checked").saddled = true;
+            let horse = mob.horse.as_mut().expect("checked");
+            horse.saddled = true;
+            horse.saddle = saddle;
+            let shown = horse.saddle_item();
             let pos = mob.pos;
-            self.show_mob(target, saddle_packet(target, true));
+            self.show_mob(target, saddle_packet(target, shown));
             self.play_sound_at("minecraft:entity.horse.saddle", pos, 1.0, 1.0, None);
             if survival {
                 let p = self.players.get_mut(&id).expect("player exists");
@@ -436,13 +471,13 @@ impl World {
         }
         if held == "minecraft:shears" && saddled && !ridden {
             let mob = self.mobs.get_mut(&target).expect("checked");
-            mob.horse.as_mut().expect("checked").saddled = false;
+            let horse = mob.horse.as_mut().expect("checked");
+            let saddle = horse.saddle_item();
+            horse.put_saddle(Stack::EMPTY);
             let pos = mob.pos;
-            self.show_mob(target, saddle_packet(target, false));
+            self.show_mob(target, saddle_packet(target, Stack::EMPTY));
             self.play_sound_at("minecraft:item.saddle.unequip", pos, 1.0, 1.0, None);
-            if let Some(item) = ItemInfo::id_of("minecraft:saddle") {
-                self.scatter_item([pos[0], pos[1] + 1.0, pos[2]], Stack::new(item, 1));
-            }
+            self.scatter_item([pos[0], pos[1] + 1.0, pos[2]], saddle);
             if survival {
                 self.damage_item(id, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
             }

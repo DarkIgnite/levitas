@@ -11,8 +11,9 @@
 //!   ridden); with a saddle on as well, the armour comes off first.
 //! - A tamed adult donkey, mule or llama takes a chest by using one on it. The chest
 //!   gives 15 slots, or a llama 3 per point of strength. It never comes off again:
-//!   killing the animal drops the chest with everything in it, along with its saddle,
-//!   armour or carpet.
+//!   killing the animal drops the chest with everything in it (even with the `mob_drops`
+//!   game rule off, just as broken containers spill with `block_drops` off), along with
+//!   its saddle, armour or carpet.
 //! - The inventory opens for a rider pressing the inventory key on a tamed horse (the
 //!   "open vehicle inventory" player command; on a chest boat it opens the boat's chest),
 //!   or for a sneaking player using a tamed adult that nobody rides. Its window has the
@@ -21,7 +22,9 @@
 //!   animal and shown to everyone who sees it. The window closes when the animal dies or
 //!   the player gets more than 8 blocks away.
 //! - Saved as vanilla: the armour in `equipment.body`, `ChestedHorse` for the kinds that
-//!   take a chest, and the chest's contents in `Items`, numbered from slot 2.
+//!   take a chest, and the chest's contents in `Items`, numbered from slot 0. (Before
+//!   1.20.5 they were numbered from 2, as the wiki's Donkey page still says; the change is
+//!   what shifted trader llamas' chests in MC-271109.)
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::menu;
@@ -154,9 +157,7 @@ pub fn write_nbt(mob: &Mob, nbt: &mut Compound) {
     }
     nbt.insert("ChestedHorse", i8::from(horse.chest.is_some()));
     if let Some(chest) = &horse.chest {
-        let items = crate::inventory::items_to_nbt(
-            chest.iter().enumerate().map(|(i, &stack)| (i + 2, stack)),
-        );
+        let items = crate::inventory::items_to_nbt(chest.iter().copied().enumerate());
         nbt.insert("Items", items);
     }
 }
@@ -180,8 +181,11 @@ pub fn read_nbt(kind: MobKind, horse: &mut Horse, nbt: &Compound) {
         let size = chest_size(kind, horse);
         let mut chest = vec![Stack::EMPTY; size];
         if let Some(list) = nbt.list("Items") {
+            // Items from before 1.20.5 (a `Count` byte) are numbered from slot 2.
+            let old = |t: &Tag| t.as_compound().is_some_and(|c| c.get("Count").is_some());
+            let first = if list.iter().any(old) { 2 } else { 0 };
             for (slot, stack) in crate::inventory::items_from_nbt(list) {
-                if let Some(s) = slot.checked_sub(2).filter(|&s| s < size) {
+                if let Some(s) = slot.checked_sub(first).filter(|&s| s < size) {
                     chest[s] = stack;
                 }
             }
@@ -290,8 +294,8 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     false
 }
 
-/// The rider pressed the inventory key: their tamed horse's inventory opens, or a chest
-/// boat's chest.
+/// A rider pressed the inventory key: the inventory of the tamed horse they sit on opens
+/// (from a camel's back seat too), or a chest boat's chest.
 pub(super) fn open_vehicle_inventory(w: &mut World, id: i32) {
     let Some(vehicle) = w
         .players
@@ -313,7 +317,7 @@ pub(super) fn open_vehicle_inventory(w: &mut World, id: i32) {
     let ok = w
         .mobs
         .get(&vehicle)
-        .is_some_and(|m| m.horse.as_ref().is_some_and(|h| h.rider == Some(id)) && is_tame(m));
+        .is_some_and(|m| m.horse.is_some() && m.alive() && is_tame(m));
     if ok {
         w.open_horse_inventory(id, vehicle);
     }
@@ -331,14 +335,10 @@ pub(super) fn window_slots(w: &World, target: i32, view: View) -> Vec<Stack> {
     let Some(horse) = &mob.horse else {
         return slots;
     };
-    if horse.saddled {
-        slots[0] = ItemInfo::id_of("minecraft:saddle").map_or(Stack::EMPTY, |s| Stack::new(s, 1));
-    }
+    slots[0] = horse.saddle_item();
     slots[1] = match layout.body {
         HorseBody::Armor => horse.armor,
-        HorseBody::Carpet => super::llamas::carpet(mob)
-            .and_then(ItemInfo::id_of)
-            .map_or(Stack::EMPTY, |c| Stack::new(c, 1)),
+        HorseBody::Carpet => super::llamas::carpet_item(mob),
         HorseBody::None => Stack::EMPTY,
     };
     if let Some(chest) = &horse.chest {
@@ -351,23 +351,23 @@ pub(super) fn window_slots(w: &World, target: i32, view: View) -> Vec<Stack> {
 /// Stores a horse's window slots back on it: gear put on or taken off shows on the
 /// animal, and others looking into the same inventory see the change.
 pub(super) fn store_window(w: &mut World, player: i32, target: i32, slots: &[Stack]) {
-    let Some(mut mob) = w.mobs.remove(&target) else {
-        // Gone: what was put in falls back out.
+    if !w.mobs.get(&target).is_some_and(Mob::alive) {
+        // Gone, or dying with its gear already dropped: what was put in falls back out.
         for &stack in slots.iter().filter(|s| !s.is_empty()) {
             w.throw_from_player(player, stack);
         }
         return;
-    };
+    }
+    let mut mob = w.mobs.remove(&target).expect("checked");
     let layout = slots_of(&mob);
     let mut packets = Vec::new();
     let mut sounds = Vec::new();
-    let carpet = super::llamas::carpet(&mob).map(str::to_owned);
+    let carpet = super::llamas::carpet_item(&mob);
     if let Some(horse) = mob.horse.as_mut() {
-        let saddled = !slots[0].is_empty();
-        if layout.saddle && horse.saddled != saddled {
-            horse.saddled = saddled;
-            packets.push(horses::saddle_packet(target, saddled));
-            if saddled {
+        if layout.saddle && horse.saddle_item() != slots[0] {
+            horse.put_saddle(slots[0]);
+            packets.push(horses::saddle_packet(target, slots[0]));
+            if !slots[0].is_empty() {
                 sounds.push("minecraft:entity.horse.saddle");
             }
         }
@@ -379,15 +379,10 @@ pub(super) fn store_window(w: &mut World, player: i32, target: i32, slots: &[Sta
                     sounds.push("minecraft:entity.horse.armor");
                 }
             }
-            HorseBody::Carpet => {
-                let new = ItemInfo::get(slots[1].item)
-                    .filter(|_| !slots[1].is_empty())
-                    .map(|i| i.name);
-                if new != carpet.as_deref() {
-                    packets.push(super::llamas::set_carpet(target, &mut mob, new));
-                    if new.is_some() {
-                        sounds.push("minecraft:entity.llama.swag");
-                    }
+            HorseBody::Carpet if carpet != slots[1] => {
+                packets.push(super::llamas::set_carpet(target, &mut mob, slots[1]));
+                if !slots[1].is_empty() {
+                    sounds.push("minecraft:entity.llama.swag");
                 }
             }
             _ => {}
@@ -425,26 +420,29 @@ pub(super) fn store_window(w: &mut World, player: i32, target: i32, slots: &[Sta
 }
 
 /// The animal died: its saddle, armour, carpet and chest drop, with what was in the
-/// chest.
+/// chest. The `mob_drops` game rule holds back only what it wears, never the chest and
+/// what players stored in it.
 pub(super) fn killed(w: &mut World, mob: &mut Mob) {
-    let carpet = super::llamas::carpet(mob).map(str::to_owned);
+    drop_gear(w, mob, crate::rules::bool("mob_drops"));
+}
+
+fn drop_gear(w: &mut World, mob: &mut Mob, mob_drops: bool) {
+    let carpet = super::llamas::carpet_item(mob);
     let Some(horse) = mob.horse.as_mut() else {
         return;
     };
-    let mut drops = Vec::new();
-    if std::mem::take(&mut horse.saddled) {
-        drops.extend(ItemInfo::id_of("minecraft:saddle").map(|s| Stack::new(s, 1)));
+    let mut drops = vec![
+        horse.saddle_item(),
+        std::mem::take(&mut horse.armor),
+        carpet,
+    ];
+    horse.put_saddle(Stack::EMPTY);
+    if !mob_drops {
+        drops.clear();
     }
-    drops.push(std::mem::take(&mut horse.armor));
     if let Some(chest) = horse.chest.take() {
         drops.extend(ItemInfo::id_of("minecraft:chest").map(|c| Stack::new(c, 1)));
         drops.extend(chest);
-    }
-    if let Some(c) = carpet.as_deref().and_then(ItemInfo::id_of) {
-        drops.push(Stack::new(c, 1));
-    }
-    if !crate::rules::bool("mob_drops") {
-        return;
     }
     for stack in drops.into_iter().filter(|s| !s.is_empty()) {
         w.scatter_item(mob.pos, stack);
@@ -690,12 +688,12 @@ mod tests {
             (item("minecraft:dirt"), 10)
         );
 
-        // Saved as vanilla: ChestedHorse and Items from slot 2.
+        // Saved as vanilla: ChestedHorse and Items from slot 0.
         let nbt = w.mobs[&id].to_nbt();
         assert_eq!(nbt.int("ChestedHorse"), Some(1));
         let items = crate::inventory::items_from_nbt(nbt.list("Items").unwrap());
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0].0, 2);
+        assert_eq!(items[0].0, 0);
         let back = Mob::read(&nbt, &mut w.rng).unwrap();
         assert_eq!(
             back.horse.as_ref().unwrap().chest.as_ref().unwrap()[0].count,
@@ -783,6 +781,129 @@ mod tests {
         w.players.get_mut(&alice).unwrap().pos = [40.5, -60.0, 2.5];
         tick_world(&mut w);
         assert!(w.players[&alice].open.is_none());
+    }
+
+    /// Uses the item in hand on an animal, as `mobs.rs` does.
+    fn use_gear(w: &mut World, player: i32, id: i32, held: &str) {
+        if !super::super::llamas::use_on(w, player, id, 36, held) {
+            w.use_on_horse(player, id, 36, held);
+        }
+    }
+
+    fn count_items(w: &World, name: &str) -> i32 {
+        let of = |s: Stack| if s.item == item(name) { s.count } else { 0 };
+        w.items.values().map(|i| of(i.stack())).sum()
+    }
+
+    #[test]
+    fn chests_from_before_1_20_5_are_numbered_from_slot_2() {
+        let (mut w, _) = world_with_player();
+        let id = tame(&mut w, MobKind::Donkey);
+        let mut nbt = w.mobs[&id].to_nbt();
+        nbt.insert("ChestedHorse", 1i8);
+        let saved = |slot: i8, count: &str| {
+            Tag::Compound(
+                Compound::new()
+                    .with("Slot", slot)
+                    .with("id", "minecraft:dirt")
+                    .with(count, 3i8),
+            )
+        };
+        let mut read = |items: Vec<Tag>| {
+            nbt.insert("Items", items);
+            let mob = Mob::read(&nbt, &mut w.rng).unwrap();
+            let chest = mob.horse.unwrap().chest.unwrap();
+            let used = |(i, s): (usize, &Stack)| (!s.is_empty()).then_some(i);
+            chest.iter().enumerate().filter_map(used).collect()
+        };
+        let now: Vec<usize> = read(vec![saved(0, "count"), saved(14, "count")]);
+        assert_eq!(now, [0, 14]);
+        let old: Vec<usize> = read(vec![saved(2, "Count"), saved(16, "Count")]);
+        assert_eq!(old, [0, 14]);
+    }
+
+    #[test]
+    fn without_mob_drops_only_what_is_worn_is_lost() {
+        let (mut w, _) = world_with_player();
+        let id = tame(&mut w, MobKind::Mule);
+        let mut mob = w.mobs.remove(&id).unwrap();
+        let h = mob.horse.as_mut().unwrap();
+        h.saddled = true;
+        let mut chest = vec![Stack::EMPTY; 15];
+        chest[4] = Stack::new(item("minecraft:diamond"), 7);
+        h.chest = Some(chest);
+        drop_gear(&mut w, &mut mob, false);
+        assert_eq!(count_items(&w, "minecraft:diamond"), 7);
+        assert_eq!(count_items(&w, "minecraft:chest"), 1);
+        assert_eq!(count_items(&w, "minecraft:saddle"), 0);
+    }
+
+    #[test]
+    fn what_is_put_into_a_dying_animal_falls_back_out() {
+        let (mut w, alice) = world_with_player();
+        let id = tame(&mut w, MobKind::Donkey);
+        w.mobs.get_mut(&id).unwrap().horse.as_mut().unwrap().chest = Some(vec![Stack::EMPTY; 15]);
+        w.open_horse_inventory(alice, id);
+        let window = w.players[&alice].open.as_ref().unwrap().window;
+        let mut mob = w.mobs.remove(&id).unwrap();
+        w.kill_mob(id, &mut mob);
+        assert!(!mob.alive());
+        w.mobs.insert(id, mob);
+        // Clicks that arrive before the window closes: into the chest, and the saddle.
+        for (name, slot) in [("minecraft:diamond", 5), ("minecraft:saddle", 0)] {
+            w.players.get_mut(&alice).unwrap().inventory.carried = Stack::new(item(name), 1);
+            w.container_click(alice, window, slot, 0, 0, Vec::new(), Stack::EMPTY);
+            assert!(w.players[&alice].inventory.carried.is_empty());
+            assert_eq!(count_items(&w, name), 1, "{name}");
+        }
+        assert!(w.mobs.contains_key(&id), "still there, dying");
+    }
+
+    #[test]
+    fn a_camels_second_rider_opens_its_inventory_too() {
+        let (mut w, alice) = world_with_player();
+        let id = tame(&mut w, MobKind::Camel);
+        let bob = next_entity_id();
+        w.mobs.get_mut(&id).unwrap().horse.as_mut().unwrap().rider = Some(bob);
+        w.players.get_mut(&alice).unwrap().riding = Some(id);
+        open_vehicle_inventory(&mut w, alice);
+        let view = w.players[&alice].open.as_ref().unwrap().view;
+        assert!(matches!(view, View::Horse(t, _) if t == id));
+    }
+
+    #[test]
+    fn named_saddles_and_carpets_keep_their_names() {
+        let (mut w, alice) = world_with_player();
+        for (kind, name, slot) in [
+            (MobKind::Horse, "minecraft:saddle", 0),
+            (MobKind::Llama, "minecraft:red_carpet", 1),
+        ] {
+            let id = tame(&mut w, kind);
+            let mut named = Stack::new(item(name), 1);
+            named.name = Some("Dusty");
+            w.open_horse_inventory(alice, id);
+            let window = w.players[&alice].open.as_ref().unwrap().window;
+            let click = |w: &mut World| {
+                w.container_click(alice, window, slot, 0, 0, Vec::new(), Stack::EMPTY)
+            };
+            w.players.get_mut(&alice).unwrap().inventory.carried = named;
+            click(&mut w);
+            assert!(w.players[&alice].inventory.carried.is_empty());
+            // Through a save, and back out of the window.
+            let back = Mob::read(&w.mobs[&id].to_nbt(), &mut w.rng).unwrap();
+            w.mobs.insert(id, back);
+            click(&mut w);
+            assert_eq!(w.players[&alice].inventory.carried, named);
+            w.players.get_mut(&alice).unwrap().inventory.carried = Stack::EMPTY;
+            w.close_container(alice);
+
+            // Put on by hand, and sheared off again.
+            w.players.get_mut(&alice).unwrap().inventory.slots[36] = named;
+            use_gear(&mut w, alice, id, name);
+            assert!(w.players[&alice].inventory.slots[36].is_empty());
+            use_gear(&mut w, alice, id, "minecraft:shears");
+            assert!(w.items.values().any(|i| i.stack() == named), "{name}");
+        }
     }
 
     #[test]

@@ -64,8 +64,8 @@ pub struct Spit {
 /// A llama's own state, kept in `Mob::kin`.
 #[derive(Debug, Default)]
 pub struct Llama {
-    /// The carpet it wears (an item name), if any.
-    pub carpet: Option<String>,
+    /// The carpet it wears, if any.
+    pub carpet: Option<Stack>,
     pub foe: Option<Foe>,
     /// Ticks until it may spit again.
     pub cooldown: u32,
@@ -92,15 +92,22 @@ fn peek(mob: &Mob) -> Option<&Llama> {
     mob.kin.as_ref().and_then(|k| k.downcast_ref::<Llama>())
 }
 
-/// The carpet a llama wears, if any.
-pub fn carpet(mob: &Mob) -> Option<&str> {
-    peek(mob).and_then(|l| l.carpet.as_deref())
+/// The carpet a llama wears, or an empty stack.
+pub fn carpet_item(mob: &Mob) -> Stack {
+    peek(mob).and_then(|l| l.carpet).unwrap_or(Stack::EMPTY)
 }
 
-/// Puts a carpet on llama `id` (or takes it off), returning the packet its viewers
+/// The name of the carpet a llama wears, if any.
+#[cfg(test)]
+pub fn carpet(mob: &Mob) -> Option<&'static str> {
+    let stack = peek(mob)?.carpet?;
+    ItemInfo::get(stack.item).map(|i| i.name)
+}
+
+/// Puts a carpet on llama `id` (or with an empty stack takes it off), returning the packet its viewers
 /// need (the horse inventory screen, `horse_gear.rs`).
-pub fn set_carpet(id: i32, mob: &mut Mob, carpet: Option<&str>) -> Writer {
-    state(mob).carpet = carpet.map(str::to_owned);
+pub fn set_carpet(id: i32, mob: &mut Mob, carpet: Stack) -> Writer {
+    state(mob).carpet = Some(carpet).filter(|c| !c.is_empty());
     carpet_packet(id, carpet)
 }
 
@@ -131,15 +138,12 @@ fn angle(degrees: f64) -> u8 {
     (degrees.rem_euclid(360.0) / 360.0 * 256.0) as i32 as u8
 }
 
-/// The carpet a llama wears, or none, as its viewers should see it.
-fn carpet_packet(id: i32, carpet: Option<&str>) -> Writer {
+/// The carpet a llama wears, or none (an empty stack), as its viewers should see it.
+fn carpet_packet(id: i32, carpet: Stack) -> Writer {
     let packet = Writer::packet(clientbound::SET_EQUIPMENT)
         .varint(id)
         .u8(SLOT_BODY);
-    let stack = carpet
-        .and_then(ItemInfo::id_of)
-        .map_or(Stack::EMPTY, |item| Stack::new(item, 1));
-    crate::inventory::write_stack(packet, stack)
+    crate::inventory::write_stack(packet, carpet)
 }
 
 fn spit_spawn(spit: &Spit, shooter: i32) -> Writer {
@@ -234,15 +238,19 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     let tame = mob.owner.is_some();
     let adult = mob.age >= 0;
     let ridden = mob.horse.as_ref().is_some_and(|h| h.rider.is_some());
-    let worn = carpet(mob).map(str::to_owned);
-    let survival = w.players.get(&player).is_some_and(|p| p.survival());
+    let worn = carpet_item(mob);
+    let Some(p) = w.players.get(&player) else {
+        return false;
+    };
+    let survival = p.survival();
+    let in_hand = p.inventory.slots[slot].with_count(1);
     // Only onto a bare back, and not while ridden: otherwise the click mounts it.
-    if is_carpet(held) && tame && adult && !ridden && worn.is_none() {
+    if is_carpet(held) && tame && adult && !ridden && worn.is_empty() {
         let mob = w.mobs.get_mut(&target).expect("checked");
-        state(mob).carpet = Some(held.to_owned());
+        let packet = set_carpet(target, mob, in_hand);
         let pos = mob.pos;
         let m = w.mobs.remove(&target).expect("checked");
-        w.send_to_viewers(&m, carpet_packet(target, Some(held)));
+        w.send_to_viewers(&m, packet);
         w.mobs.insert(target, m);
         w.play_sound_at("minecraft:entity.llama.swag", pos, 0.5, 1.0, None);
         if survival {
@@ -253,20 +261,15 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
         }
         return true;
     }
-    if held == "minecraft:shears" && !ridden {
-        let Some(old) = worn else {
-            return false;
-        };
+    if held == "minecraft:shears" && !ridden && !worn.is_empty() {
         let mob = w.mobs.get_mut(&target).expect("checked");
-        state(mob).carpet = None;
+        let packet = set_carpet(target, mob, Stack::EMPTY);
         let pos = mob.pos;
         let m = w.mobs.remove(&target).expect("checked");
-        w.send_to_viewers(&m, carpet_packet(target, None));
+        w.send_to_viewers(&m, packet);
         w.mobs.insert(target, m);
         w.play_sound_at("minecraft:item.llama_carpet.unequip", pos, 1.0, 1.0, None);
-        if let Some(item) = ItemInfo::id_of(&old) {
-            w.scatter_item([pos[0], pos[1] + 1.0, pos[2]], Stack::new(item, 1));
-        }
+        w.scatter_item([pos[0], pos[1] + 1.0, pos[2]], worn);
         if survival {
             w.damage_item(player, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
         }
@@ -313,9 +316,11 @@ fn provoke(llama: &mut Llama, foe: Foe) {
 }
 
 pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
-    match carpet(mob) {
-        Some(c) if is_llama(mob.kind) => vec![carpet_packet(id, Some(c))],
-        _ => Vec::new(),
+    let carpet = carpet_item(mob);
+    if is_llama(mob.kind) && !carpet.is_empty() {
+        vec![carpet_packet(id, carpet)]
+    } else {
+        Vec::new()
     }
 }
 
@@ -330,8 +335,9 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
         .cloned()
         .unwrap_or_default();
     equipment.remove("body");
-    if let Some(c) = carpet(mob) {
-        equipment.insert("body", Compound::new().with("id", c).with("count", 1i32));
+    let carpet = carpet_item(mob);
+    if !carpet.is_empty() {
+        equipment.insert("body", carpet.to_nbt());
     }
     // Written even when empty, so that a carpet taken off is not brought back from the
     // copy kept of what was loaded.
@@ -350,11 +356,10 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         None => nbt.get("body_armor_item").or_else(|| nbt.get("DecorItem")),
     }
     .and_then(Tag::as_compound)
-    .and_then(|b| b.str("id"))
-    .filter(|id| is_carpet(id))
-    .map(str::to_owned);
+    .map(Stack::from_nbt)
+    .filter(|s| ItemInfo::get(s.item).is_some_and(|i| is_carpet(i.name)));
     if let Some(c) = body {
-        state(mob).carpet = Some(c);
+        state(mob).carpet = Some(c.with_count(1));
     }
 }
 
