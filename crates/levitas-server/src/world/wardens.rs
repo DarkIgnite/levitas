@@ -394,8 +394,12 @@ pub(super) fn read_tracker(w: &mut World, uuid: u128, nbt: &Compound) {
 }
 
 /// Drops what this world keeps of a player's warnings (they left, or went to another
-/// dimension with them).
+/// dimension with them), once they are out of `players`. Another login with the same
+/// UUID keeps them.
 pub(super) fn forget_tracker(w: &mut World, uuid: u128) {
+    if w.players.values().any(|p| p.profile.uuid == uuid) {
+        return;
+    }
     if let Some(s) = w
         .kin_state
         .get_mut(KEY)
@@ -1877,7 +1881,7 @@ mod tests {
 
     #[test]
     fn warnings_are_saved_with_the_player() {
-        let (mut w, _) = world_with_player();
+        let (mut w, alice) = world_with_player();
         let mut s = take_state(&mut w);
         s.warnings.insert(
             11,
@@ -1894,7 +1898,11 @@ mod tests {
         assert_eq!(t.int("warning_level"), Some(3));
         assert_eq!(t.int("cooldown_ticks"), Some(120));
         assert_eq!(t.int("ticks_since_last_warning"), Some(400));
-        forget_tracker(&mut w, 11);
+        // An old connection timing out after they logged in again leaves them be.
+        let old = add_player(&mut w, "Alice", 11, [0.5, -60.0, 0.5]);
+        w.leave(old);
+        assert_eq!(state_ref(&w).unwrap().warnings[&11].level, 3);
+        w.leave(alice);
         assert!(state_ref(&w).unwrap().warnings.is_empty());
         read_tracker(&mut w, 11, &nbt);
         let back = state_ref(&w).unwrap().warnings[&11];

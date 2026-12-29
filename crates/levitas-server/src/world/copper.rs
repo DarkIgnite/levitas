@@ -27,6 +27,9 @@ use crate::inventory::OFFHAND;
 
 /// Level events for the particles (and the waxing sound).
 const LEVEL_EVENT_ELECTRIC_SPARK: i32 = 3002;
+/// Data of the electric spark event: sparks over the block's faces. 0 to 2 would draw
+/// them along an axis instead, as for a lightning rod.
+const SPARK_ON_FACES: i32 = -1;
 const LEVEL_EVENT_WAX_ON: i32 = 3003;
 const LEVEL_EVENT_WAX_OFF: i32 = 3004;
 const LEVEL_EVENT_SCRAPE: i32 = 3005;
@@ -268,7 +271,7 @@ impl World {
                 };
                 if stage > 0 {
                     self.set_copper(next, state, false, stage - 1);
-                    self.copper_event(LEVEL_EVENT_ELECTRIC_SPARK, next, None);
+                    self.level_event(LEVEL_EVENT_ELECTRIC_SPARK, next, SPARK_ON_FACES);
                 }
                 at = next;
             }

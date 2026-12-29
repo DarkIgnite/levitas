@@ -549,7 +549,9 @@ impl World {
     }
 
     /// The hive or nest at `pos` as an item that keeps its bees and honey level, in
-    /// vanilla's `minecraft:bees` and `minecraft:block_state` components.
+    /// vanilla's `minecraft:bees` and `minecraft:block_state` components. No bees and
+    /// no honey are the item's defaults, so an empty hive is a plain item that stacks
+    /// with any other.
     fn hive_item(&self, pos: BlockPos, state: u16) -> Option<Stack> {
         let item = ItemInfo::id_of(blocks::name(state))?;
         let bees: Vec<Tag> = match self.block_entities.get(&pos) {
@@ -567,10 +569,16 @@ impl World {
                 .collect(),
             _ => Vec::new(),
         };
-        let components = Compound::new().with("minecraft:bees", bees).with(
-            "minecraft:block_state",
-            Compound::new().with("honey_level", honey(state).to_string()),
-        );
+        let mut components = Compound::new();
+        if !bees.is_empty() {
+            components.insert("minecraft:bees", bees);
+        }
+        if honey(state) > 0 {
+            components.insert(
+                "minecraft:block_state",
+                Compound::new().with("honey_level", honey(state).to_string()),
+            );
+        }
         let mut stack = Stack::new(item, 1);
         stack.extra = crate::item_extras::unknown_of(&components);
         Some(stack)
@@ -1051,6 +1059,39 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_silk_touched_nest_is_a_plain_item() {
+        let mut w = world();
+        let silk = crate::enchanting::enchantment_id("minecraft:silk_touch").unwrap();
+        let mut pickaxe = Stack::new(ItemInfo::id_of("minecraft:iron_pickaxe").unwrap(), 1);
+        pickaxe.enchants.set(silk, 1);
+        let alice = player(&mut w, pickaxe, false);
+        let pos = BlockPos::new(3, -58, 3);
+        nest(&mut w, pos);
+        w.block_entities
+            .insert(pos, BlockEntity::Beehive(Box::default()));
+        let state = w.block(pos);
+        w.break_block(alice, pos, state);
+        let items = dropped(&w, "minecraft:bee_nest");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].extra, None);
+
+        // Bees without honey, or honey without bees, keep just what they have.
+        occupied_nest(&mut w, pos, "0");
+        let state = w.block(pos);
+        let saved = w.hive_item(pos, state).unwrap().to_nbt();
+        let components = saved.compound("components").unwrap();
+        assert!(components.list("minecraft:bees").is_some());
+        assert!(components.compound("minecraft:block_state").is_none());
+        w.block_entities
+            .insert(pos, BlockEntity::Beehive(Box::default()));
+        let state = with(state, "honey_level", "2");
+        let saved = w.hive_item(pos, state).unwrap().to_nbt();
+        let components = saved.compound("components").unwrap();
+        assert!(components.list("minecraft:bees").is_none());
+        assert!(components.compound("minecraft:block_state").is_some());
+    }
+
+    #[test]
     fn a_nest_broken_without_silk_touch_lets_its_bees_out() {
         let mut w = world();
         let alice = player(&mut w, Stack::EMPTY, false);
@@ -1113,9 +1154,11 @@ mod tests {
             !w.mobs.values().any(|m| m.kind == MobKind::Bee),
             "calm inside"
         );
-        // Not full: the shears are fired out as an item.
+        // Not full: the shears stay in, no more worn than they were.
         w.dispense(dispenser, facing);
-        assert!(w.block_entities.get_mut(&dispenser).unwrap().stacks_mut()[0].is_empty());
+        let kept = w.block_entities.get_mut(&dispenser).unwrap().stacks_mut()[0];
+        assert_eq!((kept.item, kept.count, kept.damage), (shears.item, 1, 1));
+        assert!(dropped(&w, "minecraft:shears").is_empty());
 
         // Bottles: one fills in place, a second goes into another slot.
         let bottle = ItemInfo::id_of("minecraft:glass_bottle").unwrap();

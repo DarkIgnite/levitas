@@ -1300,12 +1300,10 @@ impl World {
             1,
         );
         self.save_player(id);
-        if let Some(p) = self.players.get(&id) {
-            wardens::forget_tracker(self, p.profile.uuid);
-        }
         let Some(player) = self.players.remove(&id) else {
             return;
         };
+        wardens::forget_tracker(self, player.profile.uuid);
         ONLINE.fetch_sub(1, Ordering::Relaxed);
         self.broadcast(
             Writer::packet(clientbound::REMOVE_ENTITIES)

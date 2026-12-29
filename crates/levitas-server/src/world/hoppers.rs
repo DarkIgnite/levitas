@@ -375,6 +375,11 @@ impl World {
                     return;
                 }
             }
+            // Nothing to shear: they stay in, unworn.
+            "minecraft:shears" => {
+                self.level_event(LEVEL_EVENT_DISPENSE_FAIL, pos, 0);
+                return;
+            }
             "minecraft:honeycomb" if self.dispense_wax(front, front_state) => Some(None),
             "minecraft:tnt" if replaceable => {
                 self.prime_tnt(front, tnt::FUSE);
