@@ -1176,7 +1176,7 @@ pub struct Mob {
     /// Whether a player dealt the last hit (some loot needs it).
     killed_by_player: bool,
     /// The weapon enchantments of the player who last hit it, for looting.
-    looting: Enchantments,
+    pub(super) looting: Enchantments,
     /// Negative while a baby (it grows up at 0), positive while resting after breeding.
     pub age: i32,
     /// Ticks of love mode left.
@@ -2374,11 +2374,8 @@ impl World {
             if mob.bee.is_some() && self.tick_bee(id, &mut mob) {
                 continue; // gone into its hive
             }
-            let resting =
-                (self.tick_critter(id, &mut mob)
-                    && mob.kind == MobKind::Fox
-                    && super::foxes::still(&mob))
-                    | super::kin::tick(self, id, &mut mob);
+            let resting = (self.tick_critter(id, &mut mob) && super::critters::still(&mob))
+                | super::kin::tick(self, id, &mut mob);
             if mob.kind.is_monster()
                 && !admiring
                 && mob.kind != MobKind::Shulker
@@ -2407,7 +2404,7 @@ impl World {
             } else if Self::horse_steered(&mob) {
                 // Its rider's client moves it.
             } else if mob.kind == MobKind::Shulker || resting {
-                // Fixed to its block, or a fox asleep.
+                // Fixed to its block, a fox asleep, or an axolotl playing dead.
             } else if (mob.kind.swims() || super::critters::amphibious(mob.kind))
                 && self.in_water(mob.pos)
             {
@@ -2542,7 +2539,9 @@ impl World {
                         && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < RABBIT_SHY
                         // Foxes do not flee from players they trust, or who sneak up.
                         && !(mob.kind == MobKind::Fox
-                            && (p.sneaking || super::foxes::trusts(mob, p.profile.uuid)))
+                            && (p.sneaking
+                                || super::foxes::defending(mob)
+                                || super::foxes::trusts(mob, p.profile.uuid)))
                 })
             })
             .flatten()
@@ -2937,7 +2936,7 @@ impl World {
         mob.ambient += 1;
         if self.rng.below(1000) < mob.ambient.max(0) as u32 {
             mob.ambient = -80;
-            if !super::parrots::imitate(self, mob) {
+            if !super::parrots::imitate(self, mob) && !super::foxes::ambient(self, mob) {
                 let sound = format!("minecraft:entity.{}.ambient", super::kin::sound_name(mob));
                 self.mob_sound(mob, &sound);
             }
@@ -3196,6 +3195,9 @@ impl World {
                 .varint(cause)
                 .bool(false),
         );
+        if mob.health <= 0.0 {
+            super::foxes::totem(self, target, &mut mob, damage_type);
+        }
         let killed = mob.health <= 0.0 && mob.dying.is_none();
         if mob.health <= 0.0 {
             self.kill_mob(target, &mut mob);
@@ -3221,6 +3223,7 @@ impl World {
                 1,
             );
             self.advance(attacker, super::advancements::Trigger::KilledEntity(kind));
+            super::axolotls::helped(self, attacker, target);
         }
         if let Some(attacker) = anger_piglins {
             self.anger_piglins(at, attacker);

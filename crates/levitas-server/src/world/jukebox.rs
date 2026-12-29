@@ -114,6 +114,11 @@ impl Jukebox {
         }
     }
 
+    /// Whether its song began within the last `ticks` ticks.
+    pub fn just_started(&self, ticks: u64) -> bool {
+        self.signal() > 0 && self.played < ticks
+    }
+
     /// Whether a hopper may take the disc: only once its song is over.
     pub fn done(&self) -> bool {
         self.finished || self.items[0].is_empty()

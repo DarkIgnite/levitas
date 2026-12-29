@@ -3,9 +3,10 @@
 //! Behaviour follows the Minecraft Wiki (Fox):
 //! - A fox goes to items lying near it and picks one up in its mouth, which is its main
 //!   hand. It prefers food: holding anything else, it drops that for food. Food it holds
-//!   it eats after 30 seconds, with the food's side effects (a stew leaves its bowl). A
-//!   weapon in its mouth adds to its bite. It drops what it holds when it dies. It picks
-//!   nothing up while the `mob_griefing` rule is off.
+//!   it eats after 30 seconds, with the food's side effects (a stew leaves its bowl,
+//!   chorus fruit teleports it). A weapon in its mouth adds to its bite, enchantments
+//!   included, and a totem of undying saves it from death. It drops what it holds when
+//!   it dies. It picks nothing up while the `mob_griefing` rule is off.
 //! - A ripe sweet berry bush (age 2 or 3) within 16 blocks draws it: it drops what it
 //!   held, picks the berries like a player would (the bush goes back to age 1), keeps
 //!   one in its mouth and lets the rest fall.
@@ -14,9 +15,13 @@
 //! - A baby bred by a player trusts them, and does not flee from them as it grows up;
 //!   no fox flees from a player sneaking up on it. Trusted players are saved in
 //!   `Trusted`, as vanilla saves them, and what it holds under `equipment`.
+//! - It attacks what hurts a player it trusts within 15 blocks of it, but for a few
+//!   kinds of mob, and other players it trusts.
+//! - It runs from wolves and polar bears; one that trusts somebody does not mind tamed
+//!   wolves. It snores asleep, and screeches at night with no player within 16 blocks.
 
 use levitas_nbt::{Compound, Tag};
-use levitas_registry::OnConsume;
+use levitas_registry::{mob_effect, OnConsume};
 
 use super::effects::ActiveEffect;
 use super::mobs::{yaw_towards, Mob, MobKind};
@@ -28,9 +33,11 @@ const DATA_FOX_FLAGS: u8 = 19;
 const FLAG_CROUCHING: u8 = 0x04;
 const FLAG_POUNCING: u8 = 0x10;
 const FLAG_SLEEPING: u8 = 0x20;
+const FLAG_DEFENDING: u8 = 0x80;
 const SERIALIZER_BYTE: i32 = 0;
 /// Chewing particles from the item in its mouth.
 const ENTITY_EVENT_CHEW: i8 = 45;
+const ENTITY_EVENT_TOTEM: i8 = 35;
 /// Ticks food is held before it is eaten (30 seconds).
 const EAT_AFTER: u32 = 600;
 /// How far it looks for items, and how often (spread over the ticks by entity ID).
@@ -50,6 +57,17 @@ const POUNCE_MAX: f64 = 5.0;
 const POUNCE_COOLDOWN: u32 = 60;
 /// Ticks after dropping something before it picks anything up again.
 const DROP_DELAY: u32 = 40;
+/// It defends trusted players this close, and gives up on a foe this far off.
+const DEFEND_RANGE: f64 = 15.0;
+const DEFEND_CHASE: f64 = 24.0;
+/// It runs from wolves and polar bears this close, for this long, looking this often.
+const FLEE_RANGE: f64 = 8.0;
+const FLEE_TICKS: u32 = 40;
+const FLEE_SCAN_EVERY: u64 = 10;
+/// No screeching with a player within this many blocks; otherwise one ambient sound in
+/// so many at night is a screech (the wiki gives no odds).
+const SCREECH_RANGE: f64 = 16.0;
+const SCREECH_ODDS: u32 = 5;
 /// The equipment packet's slot number for the main hand.
 const MAIN_HAND: u8 = 0;
 
@@ -67,6 +85,8 @@ pub struct Fox {
     item: Option<i32>,
     berry: Option<BlockPos>,
     pickup_delay: u32,
+    /// Who hurt a player it trusts: a mob or another player.
+    foe: Option<i32>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -98,6 +118,11 @@ pub(super) fn trusts(mob: &Mob, uuid: u128) -> bool {
     fox_of(mob).is_some_and(|f| f.trusted.contains(&uuid))
 }
 
+/// Whether it is fighting for a player it trusts.
+pub(super) fn defending(mob: &Mob) -> bool {
+    fox_of(mob).is_some_and(|f| f.foe.is_some())
+}
+
 /// What the fox holds in its mouth.
 pub(super) fn held(mob: &Mob) -> Stack {
     fox_of(mob).map_or(Stack::EMPTY, |f| f.held)
@@ -109,13 +134,11 @@ pub(super) fn still(mob: &Mob) -> bool {
 }
 
 fn flags(mob: &Mob) -> u8 {
-    let mut flags = if mob.sitting { FLAG_SLEEPING } else { 0 };
-    match fox_of(mob).map(|f| f.pounce) {
-        Some(Pounce::Crouching(_)) => flags |= FLAG_CROUCHING,
-        Some(Pounce::Leaping(_)) => flags |= FLAG_POUNCING,
-        _ => {}
+    match fox_of(mob) {
+        Some(f) => flags_with(mob, f),
+        None if mob.sitting => FLAG_SLEEPING,
+        None => 0,
     }
-    flags
 }
 
 /// The fox's coat and flags (asleep, crouching, pouncing).
@@ -257,7 +280,10 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob, asleep: bool, night: b
         f.pounce = Pounce::Ready;
         true
     } else {
-        (night && hunt(w, mob, &mut f)) || forage(w, id, mob, &mut f)
+        fight(w, id, mob, &mut f)
+            || flee(w, id, mob, &mut f)
+            || (night && hunt(w, mob, &mut f))
+            || forage(w, id, mob, &mut f)
     };
     put(mob, f);
     if flags(mob) != before {
@@ -272,6 +298,9 @@ fn flags_with(mob: &Mob, f: &Fox) -> u8 {
         Pounce::Crouching(_) => flags |= FLAG_CROUCHING,
         Pounce::Leaping(_) => flags |= FLAG_POUNCING,
         Pounce::Ready => {}
+    }
+    if f.foe.is_some() {
+        flags |= FLAG_DEFENDING;
     }
     flags
 }
@@ -313,7 +342,8 @@ fn chew(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) {
             }
             OnConsume::Remove(ids) => mob.effects.retain(|e| !ids.contains(&e.id)),
             OnConsume::ClearAll => mob.effects.clear(),
-            _ => {}
+            OnConsume::TeleportRandomly => teleport(w, mob),
+            OnConsume::Apply { .. } => {}
         }
     }
     if let Some(left) = consumable.remainder.and_then(ItemInfo::id_of) {
@@ -321,8 +351,208 @@ fn chew(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) {
     }
 }
 
-/// Gives the fox (out of the mob map during its turn) a status effect.
-fn give(w: &mut World, id: i32, mob: &mut Mob, effect: i32, amplifier: u8, duration: i32) {
+/// Chorus fruit: to a random spot within 8 blocks where it can stand, in 16 tries.
+fn teleport(w: &mut World, mob: &mut Mob) {
+    for _ in 0..16 {
+        let [dx, dy, dz] = [0; 3].map(|_| (w.rng.f64() - 0.5) * 16.0);
+        let mut to = [mob.pos[0] + dx, (mob.pos[1] + dy).floor(), mob.pos[2] + dz];
+        if !w.mob_fits(mob.kind, to) {
+            continue;
+        }
+        // Down to the ground.
+        let mut below = to;
+        below[1] -= 1.0;
+        while w.mob_fits(mob.kind, below) && to[1] > f64::from(MIN_Y) {
+            to = below;
+            below[1] -= 1.0;
+        }
+        if to[1] <= f64::from(MIN_Y) || w.in_water(to) {
+            continue;
+        }
+        let from = std::mem::replace(&mut mob.pos, to);
+        mob.target = None;
+        mob.path.clear();
+        for at in [from, to] {
+            w.play_sound_at("minecraft:entity.fox.teleport", at, 1.0, 1.0, None);
+        }
+        return;
+    }
+}
+
+/// A blow of `damage_type` took a mob's last health: a fox with a totem of undying in
+/// its mouth lives on, as a player would.
+pub(super) fn totem(w: &mut World, id: i32, mob: &mut Mob, damage_type: &str) {
+    if mob.kind != MobKind::Fox
+        || !mob.alive()
+        || !held(mob).is_named("minecraft:totem_of_undying")
+        || matches!(
+            damage_type,
+            "minecraft:out_of_world" | "minecraft:generic_kill"
+        )
+    {
+        return;
+    }
+    let mut f = take(mob);
+    f.held = Stack::EMPTY;
+    put(mob, f);
+    mob.health = 1.0;
+    for old in std::mem::take(&mut mob.effects) {
+        w.send_to_viewers(mob, super::effects::remove_packet(id, old.id));
+    }
+    give(w, id, mob, mob_effect::REGENERATION, 1, 900);
+    give(w, id, mob, mob_effect::ABSORPTION, 1, 100);
+    give(w, id, mob, mob_effect::FIRE_RESISTANCE, 0, 800);
+    w.send_to_viewers(mob, mouth_packet(id, Stack::EMPTY));
+    w.send_to_viewers(mob, entity_event(id, ENTITY_EVENT_TOTEM));
+}
+
+/// Plays a fox's snoring or screeching in place of its ambient sound. Returns whether
+/// it did.
+pub(super) fn ambient(w: &mut World, mob: &Mob) -> bool {
+    if mob.kind != MobKind::Fox {
+        return false;
+    }
+    let sound = if mob.sitting {
+        "minecraft:entity.fox.sleep"
+    } else {
+        let night = w.dimension.has_sky() && w.day_time.rem_euclid(24_000) >= 12_000;
+        let alone = !w
+            .players
+            .values()
+            .any(|p| (0..3).all(|i| (p.pos[i] - mob.pos[i]).abs() <= SCREECH_RANGE));
+        if !night || !alone || w.rng.below(SCREECH_ODDS) != 0 {
+            return false;
+        }
+        "minecraft:entity.fox.screech"
+    };
+    let pitch = 0.8 + w.rng.f64() as f32 * 0.4;
+    w.play_sound_at(sound, mob.pos, 1.0, pitch, None);
+    true
+}
+
+/// `attacker` (a mob or another player) hurt player `victim`: foxes that trust the
+/// victim turn on it.
+pub(super) fn defend(w: &mut World, victim: i32, attacker: i32) {
+    let Some((at, uuid)) = w.players.get(&victim).map(|p| (p.pos, p.profile.uuid)) else {
+        return;
+    };
+    let by_player = w.players.get(&attacker).map(|p| p.profile.uuid);
+    let fights = match w.mobs.get(&attacker) {
+        // Foxes put up with these (MC-166787, MC-172371).
+        Some(m) => {
+            m.alive()
+                && !matches!(
+                    m.kind,
+                    MobKind::Dolphin
+                        | MobKind::Goat
+                        | MobKind::IronGolem
+                        | MobKind::Bee
+                        | MobKind::Slime
+                        | MobKind::MagmaCube
+                        | MobKind::Hoglin
+                        | MobKind::Zoglin
+                )
+        }
+        None => by_player.is_some() && attacker != victim,
+    };
+    if !fights {
+        return;
+    }
+    let mut angry = Vec::new();
+    for (&id, mob) in &mut w.mobs {
+        if mob.kind != MobKind::Fox
+            || id == attacker
+            || !mob.alive()
+            || distance(mob.pos, at) > DEFEND_RANGE
+            || !trusts(mob, uuid)
+            || by_player.is_some_and(|p| trusts(mob, p))
+        {
+            continue;
+        }
+        let mut f = take(mob);
+        if f.foe.is_none() {
+            angry.push(mob.pos);
+        }
+        f.foe = Some(attacker);
+        put(mob, f);
+    }
+    for at in angry {
+        w.play_sound_at("minecraft:entity.fox.aggro", at, 1.0, 1.0, None);
+    }
+}
+
+/// It goes after who hurt a player it trusts.
+fn fight(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) -> bool {
+    let Some(foe) = f.foe else {
+        return false;
+    };
+    let at = match (w.mobs.get(&foe), w.players.get(&foe)) {
+        (Some(m), _) if m.alive() => Some(m.pos),
+        (None, Some(p)) if p.alive && p.survival() => Some(p.pos),
+        _ => None,
+    };
+    let Some(at) = at.filter(|&at| distance(at, mob.pos) <= DEFEND_CHASE) else {
+        f.foe = None;
+        return false;
+    };
+    // Fighting, it does not run away.
+    mob.panic = 0;
+    f.pounce = Pounce::Ready;
+    mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
+    mob.head_yaw = yaw_towards(mob.pos, at);
+    mob.target = Some(([at[0], at[2]], 20));
+    if distance(at, mob.pos) <= 1.8 && mob.attack_cooldown == 0 {
+        if w.mobs.contains_key(&foe) {
+            bite(w, mob, f, foe, at);
+        } else {
+            mob.attack_cooldown = 20;
+            let damage = mob.attack_damage() + weapon(f);
+            w.damage_from(foe, damage, super::survival::Damage::Mob("Fox"), Some(id));
+        }
+    }
+    true
+}
+
+/// It runs from wolves and polar bears close by.
+fn flee(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) -> bool {
+    if !(w.tick + u64::from(id.unsigned_abs())).is_multiple_of(FLEE_SCAN_EVERY) {
+        return false;
+    }
+    let trusting = !f.trusted.is_empty();
+    let from = w
+        .mobs
+        .values()
+        .filter(|m| {
+            m.alive()
+                && (m.kind == MobKind::PolarBear
+                    || (m.kind == MobKind::Wolf && !(trusting && m.owner.is_some())))
+        })
+        .map(|m| (m.pos, distance(m.pos, mob.pos)))
+        .filter(|&(_, d)| d <= FLEE_RANGE)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let Some((from, _)) = from else {
+        return false;
+    };
+    f.pounce = Pounce::Ready;
+    let fresh = mob.panic == 0;
+    if fresh {
+        mob.target = None;
+    }
+    mob.panic = FLEE_TICKS;
+    mob.ai
+        .scared([mob.pos[0] - from[0], mob.pos[2] - from[2]], fresh);
+    true
+}
+
+/// Gives a mob that is out of the mob map (during its turn) a status effect.
+pub(super) fn give(
+    w: &mut World,
+    id: i32,
+    mob: &mut Mob,
+    effect: i32,
+    amplifier: u8,
+    duration: i32,
+) {
     let new = ActiveEffect {
         id: effect,
         amplifier,
@@ -421,21 +651,41 @@ fn hunt(w: &mut World, mob: &mut Mob, f: &mut Fox) -> bool {
     true
 }
 
-/// Bites prey: a weapon in its mouth adds to the bite as it would to a player's blow.
+/// What the weapon in its mouth adds to its bite.
+fn weapon(f: &Fox) -> f32 {
+    ItemInfo::get(f.held.item)
+        .filter(|_| !f.held.is_empty())
+        .map_or(0.0, |i| (i.attack_damage - 1.0).max(0.0))
+}
+
+/// Bites prey: a weapon in its mouth adds to the bite as it would to a player's blow,
+/// with its enchantments.
 fn bite(w: &mut World, mob: &mut Mob, f: &Fox, prey: i32, at: [f64; 3]) {
     mob.attack_cooldown = 20;
-    let weapon = ItemInfo::get(f.held.item)
-        .filter(|_| !f.held.is_empty())
-        .map_or(0.0, |i| (i.attack_damage - 1.0).max(0.0));
+    let mut damage = mob.attack_damage() + weapon(f);
+    let enchants = f.held.enchants;
+    let level = |name: &str| enchants.level_of(name) as f32;
+    let sharpness = level("minecraft:sharpness");
+    if sharpness > 0.0 {
+        damage += 0.5 * sharpness + 0.5;
+    }
+    if w.mob_tagged(prey, "minecraft:sensitive_to_smite") {
+        damage += 2.5 * level("minecraft:smite");
+    }
+    if w.mob_tagged(prey, "minecraft:sensitive_to_bane_of_arthropods") {
+        damage += 2.5 * level("minecraft:bane_of_arthropods");
+    }
+    if let Some(m) = w.mobs.get_mut(&prey) {
+        m.looting = enchants;
+    }
+    w.play_sound_at("minecraft:entity.fox.bite", mob.pos, 1.0, 1.0, None);
     let flat = (at[0] - mob.pos[0]).hypot(at[2] - mob.pos[2]).max(1e-6);
     let away = [(at[0] - mob.pos[0]) / flat, (at[2] - mob.pos[2]) / flat];
-    w.hit_mob(
-        prey,
-        mob.attack_damage() + weapon,
-        None,
-        away,
-        "minecraft:mob_attack",
-    );
+    let landed = w.hit_mob(prey, damage, None, away, "minecraft:mob_attack");
+    let fire = level("minecraft:fire_aspect") as i32;
+    if landed && fire > 0 {
+        w.ignite_mob(prey, 80 * fire);
+    }
 }
 
 /// Goes for items lying about and ripe berries. Returns whether it is busy with that.
@@ -459,9 +709,13 @@ fn forage(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) -> bool {
         f.berry = None;
         return false;
     }
+    let going = f.berry;
     let Some(bush) = bush_for(w, id, mob, f) else {
         return false;
     };
+    if going != Some(bush) {
+        w.play_sound_at("minecraft:entity.fox.sniff", mob.pos, 1.0, 1.0, None);
+    }
     let centre = [
         f64::from(bush.x) + 0.5,
         f64::from(bush.y),
@@ -529,6 +783,7 @@ fn drop_held(w: &mut World, mob: &Mob, f: &mut Fox) {
         return;
     }
     f.pickup_delay = DROP_DELAY;
+    w.play_sound_at("minecraft:entity.fox.spit", mob.pos, 1.0, 1.0, None);
     let yaw = f64::from(mob.yaw).to_radians();
     let at = [mob.pos[0], mob.pos[1] + 0.4, mob.pos[2]];
     w.spawn_item_moving(held, at, [-yaw.sin() * 0.2, 0.2, yaw.cos() * 0.2]);
@@ -751,6 +1006,85 @@ mod tests {
         }
         assert!(crouched && leapt, "stalked and pounced");
         assert!(w.mobs[&chicken].health < full, "bitten");
+    }
+
+    #[test]
+    fn foxes_defend_players_they_trust() {
+        let (mut w, alice) = world_with_player();
+        let id = next_entity_id();
+        let mut mob = fox(&mut w, [18.5, -60.0, 20.5]);
+        w.mobs.insert(id, mob);
+        let zombie = next_entity_id();
+        w.mobs.insert(
+            zombie,
+            Mob::new(MobKind::Zombie, [21.5, -60.0, 20.5], &mut w.rng),
+        );
+        defend(&mut w, alice, zombie);
+        assert!(!defending(&w.mobs[&id]), "no friend of Alice's yet");
+        let mut f = take(w.mobs.get_mut(&id).unwrap());
+        f.trusted.push(11);
+        put(w.mobs.get_mut(&id).unwrap(), f);
+        w.damage_from(
+            alice,
+            1.0,
+            super::super::survival::Damage::Mob("Zombie"),
+            Some(zombie),
+        );
+        assert!(defending(&w.mobs[&id]));
+        assert!(flags(&w.mobs[&id]) & FLAG_DEFENDING != 0);
+        mob = w.mobs.remove(&id).unwrap();
+        let full = w.mobs[&zombie].health;
+        run(&mut w, id, &mut mob, 100);
+        assert!(w.mobs[&zombie].health < full, "bit the zombie");
+        w.mobs.remove(&zombie);
+        run(&mut w, id, &mut mob, 1);
+        assert!(!defending(&mob), "over");
+    }
+
+    #[test]
+    fn foxes_run_from_wolves_but_not_from_tame_ones_once_trusting() {
+        let (mut w, _) = world_with_player();
+        let wolf = next_entity_id();
+        w.mobs
+            .insert(wolf, Mob::new(MobKind::Wolf, [3.5, -60.0, 0.5], &mut w.rng));
+        let mut mob = fox(&mut w, [0.5, -60.0, 0.5]);
+        run(&mut w, 1, &mut mob, 10);
+        assert!(mob.panic > 0);
+        w.mobs.get_mut(&wolf).unwrap().owner = Some(11);
+        let mut mob = fox(&mut w, [0.5, -60.0, 0.5]);
+        let mut f = take(&mut mob);
+        f.trusted.push(11);
+        put(&mut mob, f);
+        run(&mut w, 1, &mut mob, 10);
+        assert_eq!(mob.panic, 0);
+    }
+
+    #[test]
+    fn a_totem_saves_a_fox_once_and_chorus_fruit_teleports_it() {
+        let (mut w, _) = world_with_player();
+        let id = next_entity_id();
+        let mut mob = fox(&mut w, [0.5, -60.0, 0.5]);
+        let mut f = take(&mut mob);
+        f.held = stack("minecraft:totem_of_undying");
+        put(&mut mob, f);
+        w.mobs.insert(id, mob);
+        let hit = |w: &mut World| w.hit_mob(id, 100.0, None, [0.0; 2], "minecraft:mob_attack");
+        hit(&mut w);
+        assert!(w.mobs[&id].alive() && held(&w.mobs[&id]).is_empty());
+        assert_eq!(w.mobs[&id].effects.len(), 3);
+        w.mobs.get_mut(&id).unwrap().hurt_ticks = 0;
+        w.mobs.get_mut(&id).unwrap().effects.clear();
+        hit(&mut w);
+        assert!(!w.mobs[&id].alive());
+
+        let mut mob = fox(&mut w, [0.5, -60.0, 0.5]);
+        let from = mob.pos;
+        let mut f = take(&mut mob);
+        f.held = stack("minecraft:chorus_fruit");
+        f.holding = EAT_AFTER - 1;
+        chew(&mut w, id, &mut mob, &mut f);
+        assert_ne!(mob.pos, from);
+        assert_eq!(mob.pos[1], -60.0, "on the ground");
     }
 
     #[test]

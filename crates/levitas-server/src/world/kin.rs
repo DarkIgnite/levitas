@@ -382,6 +382,10 @@ pub(super) fn damage_taken(
         MobKind::HappyGhast => {
             super::happy_ghasts::damage_taken(w, id, mob, damage, damage_type, attacker)
         }
+        MobKind::Axolotl => {
+            super::axolotls::about_to_be_hurt(w, id, mob, damage);
+            damage
+        }
         _ => damage,
     }
 }

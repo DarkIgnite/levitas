@@ -371,6 +371,10 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
                 forward: flags & INPUT_FORWARD != 0,
             }
         }
+        serverbound::PLAYER_ABILITIES => Event::Flying {
+            id,
+            flying: r.u8()? & 0x02 != 0,
+        },
         serverbound::CLIENT_INFORMATION => match crate::connection::client_settings(&mut r) {
             Some((skin_parts, main_hand)) => Event::Settings {
                 id,

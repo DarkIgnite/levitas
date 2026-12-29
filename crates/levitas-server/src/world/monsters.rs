@@ -138,6 +138,9 @@ impl World {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(pid, _)| pid);
         }
+        if super::axolotls::hunted_by(self, id, mob) {
+            return false;
+        }
         let mut target_is_mob = false;
         let (target, distance, dy) = if let Some(pid) = mob.hunting {
             let target = self.players[&pid].pos;
@@ -790,6 +793,9 @@ impl World {
                 .varint(0)
                 .bool(false),
         );
+        if mob.health <= 0.0 {
+            super::foxes::totem(self, id, mob, damage_type);
+        }
         if mob.health <= 0.0 {
             self.kill_mob(id, mob);
         } else {

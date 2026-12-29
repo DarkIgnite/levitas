@@ -7,11 +7,12 @@
 //!   the shoulder (the parrot's variant), and the player's file saves it whole under
 //!   `ShoulderEntityLeft` / `ShoulderEntityRight`, as vanilla saves it.
 //! - It gets off when the player sneaks, falls about 3/4 of a block, is hurt, touches
-//!   water or powder snow, glides, sleeps, burns, goes spectator, or dies. Freshly off a
+//!   water, powder snow or lava, flies in creative mode, glides, sleeps, burns, goes
+//!   spectator, or dies. Freshly off a
 //!   shoulder it waits a few seconds before it perches again.
-//! - Parrots within 3 blocks of a jukebox playing a disc dance (the client animates the
-//!   dance from the song it hears; the parrot keeps still meanwhile), and stop when the
-//!   song ends or they are carried off.
+//! - Parrots within 3 blocks of a jukebox when a disc starts playing dance (the client
+//!   animates it from the song it hears; the parrot stays about meanwhile), and stop
+//!   when the song ends or they fly off, after an owner who leaves for example.
 //! - When making their ambient sound, parrots imitate a monster within 20 blocks
 //!   (`entity.parrot.imitate.*`, at a baby's higher pitch), and occasionally one that is
 //!   not around at all; never on Peaceful. The wiki gives no odds for either: Levitas
@@ -41,6 +42,8 @@ const FALL_OFF: f64 = 0.75;
 /// Parrots dance this close to a playing jukebox, checked this often.
 const DANCE_RANGE: f64 = 3.0;
 const DANCE_CHECK_EVERY: u64 = 20;
+/// A dancing parrot follows its owner once they are this far off.
+const DANCE_LEAVE: f64 = 5.0;
 /// Monsters within this range are imitated.
 const IMITATE_RANGE: f64 = 20.0;
 
@@ -65,28 +68,29 @@ fn parrot_mut(mob: &mut Mob) -> &mut Parrot {
         .expect("just set")
 }
 
-/// Whether the parrot dances to a jukebox.
-pub(super) fn dancing(mob: &Mob) -> bool {
-    parrot_of(mob).is_some_and(|p| p.dancing)
-}
-
 /// The parrot's own turn before following its owner: it dances by a playing jukebox,
 /// and flies to its owner's shoulder. Returns whether it is busy with that.
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     let check = (w.tick + u64::from(id.unsigned_abs())).is_multiple_of(DANCE_CHECK_EVERY);
-    let dance = check.then(|| jukebox_playing_near(w, mob.pos));
+    let was_dancing = parrot_of(mob).is_some_and(|p| p.dancing);
+    let dance = check.then(|| jukebox_playing_near(w, mob.pos, !was_dancing));
     let p = parrot_mut(mob);
     p.ride_cooldown = p.ride_cooldown.saturating_sub(1);
     if let Some(dance) = dance {
         p.dancing = dance;
     }
     let (dancing, cooldown) = (p.dancing, p.ride_cooldown);
-    if dancing {
+    // It dances on where it is, unless its owner has gone off.
+    let left_behind = !mob.sitting
+        && w.players
+            .values()
+            .any(|p| Some(p.profile.uuid) == mob.owner && distance(p.pos, mob.pos) > DANCE_LEAVE);
+    if dancing && !left_behind {
         mob.target = None;
         mob.fly_goal = Some(mob.pos);
         return true;
     }
-    if mob.sitting || cooldown > 0 {
+    if dancing || mob.sitting || cooldown > 0 {
         return false;
     }
     let Some(owner) = mob.owner else {
@@ -112,7 +116,8 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
 
-fn jukebox_playing_near(w: &World, at: [f64; 3]) -> bool {
+/// Whether a jukebox close by plays a disc (`fresh`: one that only just went in).
+fn jukebox_playing_near(w: &World, at: [f64; 3], fresh: bool) -> bool {
     let r = DANCE_RANGE as i32;
     let (x, y, z) = (
         at[0].floor() as i32,
@@ -129,7 +134,12 @@ fn jukebox_playing_near(w: &World, at: [f64; 3]) -> bool {
                         f64::from(pos.y) + 0.5,
                         f64::from(pos.z) + 0.5,
                     ];
-                    if j.signal() > 0 && distance(centre, at) <= DANCE_RANGE + 0.5 {
+                    let plays = if fresh {
+                        j.just_started(DANCE_CHECK_EVERY + 10)
+                    } else {
+                        j.signal() > 0
+                    };
+                    if plays && distance(centre, at) <= DANCE_RANGE + 0.5 {
                         return true;
                     }
                 }
@@ -151,22 +161,28 @@ fn falls_off(w: &World, p: &Player) -> bool {
         || p.hurt_ticks > 0
         || p.fall_distance > FALL_OFF
         || p.gliding
+        || (p.flying && !p.survival())
         || p.sleeping.is_some()
         || p.mode == GAME_MODE_SPECTATOR
         || (p.survival() && p.fire_ticks > 0)
         || w.in_water(p.pos)
-        || w
-            .loaded_state(BlockPos::new(
-                p.pos[0].floor() as i32,
-                p.pos[1].floor() as i32,
-                p.pos[2].floor() as i32,
-            ))
-            .is_some_and(|s| crate::blocks::name(s) == "minecraft:powder_snow")
+        || w.loaded_state(BlockPos::new(
+            p.pos[0].floor() as i32,
+            p.pos[1].floor() as i32,
+            p.pos[2].floor() as i32,
+        ))
+        .is_some_and(|s| {
+            let name = crate::blocks::name(s);
+            name == "minecraft:powder_snow"
+                || (p.survival() && matches!(name, "minecraft:lava" | "minecraft:fire"))
+        })
 }
 
 /// The value of a shoulder's entity data: 0 for none, 1 + the parrot's variant.
 fn shoulder_value(saved: Option<&Compound>) -> i32 {
-    saved.map_or(0, |nbt| 1 + nbt.int("Variant").unwrap_or(0).clamp(0, 4) as i32)
+    saved.map_or(0, |nbt| {
+        1 + nbt.int("Variant").unwrap_or(0).clamp(0, 4) as i32
+    })
 }
 
 /// Appends the player's shoulders to their entity data (before its end marker).
@@ -280,7 +296,10 @@ pub(super) fn release(w: &mut World, id: i32) {
             pos[1] + 1.4,
             pos[2] + yaw.sin() * side,
         ];
-        nbt.insert("Pos", at.iter().map(|&v| Tag::Double(v)).collect::<Vec<_>>());
+        nbt.insert(
+            "Pos",
+            at.iter().map(|&v| Tag::Double(v)).collect::<Vec<_>>(),
+        );
         let Some(mut mob) = Mob::read(&nbt, &mut w.rng) else {
             continue;
         };
@@ -379,4 +398,204 @@ pub(super) fn imitate(w: &mut World, mob: &Mob) -> bool {
     let pitch = 1.7 * (0.8 + w.rng.f64() as f32 * 0.4);
     w.play_sound_at(&sound, mob.pos, 1.0, pitch, None);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::Profile;
+
+    fn world_with_player() -> (World, i32) {
+        let dir = std::env::temp_dir().join(format!(
+            "levitas-parrots-{}-{}",
+            std::process::id(),
+            next_entity_id()
+        ));
+        let (mut w, _) = World::new(
+            dir,
+            NewWorld {
+                kind: WorldKind::Flat,
+                seed: Some(0),
+            },
+        );
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                w.chunk(cx, cz);
+            }
+        }
+        let (out, frames) = tokio::sync::mpsc::channel(100_000);
+        std::mem::forget(frames);
+        let alice = next_entity_id();
+        let profile = Profile {
+            name: "Alice".to_owned(),
+            uuid: 11,
+            properties: Vec::new(),
+        };
+        let mut p = Player::new(profile, out, [5.5, -60.0, 5.5]);
+        p.on_ground = true;
+        w.players.insert(alice, p);
+        (w, alice)
+    }
+
+    /// Alice's parrot of variant 3, at `at`.
+    fn add_parrot(w: &mut World, at: [f64; 3]) -> i32 {
+        let id = next_entity_id();
+        let mut mob = Mob::new(MobKind::Parrot, at, &mut w.rng);
+        mob.owner = Some(11);
+        mob.variant = 3;
+        w.mobs.insert(id, mob);
+        id
+    }
+
+    fn parrots(w: &World) -> usize {
+        w.mobs
+            .values()
+            .filter(|m| m.kind == MobKind::Parrot)
+            .count()
+    }
+
+    #[test]
+    fn a_tamed_parrot_flies_onto_its_owners_shoulder_unless_sitting() {
+        let (mut w, alice) = world_with_player();
+        let id = add_parrot(&mut w, [9.5, -59.0, 5.5]);
+        w.mobs.get_mut(&id).unwrap().sitting = true;
+        for _ in 0..100 {
+            w.tick += 1;
+            w.tick_mobs();
+            tick_world(&mut w);
+        }
+        assert_eq!(parrots(&w), 1, "told to sit");
+        w.mobs.get_mut(&id).unwrap().sitting = false;
+        for _ in 0..400 {
+            w.tick += 1;
+            w.tick_mobs();
+            tick_world(&mut w);
+        }
+        assert_eq!(parrots(&w), 0);
+        let p = &w.players[&alice];
+        assert_eq!(shoulder_value(p.shoulders[0].as_ref()), 4, "on the left");
+        assert_eq!(shoulder_value(p.shoulders[1].as_ref()), 0);
+    }
+
+    #[test]
+    fn parrots_get_off_when_the_player_sneaks_swims_flies_or_is_hurt() {
+        let (mut w, alice) = world_with_player();
+        let water = BlockInfo::by_name("minecraft:water").unwrap().default_state;
+        let feet = BlockPos::new(5, -60, 5);
+        type Change = fn(&mut World, i32, bool);
+        let changes: [Change; 5] = [
+            |w, id, on| w.players.get_mut(&id).unwrap().sneaking = on,
+            |w, id, on| w.players.get_mut(&id).unwrap().hurt_ticks = u32::from(on) * 10,
+            |w, id, on| w.players.get_mut(&id).unwrap().fall_distance = f64::from(u8::from(on)),
+            |w, id, on| {
+                let p = w.players.get_mut(&id).unwrap();
+                (p.mode, p.flying) = (u8::from(on), on);
+            },
+            |_, _, _| {},
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            // Two of them: one on each shoulder, and a third stays off.
+            for _ in 0..3 {
+                add_parrot(&mut w, [5.5, -59.0, 5.5]);
+            }
+            for _ in 0..3 {
+                tick_world(&mut w);
+            }
+            assert!(w.players[&alice].shoulders.iter().all(Option::is_some));
+            assert_eq!(parrots(&w), 1);
+            change(&mut w, alice, true);
+            if i == 4 {
+                w.set_block(feet, water);
+            }
+            tick_world(&mut w);
+            assert!(
+                w.players[&alice].shoulders.iter().all(Option::is_none),
+                "{i}"
+            );
+            assert_eq!(parrots(&w), 3);
+            change(&mut w, alice, false);
+            // The two that got off wait a while; the same birds, still hers.
+            let waiting = w
+                .mobs
+                .values()
+                .filter(|m| m.kind == MobKind::Parrot)
+                .filter(|m| parrot_of(m).is_some_and(|p| p.ride_cooldown > 0))
+                .inspect(|m| assert_eq!((m.owner, m.variant), (Some(11), 3)))
+                .count();
+            assert_eq!(waiting, 2);
+            w.mobs.clear();
+        }
+    }
+
+    #[test]
+    fn shoulder_parrots_are_saved_with_the_player() {
+        let (mut w, alice) = world_with_player();
+        add_parrot(&mut w, [5.5, -59.0, 5.5]);
+        tick_world(&mut w);
+        let saved = w.players[&alice].to_nbt();
+        let left = saved.compound("ShoulderEntityLeft").unwrap();
+        assert_eq!(left.str("id"), Some("minecraft:parrot"));
+        assert_eq!(left.int("Variant"), Some(3));
+        assert!(saved.compound("ShoulderEntityRight").is_none());
+        let p = w.players.get_mut(&alice).unwrap();
+        p.shoulders = [None, None];
+        p.load_nbt(&saved);
+        assert_eq!(shoulder_value(p.shoulders[0].as_ref()), 4);
+        // Once it is off, it is not saved again.
+        release(&mut w, alice);
+        let saved = w.players[&alice].to_nbt();
+        assert!(saved.compound("ShoulderEntityLeft").is_none());
+    }
+
+    #[test]
+    fn parrots_dance_when_a_disc_starts_close_by() {
+        let (mut w, alice) = world_with_player();
+        let at = BlockPos::new(1, -60, 1);
+        let jukebox = BlockInfo::by_name("minecraft:jukebox")
+            .unwrap()
+            .default_state;
+        w.set_block(at, jukebox);
+        w.players.get_mut(&alice).unwrap().inventory.slots[36] =
+            Stack::new(ItemInfo::id_of("minecraft:music_disc_cat").unwrap(), 1);
+        let mut near = Mob::new(MobKind::Parrot, [2.5, -60.0, 1.5], &mut w.rng);
+        let mut far = Mob::new(MobKind::Parrot, [9.5, -60.0, 1.5], &mut w.rng);
+        assert!(w.use_jukebox(alice, 36, at, jukebox));
+        let dances = |w: &mut World, mob: &mut Mob, ticks: u32| {
+            for _ in 0..ticks {
+                w.tick += 1;
+                w.tick_jukeboxes();
+                tick(w, 1, mob);
+            }
+            parrot_of(mob).is_some_and(|p| p.dancing)
+        };
+        assert!(dances(&mut w, &mut near, 20));
+        assert!(!dances(&mut w, &mut far, 20));
+        assert!(dances(&mut w, &mut near, 100), "still at it");
+        // One that comes along later does not join in.
+        far.pos = near.pos;
+        assert!(!dances(&mut w, &mut far, 40));
+        let state = w.block(at);
+        w.use_jukebox(alice, 36, at, state);
+        assert!(!dances(&mut w, &mut near, 20), "the music stopped");
+    }
+
+    #[test]
+    fn parrots_imitate_monsters_close_by() {
+        let (mut w, _) = world_with_player();
+        let parrot = Mob::new(MobKind::Parrot, [5.5, -60.0, 5.5], &mut w.rng);
+        let tries = 1000;
+        let alone = (0..tries).filter(|_| imitate(&mut w, &parrot)).count();
+        assert!(alone < 50, "now and then: {alone}");
+        let zombie = Mob::new(MobKind::Zombie, [15.5, -60.0, 5.5], &mut w.rng);
+        w.mobs.insert(next_entity_id(), zombie);
+        let near = (0..tries).filter(|_| imitate(&mut w, &parrot)).count();
+        assert!((400..620).contains(&near), "{near}");
+        let sheep = Mob::new(MobKind::Sheep, [5.5, -60.0, 5.5], &mut w.rng);
+        assert!(!imitate(&mut w, &sheep));
+        // Every imitation is a sound the client knows.
+        for &kind in IMITATED {
+            let sound = imitation(kind).unwrap();
+            assert!(levitas_registry::sound_id(&sound).is_some(), "{sound}");
+        }
+    }
 }

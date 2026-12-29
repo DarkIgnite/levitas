@@ -11,6 +11,7 @@ mod armadillos;
 mod armor_stands;
 mod arrows;
 mod attributes;
+mod axolotls;
 mod bats;
 mod beacon;
 mod bees;
@@ -364,6 +365,11 @@ pub enum Event {
         sneaking: bool,
         forward: bool,
     },
+    /// A creative player started or stopped flying.
+    Flying {
+        id: i32,
+        flying: bool,
+    },
     /// Where a player's client moved the boat they ride.
     MoveVehicle {
         id: i32,
@@ -555,6 +561,8 @@ struct Player {
     pub gliding: bool,
     /// Swimming (sprinting under water).
     pub swimming: bool,
+    /// Flying about in creative mode, as the client says.
+    pub flying: bool,
     /// The flags and pose last sent to others.
     pub shown_pose: (u8, i32),
     /// Dimension and position where the player last died (for recovery compass).
@@ -641,6 +649,7 @@ impl Player {
             brushing: None,
             gliding: false,
             swimming: false,
+            flying: false,
             shown_pose: (0, 0),
             last_death: None,
             known_maps: HashSet::new(),
@@ -1095,6 +1104,11 @@ impl World {
                 self.sync_player_pose(id);
             }
             Event::StartGliding { id } => self.start_gliding(id),
+            Event::Flying { id, flying } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.flying = flying;
+                }
+            }
             Event::RiderJump { id, power } => {
                 camels::rider_jumped(self, id, power);
             }

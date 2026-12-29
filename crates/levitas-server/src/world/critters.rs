@@ -9,9 +9,9 @@
 //!   carries an egg home and lays one to four on sand; eggs crack on random ticks,
 //!   nearly always at night, and hatch after the third into baby turtles, which drop a
 //!   scute when they grow up.
-//! - Axolotls come in four colours (blue only by breeding, one in 1200); in water they
-//!   hunt fish, squid, drowned and guardians; out of water they dry out after five
-//!   minutes (rain keeps them wet). They breed on tropical fish buckets, which give back
+//! - Axolotls come in four colours (blue only by breeding, one in 1200); out of water
+//!   they dry out after five minutes (rain keeps them wet). How they fight is in
+//!   `axolotls.rs`. They breed on tropical fish buckets, which give back
 //!   a water bucket.
 //! - A water bucket scoops up cod, salmon, pufferfish, tropical fish, axolotls and
 //!   tadpoles; emptying the filled bucket pours the water and lets the mob out.
@@ -23,12 +23,10 @@ use crate::blocks::{prop, with};
 const DATA_FOX_TYPE: u8 = 18;
 const DATA_PARROT_VARIANT: u8 = 20;
 const DATA_TURTLE_HAS_EGG: u8 = 18;
-const DATA_AXOLOTL_VARIANT: u8 = 18;
 const SERIALIZER_INT: i32 = 1;
 const SERIALIZER_BOOL: i32 = 8;
 /// Ticks out of water before an axolotl starts drying out.
 const AXOLOTL_MOIST: u32 = 6000;
-const HUNT_RANGE: f64 = 8.0;
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
@@ -61,6 +59,16 @@ pub fn mob_in_bucket(item: &str) -> Option<MobKind> {
     .find(|&k| bucket_of(k) == Some(item))
 }
 
+/// Whether it keeps still in its turn: a fox asleep or about to pounce, an axolotl
+/// playing dead.
+pub(super) fn still(mob: &Mob) -> bool {
+    match mob.kind {
+        MobKind::Fox => super::foxes::still(mob),
+        MobKind::Axolotl => super::axolotls::playing_dead(mob),
+        _ => false,
+    }
+}
+
 /// Whether it swims when in water although it walks on land.
 pub fn amphibious(kind: MobKind) -> bool {
     matches!(kind, MobKind::Axolotl | MobKind::Turtle | MobKind::Frog)
@@ -91,11 +99,7 @@ pub fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
             .varint(SERIALIZER_INT)
             .varint(i32::from(mob.variant))
             .u8(0xFF)],
-        MobKind::Axolotl => vec![packet()
-            .u8(DATA_AXOLOTL_VARIANT)
-            .varint(SERIALIZER_INT)
-            .varint(i32::from(mob.variant))
-            .u8(0xFF)],
+        MobKind::Axolotl => vec![super::axolotls::data(id, mob)],
         MobKind::Turtle if mob.egg => vec![turtle_data(id, true)],
         _ => Vec::new(),
     }
@@ -220,8 +224,14 @@ impl World {
         let player_near = self
             .players
             .values()
-            .any(|p| p.alive && p.survival() && distance(p.pos, mob.pos) < 6.0);
-        let sleeps = day && !player_near && mob.panic == 0 && mob.hurt_ticks == 0;
+            .filter(|p| p.alive && p.survival() && distance(p.pos, mob.pos) < 6.0)
+            // Those it trusts, or who sneak, do not wake it.
+            .any(|p| !p.sneaking && !super::foxes::trusts(mob, p.profile.uuid));
+        let sleeps = day
+            && !player_near
+            && mob.panic == 0
+            && mob.hurt_ticks == 0
+            && !super::foxes::defending(mob);
         if sleeps != mob.sitting {
             mob.sitting = sleeps;
             self.send_to_viewers(mob, fox_data(id, mob));
@@ -231,8 +241,7 @@ impl World {
             mob.path.clear();
             return super::foxes::tick(self, id, mob, true, false);
         }
-        let night = !day;
-        super::foxes::tick(self, id, mob, false, night)
+        super::foxes::tick(self, id, mob, false, !day)
     }
 
     fn tick_parrot(&mut self, mob: &mut Mob) -> bool {
@@ -412,41 +421,7 @@ impl World {
                 self.hurt_mob(id, mob, 1.0, "minecraft:dry_out");
             }
         }
-        if !self.in_water(mob.pos) {
-            return false;
-        }
-        mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
-        let prey = self
-            .mobs
-            .iter()
-            .filter(|(_, m)| {
-                m.alive()
-                    && matches!(
-                        m.kind,
-                        MobKind::Cod
-                            | MobKind::Salmon
-                            | MobKind::TropicalFish
-                            | MobKind::Pufferfish
-                            | MobKind::Squid
-                            | MobKind::GlowSquid
-                            | MobKind::Drowned
-                            | MobKind::Guardian
-                            | MobKind::ElderGuardian
-                            | MobKind::Tadpole
-                    )
-                    && distance(m.pos, mob.pos) <= HUNT_RANGE
-            })
-            .min_by(|a, b| distance(a.1.pos, mob.pos).total_cmp(&distance(b.1.pos, mob.pos)))
-            .map(|(&mid, m)| (mid, m.pos));
-        let Some((mid, at)) = prey else {
-            return false;
-        };
-        mob.fly_goal = Some(at);
-        if distance(at, mob.pos) <= 1.5 && mob.attack_cooldown == 0 {
-            mob.attack_cooldown = 20;
-            self.hit_mob(mid, 2.0, None, [0.0, 0.0], "minecraft:mob_attack");
-        }
-        true
+        super::axolotls::tick(self, id, mob)
     }
 
     /// Feeding an axolotl its tropical fish bucket leaves a water bucket.

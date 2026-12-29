@@ -229,7 +229,10 @@ impl World {
         }
         if kind == MobKind::Fox {
             let other = &self.mobs[&pid];
-            let (coats, breeders) = ([mob.variant, other.variant], [mob.helped_by, other.helped_by]);
+            let (coats, breeders) = (
+                [mob.variant, other.variant],
+                [mob.helped_by, other.helped_by],
+            );
             super::foxes::bred(self, &mut baby, coats, breeders);
         }
         let child = baby.kind.entity_type();

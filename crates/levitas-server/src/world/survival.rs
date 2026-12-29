@@ -242,6 +242,9 @@ impl World {
         if let Some(attacker) = source.filter(|s| self.mobs.contains_key(s)) {
             self.rally_wolves(id, attacker);
         }
+        if let Some(attacker) = source {
+            super::foxes::defend(self, id, attacker);
+        }
         // Monsters hit harder or softer with the difficulty.
         let by_mob = source.is_some_and(|s| self.mobs.contains_key(&s))
             || matches!(kind, Damage::Explosion("Creeper"));
