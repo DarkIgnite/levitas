@@ -56,6 +56,7 @@ mod hanging;
 mod happy_ghasts;
 mod hazards;
 mod hoppers;
+mod horse_gear;
 mod horses;
 mod huge_mushroom;
 mod items;
@@ -289,6 +290,10 @@ pub enum Event {
         power: i32,
     },
     StartGliding {
+        id: i32,
+    },
+    /// A rider pressed the inventory key while on a horse or a chest boat.
+    OpenVehicleInventory {
         id: i32,
     },
     /// A crafter slot switched off or on.
@@ -1093,6 +1098,7 @@ impl World {
                 self.sync_player_pose(id);
             }
             Event::StartGliding { id } => self.start_gliding(id),
+            Event::OpenVehicleInventory { id } => horse_gear::open_vehicle_inventory(self, id),
             Event::RiderJump { id, power } => {
                 camels::rider_jumped(self, id, power);
             }

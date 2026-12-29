@@ -722,6 +722,7 @@ impl World {
         } else if in_water {
             mob.fire_ticks = 0;
         } else if mob.kind.burns_in_daylight()
+            && !super::horse_gear::armored(mob)
             && mob.effect_level(levitas_registry::mob_effect::FIRE_RESISTANCE) == 0
             && !self.weather.is_raining()
         {

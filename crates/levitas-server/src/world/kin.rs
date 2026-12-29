@@ -382,6 +382,9 @@ pub(super) fn damage_taken(
         MobKind::HappyGhast => {
             super::happy_ghasts::damage_taken(w, id, mob, damage, damage_type, attacker)
         }
+        MobKind::Horse | MobKind::ZombieHorse => {
+            super::horse_gear::damage_taken(w, id, mob, damage, damage_type, attacker)
+        }
         _ => damage,
     }
 }
@@ -401,6 +404,7 @@ pub(super) fn tick_world(w: &mut World) {
     super::bats::tick_world(w);
     super::copper_golems::tick_world(w);
     super::happy_ghasts::tick_world(w);
+    super::horse_gear::tick_world(w);
 }
 
 /// A player placed a block (building a wither).

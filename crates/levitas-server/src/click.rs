@@ -64,6 +64,45 @@ pub enum Layout {
     Beacon,
     /// A loom: banner, dye, pattern item, result, then main inventory and hotbar.
     Loom,
+    /// A horse's inventory: saddle, body (horse armour or a llama's carpet), then the
+    /// slots of its chest, then main inventory and hotbar.
+    Horse(HorseSlots),
+}
+
+/// What a horse's inventory window takes: whether its saddle slot is in use, what its
+/// body slot takes, and how many chest slots follow them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HorseSlots {
+    pub saddle: bool,
+    pub body: HorseBody,
+    pub chest: usize,
+}
+
+/// What a horse wears in its body slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HorseBody {
+    /// Nothing (donkeys, mules, camels, skeleton horses).
+    None,
+    /// Horse armour (horses and zombie horses).
+    Armor,
+    /// A wool carpet (llamas).
+    Carpet,
+}
+
+impl HorseBody {
+    /// Whether `stack` may go in a body slot of this kind.
+    pub fn takes(self, stack: &Stack) -> bool {
+        let Some(info) = ItemInfo::get(stack.item) else {
+            return false;
+        };
+        match self {
+            HorseBody::None => false,
+            HorseBody::Armor => info.name.ends_with("_horse_armor"),
+            HorseBody::Carpet => {
+                levitas_registry::item_has_tag(info.name, "minecraft:wool_carpets")
+            }
+        }
+    }
 }
 
 /// A trade as the trading screen offers it.
@@ -118,6 +157,7 @@ impl Layout {
             Layout::Merchant | Layout::Cartography => 3,
             Layout::Beacon => 1,
             Layout::Loom => 4,
+            Layout::Horse(h) => 2 + h.chest,
         }
     }
 
@@ -196,6 +236,14 @@ impl Layout {
                 4 => is_blaze_powder(stack),
                 _ => true,
             },
+            Layout::Horse(h) => match slot {
+                0 => {
+                    h.saddle
+                        && ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:saddle")
+                }
+                1 => h.body.takes(stack),
+                _ => true,
+            },
             _ => true,
         }
     }
@@ -207,7 +255,8 @@ impl Layout {
         let enchanted = self == Layout::Enchanting && slot == 0;
         let bottle = self == Layout::Brewing && slot < 3;
         let beacon = self == Layout::Beacon && slot == 0;
-        if armor || bucket_fuel || enchanted || bottle || beacon {
+        let gear = matches!(self, Layout::Horse(_)) && slot < 2;
+        if armor || bucket_fuel || enchanted || bottle || beacon || gear {
             1
         } else {
             stack.max_stack()
@@ -868,6 +917,30 @@ fn quick_move(w: &mut Window, s: usize) {
                 move_into(w, stack, hotbar, false)
             } else {
                 move_into(w, stack, main, false)
+            }
+        }
+        Layout::Horse(h) => {
+            if !in_player {
+                move_into(w, stack, player, true)
+            } else {
+                // Gear goes on first (body, then saddle), then into the chest.
+                let mut rest = stack;
+                for gear in [1, 0] {
+                    if rest == stack && w.slots[gear].is_empty() {
+                        rest = move_into(w, rest, gear..gear + 1, false);
+                    }
+                }
+                if rest == stack && h.chest > 0 {
+                    rest = move_into(w, stack, 2..2 + h.chest, false);
+                }
+                // A full chest (or none) leaves it to go between main and hotbar.
+                if rest != stack {
+                    rest
+                } else if main.contains(&s) {
+                    move_into(w, stack, hotbar, false)
+                } else {
+                    move_into(w, stack, main, false)
+                }
             }
         }
         Layout::Beacon => {

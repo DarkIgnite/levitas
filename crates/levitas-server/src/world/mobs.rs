@@ -881,7 +881,7 @@ const KINDS: &[KindRow] = &[
         "minecraft:zombie_horse",
         "Zombie Horse",
         "zombie_horse",
-        UNDEAD,
+        UNDEAD | BURNS,
         entity_type::ZOMBIE_HORSE,
     ),
     (
@@ -3232,6 +3232,8 @@ impl World {
         );
         super::jockeys::killed(self, id, mob, by_player);
         super::equipment::killed(self, mob, by_player, looting);
+        // A horse's saddle, armour and chest (with what is in it), a llama's carpet.
+        super::horse_gear::killed(self, mob);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {

@@ -28,6 +28,8 @@ const PLAYER_COMMAND_STOP_SPRINTING: i32 = 2;
 const PLAYER_COMMAND_START_GLIDING: i32 = 6;
 /// A rider starts a jump (camels dash, horses leap), with its jump boost.
 const PLAYER_COMMAND_START_RIDING_JUMP: i32 = 3;
+/// A rider pressed the inventory key: their horse's (or chest boat's) inventory opens.
+const PLAYER_COMMAND_OPEN_VEHICLE_INVENTORY: i32 = 5;
 
 pub async fn run(conn: Conn, profile: Profile, world: mpsc::Sender<Event>) -> io::Result<()> {
     let Conn {
@@ -416,6 +418,7 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
                     id,
                     power: r.varint().unwrap_or(0),
                 },
+                PLAYER_COMMAND_OPEN_VEHICLE_INVENTORY => Event::OpenVehicleInventory { id },
                 _ => return Ok(None),
             }
         }
