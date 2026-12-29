@@ -931,7 +931,13 @@ impl World {
             let near = self
                 .mobs
                 .values()
-                .filter(|m| m.kind.is_monster() && horizontal_distance(m.pos, pos) <= 128.0)
+                .filter(|m| {
+                    // Those that stay for good do not count, as in vanilla.
+                    m.kind.is_monster()
+                        && !m.persistent
+                        && m.name.is_none()
+                        && horizontal_distance(m.pos, pos) <= 128.0
+                })
                 .count();
             if near >= MONSTER_CAP {
                 continue;
