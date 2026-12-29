@@ -438,7 +438,9 @@ impl World {
         // A cat sitting on a block of its own accord takes the order as one to sit.
         let perched = pet(&mob).is_some_and(|p| p.perch.is_some());
         if perched && mob.owner == Some(uuid) && dye_colour(held).is_none() {
-            pet_mut(&mut mob).perch = None;
+            let st = pet_mut(&mut mob);
+            st.perch = None;
+            st.perch_cooldown = super::cats::PERCH_REST;
             if mends(mob.kind, held).is_none() {
                 mob.sitting = false;
             }

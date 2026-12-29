@@ -30,7 +30,7 @@ const PERCH_CHANCE: u32 = 100;
 const PERCH_WALK: u32 = 200;
 const PERCH_SIT: u32 = 1200;
 /// Ticks before looking for another perch after leaving one.
-const PERCH_REST: u32 = 400;
+pub(super) const PERCH_REST: u32 = 400;
 /// Close enough to a perch or bed to hop on.
 const HOP: f64 = 1.3;
 /// How far from its owner a cat leaves its perch, and how far it goes to their bed.
