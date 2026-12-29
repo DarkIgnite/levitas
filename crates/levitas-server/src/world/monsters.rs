@@ -96,6 +96,10 @@ impl World {
     /// the monster is gone (a creeper that exploded).
     pub(super) fn hunt(&mut self, id: i32, mob: &mut Mob) -> bool {
         mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
+        // Creepers and phantoms keep away from cats (`cats.rs`).
+        if super::cats::keeps_away(self, mob) {
+            return false;
+        }
         if mob.kind == MobKind::Enderman {
             self.enderman_senses(id, mob);
         }

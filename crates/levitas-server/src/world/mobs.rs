@@ -2357,7 +2357,7 @@ impl World {
             } else if !mob.kind.is_monster() {
                 self.tick_breeding(id, &mut mob);
             }
-            if matches!(mob.kind, MobKind::Wolf | MobKind::Cat) {
+            if matches!(mob.kind, MobKind::Wolf | MobKind::Cat | MobKind::Ocelot) {
                 self.tick_wolf(id, &mut mob);
             }
             let admiring = super::piglins::is_piglin(mob.kind) && self.tick_piglin(id, &mut mob);
@@ -3290,6 +3290,7 @@ impl World {
             mob.looting.level_of("minecraft:looting"),
         );
         super::jockeys::killed(self, id, mob, by_player, looting);
+        self.wolf_armor_dropped(mob);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {
@@ -3350,7 +3351,7 @@ impl World {
             self.name_mob(id, target, slot);
             return;
         }
-        if matches!(mob.kind, MobKind::Wolf | MobKind::Cat) {
+        if matches!(mob.kind, MobKind::Wolf | MobKind::Cat | MobKind::Ocelot) {
             self.use_on_wolf(id, target, slot, held);
             return;
         }

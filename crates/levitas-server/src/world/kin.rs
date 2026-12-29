@@ -1,6 +1,7 @@
 //! Dispatch to mobs whose behaviour lives in a module of its own: goats, frogs (and
 //! tadpoles), llamas, dolphins, pandas, breezes, wardens, withers, creakings,
-//! armadillos, camels, sniffers, allays, bats, copper golems and happy ghasts.
+//! armadillos, camels, sniffers, allays, bats, copper golems and happy ghasts; and
+//! the parts of wolves, cats and ocelots kept outside `wolves.rs`'s shared code.
 //!
 //! Each module provides the same hooks, called from the shared mob code:
 //! - `spawned(w, mob, biome)`: a mob generated with a chunk, in `biome`;
@@ -95,6 +96,7 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
 
 pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>) {
     match mob.kind {
+        MobKind::Wolf | MobKind::Cat => super::wolves::hurt(w, id, mob, attacker),
         MobKind::Goat => super::goats::hurt(w, id, mob, attacker),
         MobKind::Frog | MobKind::Tadpole => super::frogs::hurt(w, id, mob, attacker),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::hurt(w, id, mob, attacker),
@@ -119,6 +121,7 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
 
 pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     match mob.kind {
+        MobKind::Wolf | MobKind::Cat | MobKind::Ocelot => super::wolves::spawn_extras(id, mob),
         MobKind::Goat => super::goats::spawn_extras(id, mob),
         MobKind::Frog | MobKind::Tadpole => super::frogs::spawn_extras(id, mob),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::spawn_extras(id, mob),
@@ -141,6 +144,7 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
 
 pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
     match mob.kind {
+        MobKind::Wolf | MobKind::Ocelot => super::wolves::write_nbt(mob, nbt),
         MobKind::Goat => super::goats::write_nbt(mob, nbt),
         MobKind::Frog | MobKind::Tadpole => super::frogs::write_nbt(mob, nbt),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::write_nbt(mob, nbt),
@@ -163,6 +167,7 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
 
 pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     match mob.kind {
+        MobKind::Wolf | MobKind::Ocelot => super::wolves::read_nbt(mob, nbt),
         MobKind::Goat => super::goats::read_nbt(mob, nbt),
         MobKind::Frog | MobKind::Tadpole => super::frogs::read_nbt(mob, nbt),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::read_nbt(mob, nbt),
@@ -359,6 +364,7 @@ pub(super) fn damage_taken(
     attacker: Option<i32>,
 ) -> f32 {
     match mob.kind {
+        MobKind::Wolf => super::wolves::damage_taken(w, id, mob, damage, damage_type),
         MobKind::Breeze => super::breezes::damage_taken(w, id, mob, damage, damage_type, attacker),
         MobKind::Warden => super::wardens::damage_taken(w, id, mob, damage, damage_type, attacker),
         MobKind::Wither => super::withers::damage_taken(w, id, mob, damage, damage_type, attacker),
