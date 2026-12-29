@@ -706,7 +706,10 @@ mod tests {
             .default_state;
         w.set_block(pos, spawn);
         // Its neighbour changing leaves it alone while the water stays.
-        w.set_block_updating(BlockPos::new(water.x + 1, water.y + 1, water.z), block::STONE);
+        w.set_block_updating(
+            BlockPos::new(water.x + 1, water.y + 1, water.z),
+            block::STONE,
+        );
         assert_eq!(w.block(pos), spawn);
         w.set_block_updating(water, block::STONE);
         assert!(is_air(w.block(pos)), "broke with the water gone");

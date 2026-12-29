@@ -28,6 +28,7 @@ mod commands;
 mod commands_extra;
 mod conduit;
 mod containers;
+mod copper;
 mod copper_golems;
 mod crafter;
 mod creakings;

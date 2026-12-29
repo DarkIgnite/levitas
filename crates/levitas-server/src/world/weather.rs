@@ -25,7 +25,7 @@ const LIGHTNING_CHANCE: u32 = 100_000;
 /// How far a lightning rod draws lightning, in blocks.
 const ROD_REACH: i32 = 128;
 /// How long a struck rod gives off redstone power, in ticks.
-const ROD_POWER_TICKS: u64 = 8;
+pub(super) const ROD_POWER_TICKS: u64 = 8;
 /// How long a bolt is shown before the client is told to remove it.
 const BOLT_TICKS: u64 = 10;
 /// Lightning damage, and how long it sets things on fire, in ticks.
@@ -360,6 +360,7 @@ impl World {
         if block_has_tag(hit, "minecraft:lightning_rods") {
             self.power_rod(below, hit);
         }
+        self.lightning_cleans(below);
         // Fire where it lands and a few spots around, on Normal and Hard.
         let fiery = matches!(
             crate::rules::difficulty(),

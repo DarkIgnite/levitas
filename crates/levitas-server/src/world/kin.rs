@@ -319,6 +319,7 @@ pub(super) fn block_tick(w: &mut World, pos: BlockPos, state: u16) -> bool {
         || super::allays::block_tick(w, pos, state)
         || super::bats::block_tick(w, pos, state)
         || super::copper_golems::block_tick(w, pos, state)
+        || super::copper::block_tick(w, pos, state)
         || super::happy_ghasts::block_tick(w, pos, state)
 }
 
@@ -335,6 +336,7 @@ pub fn ticks_randomly(state: u16) -> bool {
         || super::allays::ticks_randomly(state)
         || super::bats::ticks_randomly(state)
         || super::copper_golems::ticks_randomly(state)
+        || super::copper::ticks_randomly(state)
         || super::happy_ghasts::ticks_randomly(state)
 }
 

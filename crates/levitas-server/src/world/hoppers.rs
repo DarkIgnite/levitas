@@ -375,6 +375,7 @@ impl World {
                     return;
                 }
             }
+            "minecraft:honeycomb" if self.dispense_wax(front, front_state) => Some(None),
             "minecraft:tnt" if replaceable => {
                 self.prime_tnt(front, tnt::FUSE);
                 Some(None)

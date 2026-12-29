@@ -604,7 +604,13 @@ impl World {
                     ];
                     self.scatter_item(at, Stack::new(comb, 3));
                 }
-                self.play_sound_at("minecraft:block.beehive.shear", centre(front), 1.0, 1.0, None);
+                self.play_sound_at(
+                    "minecraft:block.beehive.shear",
+                    centre(front),
+                    1.0,
+                    1.0,
+                    None,
+                );
                 self.wear_dispensed(pos, slot);
             }
             "minecraft:glass_bottle" => {
@@ -813,7 +819,10 @@ pub(super) fn fill_from_item(entity: &mut BlockEntity, stack: &Stack) {
     let Some(components) = stack.extra.and_then(crate::item_extras::get) else {
         return;
     };
-    let bees = components.list("minecraft:bees").unwrap_or_default().to_vec();
+    let bees = components
+        .list("minecraft:bees")
+        .unwrap_or_default()
+        .to_vec();
     hive.bees = Beehive::read_nbt(&Compound::new().with("bees", bees)).bees;
 }
 
@@ -1010,7 +1019,10 @@ mod tests {
         occupied_nest(&mut w, pos, "3");
         let state = w.block(pos);
         w.break_block(alice, pos, state);
-        assert!(!w.mobs.values().any(|m| m.kind == MobKind::Bee), "stayed in");
+        assert!(
+            !w.mobs.values().any(|m| m.kind == MobKind::Bee),
+            "stayed in"
+        );
         let items = dropped(&w, "minecraft:bee_nest");
         assert_eq!(items.len(), 1, "one nest, not the loot table's too");
         let item = items[0];
@@ -1046,8 +1058,14 @@ mod tests {
         occupied_nest(&mut w, pos, "0");
         let state = w.block(pos);
         w.break_block(alice, pos, state);
-        assert_eq!(w.mobs.values().filter(|m| m.kind == MobKind::Bee).count(), 2);
-        assert!(dropped(&w, "minecraft:bee_nest").is_empty(), "nests need silk touch");
+        assert_eq!(
+            w.mobs.values().filter(|m| m.kind == MobKind::Bee).count(),
+            2
+        );
+        assert!(
+            dropped(&w, "minecraft:bee_nest").is_empty(),
+            "nests need silk touch"
+        );
     }
 
     #[test]
@@ -1091,7 +1109,10 @@ mod tests {
         assert_eq!(dropped(&w, "minecraft:honeycomb")[0].count, 3);
         let worn = w.block_entities.get_mut(&dispenser).unwrap().stacks_mut()[0];
         assert_eq!((worn.item, worn.damage), (shears.item, 1));
-        assert!(!w.mobs.values().any(|m| m.kind == MobKind::Bee), "calm inside");
+        assert!(
+            !w.mobs.values().any(|m| m.kind == MobKind::Bee),
+            "calm inside"
+        );
         // Not full: the shears are fired out as an item.
         w.dispense(dispenser, facing);
         assert!(w.block_entities.get_mut(&dispenser).unwrap().stacks_mut()[0].is_empty());
@@ -1104,7 +1125,12 @@ mod tests {
         w.set_block(hive, full);
         w.dispense(dispenser, facing);
         assert_eq!(honey(w.block(hive)), 0);
-        let slots = w.block_entities.get_mut(&dispenser).unwrap().stacks_mut().to_vec();
+        let slots = w
+            .block_entities
+            .get_mut(&dispenser)
+            .unwrap()
+            .stacks_mut()
+            .to_vec();
         assert_eq!((slots[0].item, slots[0].count), (bottle, 1));
         assert!(slots.iter().any(|s| s.item == honey_bottle && s.count == 1));
     }

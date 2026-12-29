@@ -346,6 +346,9 @@ impl World {
         if self.use_on_campfire(id, slot, pos) || self.fill_frame(id, slot, pos) {
             return true;
         }
+        if self.use_on_copper(id, slot, pos, clicked) {
+            return true;
+        }
         if held == "minecraft:flint_and_steel" {
             return self.strike_flint(id, slot, pos, face);
         }
