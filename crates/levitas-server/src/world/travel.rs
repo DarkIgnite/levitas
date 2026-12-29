@@ -69,6 +69,10 @@ impl World {
         let Some(mut player) = self.players.remove(&id) else {
             return false;
         };
+        // Warden warnings go with them, as part of their saved data.
+        let uuid = player.profile.uuid;
+        super::wardens::write_tracker(self, uuid, &mut player.saved_extra);
+        super::wardens::forget_tracker(self, uuid);
         if !logging_in {
             self.broadcast(
                 Writer::packet(clientbound::REMOVE_ENTITIES)
@@ -109,6 +113,7 @@ impl World {
     /// A player arriving from another dimension, or logging in to this one.
     pub(super) fn arrive(&mut self, arrival: Arrival) {
         let Arrival { id, player, via } = arrival;
+        super::wardens::read_tracker(self, player.profile.uuid, &player.saved_extra);
         self.players.insert(id, *player);
         let exit = match via {
             Via::Login => {

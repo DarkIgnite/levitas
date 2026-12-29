@@ -84,6 +84,12 @@ pub fn unknown_of(components: &Compound) -> Option<u32> {
     Some(id)
 }
 
+/// The kept components behind a handle.
+pub fn get(handle: u32) -> Option<Compound> {
+    let s = store().lock().expect("the component store");
+    s.all.get(handle as usize).cloned()
+}
+
 /// Adds the kept components back into a stack's saved components, under those the
 /// stack wrote itself.
 pub fn merge_into(handle: u32, components: &mut Compound) {

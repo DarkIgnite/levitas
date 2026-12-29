@@ -61,6 +61,11 @@ pub enum Trigger {
     FilledBucket(Stack),
     /// An entity of this type gave the player a status effect.
     EffectFrom(i32),
+    /// The player used this item on a block, which was `state` before.
+    ItemUsedOnBlock {
+        item: Stack,
+        state: u16,
+    },
 }
 
 impl Trigger {
@@ -82,6 +87,7 @@ impl Trigger {
             Trigger::SummonedEntity(_) => "minecraft:summoned_entity",
             Trigger::FilledBucket(_) => "minecraft:filled_bucket",
             Trigger::EffectFrom(_) => "minecraft:effects_changed",
+            Trigger::ItemUsedOnBlock { .. } => "minecraft:item_used_on_block",
         }
     }
 }
@@ -704,6 +710,35 @@ fn matches_entity_condition(condition: &Value, entity: i32, place: Option<&Place
     }
 }
 
+/// A condition on an item used on a block: which block it was and which item. Other
+/// kinds of condition (and other parts of a location) fail.
+fn matches_use_condition(condition: &Value, item: Stack, state: u16) -> bool {
+    match condition.get("type").and_then(Value::as_str) {
+        Some("minecraft:all_of") => condition["terms"]
+            .as_array()
+            .is_some_and(|t| t.iter().all(|c| matches_use_condition(c, item, state))),
+        Some("minecraft:match_tool") => matches_item(&condition["predicate"], item),
+        Some("minecraft:location_check") => {
+            let blocks = condition["predicate"]
+                .as_object()
+                .filter(|p| p.len() == 1)
+                .and_then(|p| p.get("block")?.as_object())
+                .filter(|b| b.len() == 1)
+                .and_then(|b| b.get("blocks"));
+            let name = crate::blocks::name(state);
+            match blocks {
+                Some(Value::String(s)) => match s.strip_prefix('#') {
+                    Some(tag) => block_has_tag(state, tag),
+                    None => s == name,
+                },
+                Some(Value::Array(list)) => list.iter().any(|b| b.as_str() == Some(name)),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 impl World {
     fn place_of(&self, id: i32) -> Option<Place> {
         let p = self.players.get(&id)?;
@@ -758,6 +793,9 @@ impl World {
                 }
                 ("from", Trigger::ChangedDimension { from, .. }) => value.as_str() == Some(from),
                 ("to", Trigger::ChangedDimension { to, .. }) => value.as_str() == Some(to),
+                ("location", Trigger::ItemUsedOnBlock { item, state }) => {
+                    matches_use_condition(value, item, state)
+                }
                 _ => false,
             })
     }
@@ -961,6 +999,23 @@ mod tests {
     fn done(w: &World, id: i32, name: &str) -> bool {
         let a = tree().index(name).expect(name);
         w.players[&id].advancements.is_done(a)
+    }
+
+    #[test]
+    fn waxing_and_scraping_copper_count() {
+        let (mut w, alice, _frames) = world_with_player();
+        w.advance(alice, Trigger::Location); // sets the tracking up
+        let stack = |name: &str| Stack::new(ItemInfo::id_of(name).unwrap(), 1);
+        let state = |name: &str| BlockInfo::by_name(name).unwrap().default_state;
+        let (comb, axe) = (stack("minecraft:honeycomb"), stack("minecraft:iron_axe"));
+        let (on, off) = ("minecraft:husbandry/wax_on", "minecraft:husbandry/wax_off");
+        w.used_on_block(alice, comb, state("minecraft:stone"));
+        w.used_on_block(alice, axe, state("minecraft:exposed_copper"));
+        assert!(!done(&w, alice, on) && !done(&w, alice, off));
+        w.used_on_block(alice, comb, state("minecraft:exposed_copper"));
+        assert!(done(&w, alice, on) && !done(&w, alice, off));
+        w.used_on_block(alice, axe, state("minecraft:waxed_exposed_copper"));
+        assert!(done(&w, alice, off));
     }
 
     #[test]

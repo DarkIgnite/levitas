@@ -191,6 +191,21 @@ enum Hit {
     Mob(i32),
 }
 
+/// The skulls in flight, for a player who just came into the world.
+pub(super) fn projectile_packets(w: &World) -> Vec<Writer> {
+    let Some(s) = w.kin_state.get(KEY).and_then(|b| b.downcast_ref::<State>()) else {
+        return Vec::new();
+    };
+    let mut packets = Vec::new();
+    for (&id, skull) in &s.skulls {
+        packets.push(skull_spawn(id, skull));
+        if skull.blue {
+            packets.push(skull_blue_data(id));
+        }
+    }
+    packets
+}
+
 fn take_state(w: &mut World) -> Box<State> {
     w.kin_state
         .remove(KEY)
@@ -1058,9 +1073,13 @@ fn skull_hits(w: &mut World, s: &Skull, hit: Hit) {
     match hit {
         Hit::Player(pid) => {
             // A projectile: projectile protection and shields count, and a blocked skull
-            // does not push the wither back. (Vanilla's own `wither_skull` damage type
-            // and death message need a `Damage` variant of their own.)
-            if w.damage_from(pid, SKULL_DAMAGE, Damage::Arrow("Wither"), shooter) {
+            // does not push the wither back. One whose wither is gone kills by magic, as
+            // a skull without an owner does.
+            let kind = match shooter {
+                Some(_) => Damage::WitherSkull("Wither"),
+                None => Damage::Magic,
+            };
+            if w.damage_from(pid, SKULL_DAMAGE, kind, shooter) {
                 if let Some(effect) = wither_effect() {
                     w.add_effect(pid, effect);
                 }
@@ -1455,5 +1474,28 @@ mod tests {
             "the slab goes, its water stays"
         );
         assert_eq!(w.block(water), block::WATER, "liquids stay");
+    }
+
+    #[test]
+    fn skulls_in_flight_are_shown_to_newcomers() {
+        let mut w = world();
+        assert!(projectile_packets(&w).is_empty());
+        let mut s = take_state(&mut w);
+        for (id, blue) in [(next_entity_id(), false), (next_entity_id(), true)] {
+            s.skulls.insert(
+                id,
+                Skull {
+                    pos: [0.5, -58.0, 0.5],
+                    vel: [0.1, 0.0, 0.0],
+                    blue,
+                    shooter: -1,
+                    age: 0,
+                    sent_pos: [0.5, -58.0, 0.5],
+                },
+            );
+        }
+        put_state(&mut w, s);
+        // Two spawns, and the blue one's entity data.
+        assert_eq!(projectile_packets(&w).len(), 3);
     }
 }

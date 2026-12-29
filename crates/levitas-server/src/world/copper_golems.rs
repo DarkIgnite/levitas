@@ -44,6 +44,7 @@ use levitas_nbt::{Compound, Tag};
 use levitas_registry::{item_has_tag, menu, STATE_BLOCK};
 
 use super::containers::View;
+use super::copper::oxidizes_now;
 use super::mobs::{yaw_towards, Mob, MobKind};
 use super::*;
 use crate::blocks::{self, offset, Dir};
@@ -63,7 +64,7 @@ const STATE_DROPPING_ITEM: u8 = 3;
 const STATE_DROPPING_NO_ITEM: u8 = 4;
 /// Oxidation stages, in the order of the weathering copper state.
 const STAGES: [&str; 4] = ["unaffected", "exposed", "weathered", "oxidized"];
-const OXIDIZED: u8 = 3;
+pub(super) const OXIDIZED: u8 = 3;
 /// `next_weather_age` values: not rolled yet, and waxed.
 const UNROLLED: i64 = -1;
 const WAXED: i64 = -2;
@@ -241,13 +242,13 @@ fn roll_next_age(w: &mut World) -> i64 {
 }
 
 /// The prefix of a copper block's name for an oxidation stage.
-fn stage_prefix(stage: u8) -> &'static str {
+pub(super) fn stage_prefix(stage: u8) -> &'static str {
     ["", "exposed_", "weathered_", "oxidized_"][usize::from(stage.min(OXIDIZED))]
 }
 
 /// A block's name split into whether it is waxed, its oxidation stage and the rest
 /// (`waxed_weathered_copper_chest` is waxed, 2, `copper_chest`).
-fn split_copper(name: &str) -> (bool, u8, &str) {
+pub(super) fn split_copper(name: &str) -> (bool, u8, &str) {
     let bare = name.strip_prefix("minecraft:").unwrap_or(name);
     let (waxed, bare) = match bare.strip_prefix("waxed_") {
         Some(rest) => (true, rest),
@@ -314,27 +315,6 @@ fn copper_variant(base: &str, waxed: bool, stage: u8, from: u16) -> Option<u16> 
 
 fn statue_state(waxed: bool, stage: u8, from: u16) -> Option<u16> {
     copper_variant("copper_golem_statue", waxed, stage, from)
-}
-
-/// The oxidation stage of an unwaxed block that oxidizes, for random ticks.
-fn weathering_stage(state: u16) -> Option<u8> {
-    let name = blocks::name(state);
-    if !name.contains("copper") || name.contains("raw_") || name.contains("_ore") {
-        return None;
-    }
-    let (waxed, stage, base) = split_copper(name);
-    if waxed {
-        return None;
-    }
-    if stage > 0 {
-        return Some(stage);
-    }
-    // An unaffected block counts only if it has an exposed form.
-    let exposed = match base {
-        "copper_block" => "minecraft:exposed_copper".to_owned(),
-        _ => format!("minecraft:exposed_{base}"),
-    };
-    BlockInfo::by_name(&exposed).map(|_| 0)
 }
 
 /// The sound of a chest's lid.
@@ -650,40 +630,6 @@ pub(super) fn scheduled_tick(_w: &mut World, _pos: BlockPos, _state: u16) -> boo
     false
 }
 
-/// Whether a random tick moves the unwaxed copper block at `pos`, at `stage`, one stage
-/// further: copper within four blocks (taxicab) that is less oxidized holds it back,
-/// more oxidized copper makes it likelier.
-fn oxidizes_now(w: &mut World, pos: BlockPos, stage: u8) -> bool {
-    if w.rng.f64() >= 64.0 / 1125.0 {
-        return false; // no pre-oxidation this time
-    }
-    let (mut nearby, mut ahead) = (0u32, 0u32);
-    for dx in -4i32..=4 {
-        for dy in -4i32..=4 {
-            for dz in -4i32..=4 {
-                let d = dx.abs() + dy.abs() + dz.abs();
-                if d == 0 || d > 4 {
-                    continue;
-                }
-                let q = BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz);
-                let Some(other) = w.loaded_block(q).and_then(weathering_stage) else {
-                    continue;
-                };
-                if other < stage {
-                    return false;
-                }
-                nearby += 1;
-                if other > stage {
-                    ahead += 1;
-                }
-            }
-        }
-    }
-    let c = f64::from(ahead + 1) / f64::from(nearby + 1);
-    let m = if stage == 0 { 0.75 } else { 1.0 };
-    w.rng.f64() < m * c * c
-}
-
 impl World {
     /// A pumpkin at `head` next to the copper block at `body`: the block becomes a
     /// copper chest and a golem stands where the pumpkin was.
@@ -804,7 +750,7 @@ impl World {
     }
 
     /// Sets the copper chest at `pos` (and its other half) to this waxing and stage.
-    fn set_copper_chest(&mut self, pos: BlockPos, state: u16, waxed: bool, stage: u8) {
+    pub(super) fn set_copper_chest(&mut self, pos: BlockPos, state: u16, waxed: bool, stage: u8) {
         let partner = self.chest_partner_of(pos, state);
         for q in std::iter::once(pos).chain(partner) {
             let Some(s) = self.loaded_block(q) else {
@@ -1362,6 +1308,7 @@ impl World {
             .map_or("", |i| i.name);
         let at = centre(pos);
         if held == "minecraft:honeycomb" && !waxed {
+            self.used_on_block(player, stack, state);
             self.set_copper_chest(pos, state, true, stage);
             self.play_sound_at("minecraft:item.honeycomb.wax_on", at, 1.0, 1.0, None);
             self.use_up_one(player, slot);
@@ -1373,6 +1320,7 @@ impl World {
             } else {
                 ("minecraft:item.axe.scrape", stage - 1)
             };
+            self.used_on_block(player, stack, state);
             self.set_copper_chest(pos, state, false, stage);
             self.play_sound_at(sound, at, 1.0, 1.0, None);
             if survival {
@@ -1424,6 +1372,7 @@ impl World {
             .map_or("", |i| i.name);
         let at = centre(pos);
         if item_has_tag(held, "minecraft:axes") {
+            self.used_on_block(player, stack, state);
             if waxed {
                 if let Some(s) = statue_state(false, stage, state) {
                     self.set_block_updating(pos, s);
@@ -1443,6 +1392,7 @@ impl World {
             return true;
         }
         if held == "minecraft:honeycomb" && !waxed {
+            self.used_on_block(player, stack, state);
             if let Some(s) = statue_state(true, stage, state) {
                 self.set_block_updating(pos, s);
             }
@@ -1480,6 +1430,7 @@ impl World {
 
 #[cfg(test)]
 mod tests {
+    use super::super::copper::weathering_stage;
     use super::*;
     use crate::connection::Profile;
 

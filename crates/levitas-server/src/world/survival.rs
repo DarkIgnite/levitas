@@ -82,6 +82,10 @@ pub enum Damage {
     Magic,
     Wither,
     Lightning,
+    /// A warden's sonic boom.
+    SonicBoom,
+    /// Hit by a wither skull from what is named.
+    WitherSkull(&'static str),
 }
 
 impl Damage {
@@ -108,6 +112,8 @@ impl Damage {
             Damage::Magic => "minecraft:magic",
             Damage::Wither => "minecraft:wither",
             Damage::Lightning => "minecraft:lightning_bolt",
+            Damage::SonicBoom => "minecraft:sonic_boom",
+            Damage::WitherSkull(_) => "minecraft:wither_skull",
         }
     }
 
@@ -120,6 +126,7 @@ impl Damage {
                 | Damage::Arrow(_)
                 | Damage::Fireball(_)
                 | Damage::Explosion(_)
+                | Damage::WitherSkull(_)
         )
     }
 
@@ -146,6 +153,8 @@ impl Damage {
             Damage::Magic => format!("{name} was killed by magic"),
             Damage::Wither => format!("{name} withered away"),
             Damage::Lightning => format!("{name} was struck by lightning"),
+            Damage::SonicBoom => format!("{name} was obliterated by a sonically-charged shriek"),
+            Damage::WitherSkull(by) => format!("{name} was shot by a skull from {by}"),
         }
     }
 
@@ -163,6 +172,7 @@ impl Damage {
                 | Damage::HotFloor
                 | Damage::Campfire
                 | Damage::Fireball(_)
+                | Damage::WitherSkull(_)
         )
     }
 
@@ -422,7 +432,11 @@ impl World {
     /// of protection takes 4% off, up to 80%. Protection counts once per level, the
     /// specialised kinds twice (fire, blast, projectile) and feather falling three times.
     fn through_protection(&self, id: i32, amount: f32, kind: Damage) -> f32 {
-        if matches!(kind, Damage::Void | Damage::Kill | Damage::Starve) {
+        // The `bypasses_enchantments` damage types.
+        if matches!(
+            kind,
+            Damage::Void | Damage::Kill | Damage::Starve | Damage::SonicBoom
+        ) {
             return amount;
         }
         let p = &self.players[&id];
@@ -433,7 +447,9 @@ impl World {
             points += match kind {
                 k if k.is_fire() => 2 * e.level_of("minecraft:fire_protection"),
                 Damage::Explosion(_) => 2 * e.level_of("minecraft:blast_protection"),
-                Damage::Arrow(_) => 2 * e.level_of("minecraft:projectile_protection"),
+                Damage::Arrow(_) | Damage::WitherSkull(_) => {
+                    2 * e.level_of("minecraft:projectile_protection")
+                }
                 Damage::Fall => 3 * e.level_of("minecraft:feather_falling"),
                 _ => 0,
             };
@@ -1236,5 +1252,31 @@ mod curse_tests {
         let before = w.mobs[&zid].health;
         w.damage_from(id, 2.0, Damage::Mob("Zombie"), Some(zid));
         assert!(w.mobs[&zid].health < before);
+    }
+}
+
+#[cfg(test)]
+mod damage_kind_tests {
+    use super::*;
+
+    #[test]
+    fn sonic_booms_and_wither_skulls_have_their_own_type_and_message() {
+        let types = SyncedRegistry::get("minecraft:damage_type").unwrap();
+        for kind in [Damage::SonicBoom, Damage::WitherSkull("Wither")] {
+            assert!(types.id_of(kind.type_name()).is_some(), "{kind:?}");
+        }
+        assert_eq!(
+            Damage::SonicBoom.death_message("Alice"),
+            "Alice was obliterated by a sonically-charged shriek"
+        );
+        assert_eq!(
+            Damage::WitherSkull("Wither").death_message("Alice"),
+            "Alice was shot by a skull from Wither"
+        );
+        // A sonic boom goes through armour, shields and enchantments; a skull is a
+        // projectile like an arrow.
+        assert!(!Damage::SonicBoom.reduced_by_armor() && !Damage::SonicBoom.blockable());
+        assert!(Damage::WitherSkull("Wither").reduced_by_armor());
+        assert!(Damage::WitherSkull("Wither").blockable());
     }
 }

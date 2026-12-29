@@ -36,6 +36,18 @@ pub fn emission(state: u16) -> u8 {
         Some("true") => match info.name {
             "minecraft:furnace" | "minecraft:smoker" | "minecraft:blast_furnace" => 13,
             "minecraft:redstone_lamp" => 15,
+            // Copper bulbs grow dimmer as they oxidize.
+            name if name.ends_with("copper_bulb") => {
+                if name.contains("exposed_") {
+                    12
+                } else if name.contains("weathered_") {
+                    8
+                } else if name.contains("oxidized_") {
+                    4
+                } else {
+                    15
+                }
+            }
             "minecraft:redstone_ore" | "minecraft:deepslate_redstone_ore" => 9,
             name if name.ends_with("candle") => {
                 let candles = info.property(state, "candles").and_then(|c| c.parse().ok());

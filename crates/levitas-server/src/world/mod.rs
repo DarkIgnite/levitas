@@ -33,6 +33,7 @@ mod commands_extra;
 mod conduit;
 mod containers;
 mod conversions;
+mod copper;
 mod copper_golems;
 mod crafter;
 mod creakings;
@@ -1244,6 +1245,10 @@ impl World {
         ONLINE.fetch_add(1, Ordering::Relaxed);
         self.players.insert(id, player);
         let saved_in = self.load_player(id);
+        let uuid = self.players[&id].profile.uuid;
+        let saved = std::mem::take(&mut self.players.get_mut(&id).expect("joined").saved_extra);
+        wardens::read_tracker(self, uuid, &saved);
+        self.players.get_mut(&id).expect("joined").saved_extra = saved;
         self.load_advancements(id);
         self.load_stats(id);
         // A player who logged out in another dimension goes back there.
@@ -1349,6 +1354,7 @@ impl World {
         let Some(player) = self.players.remove(&id) else {
             return;
         };
+        wardens::forget_tracker(self, player.profile.uuid);
         ONLINE.fetch_sub(1, Ordering::Relaxed);
         self.broadcast(
             Writer::packet(clientbound::REMOVE_ENTITIES)
@@ -1405,6 +1411,7 @@ impl World {
         packets.extend(self.eye_packets());
         packets.extend(self.dragon_packets());
         packets.extend(self.orb_packets());
+        packets.extend(kin::projectile_packets(self));
         for packet in packets {
             self.send(id, packet);
         }
@@ -1665,16 +1672,11 @@ impl World {
     fn break_block(&mut self, id: i32, pos: BlockPos, state: u16) {
         self.piglins_guard(id, pos, state);
         kin::block_broken(self, id, pos, state);
-        if bees::is_hive(state) {
-            let silk = self.players.get(&id).is_some_and(|p| {
-                p.inventory
-                    .held(p.held)
-                    .enchants
-                    .level_of("minecraft:silk_touch")
-                    > 0
-            });
-            self.hive_broken(id, pos, silk);
-        }
+        let hive_item = if bees::is_hive(state) {
+            self.hive_broken(id, pos, state)
+        } else {
+            None
+        };
         if let Some(p) = self.players.get_mut(&id) {
             let block = i32::from(levitas_registry::STATE_BLOCK[usize::from(state)]);
             p.stats.add(levitas_registry::stat_type::MINED, block, 1);
@@ -1690,7 +1692,9 @@ impl World {
             .map_or(0, |p| p.inventory.held(p.held).item);
         let shards = self.pot_shards(pos, held);
         let whole_pot = if shards.is_none() {
-            self.pot_item(pos).or_else(|| self.banner_item(pos, state))
+            hive_item
+                .or_else(|| self.pot_item(pos))
+                .or_else(|| self.banner_item(pos, state))
         } else {
             None
         };
@@ -2033,12 +2037,14 @@ impl World {
                     self.chunks.insert((x, z), chunk);
                     self.light.chunk_loaded(&mut self.chunks, (x, z));
                     self.load_mobs(x, z);
+                    kin::chunk_loaded(self, (x, z));
                 }
                 None if self.terrain.is_cheap() => {
                     // Cheap terrain is only saved once changed, but its mobs always are.
                     self.chunks.insert((x, z), self.terrain.generate(x, z));
                     self.light.chunk_loaded(&mut self.chunks, (x, z));
                     self.load_mobs(x, z);
+                    kin::chunk_loaded(self, (x, z));
                 }
                 None => {
                     // Real terrain comes a whole area at a time; keep all of it.
@@ -2063,6 +2069,7 @@ impl World {
             self.chunks.insert((x, z), chunk);
             self.light.chunk_loaded(&mut self.chunks, (x, z));
             self.load_mobs(x, z);
+            kin::chunk_loaded(self, (x, z));
             return true;
         }
         match &self.generation {
@@ -2125,6 +2132,7 @@ impl World {
         // Light runs across the borders with chunks loaded before.
         for &pos in &new {
             self.light.chunk_loaded(&mut self.chunks, pos);
+            kin::chunk_loaded(self, pos);
         }
         self.spawn_structure_mobs(&structure_mobs);
         for &(x, z) in &fresh {

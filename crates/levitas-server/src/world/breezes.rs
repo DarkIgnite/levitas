@@ -382,6 +382,15 @@ fn charges(w: &mut World) -> &mut Charges {
         .expect("just made sure it is one")
 }
 
+/// The wind charges in flight, for a player who just came into the world.
+pub(super) fn projectile_packets(w: &World) -> Vec<Writer> {
+    w.kin_state
+        .get(STATE_KEY)
+        .and_then(|b| b.downcast_ref::<Charges>())
+        .map(|c| c.0.iter().map(|(&id, c)| charge_spawn(id, c)).collect())
+        .unwrap_or_default()
+}
+
 pub(super) fn spawned(_w: &mut World, mob: &mut Mob, _biome: &str) {
     mob.kin = Some(Box::new(Breeze::new()));
 }
@@ -1406,5 +1415,21 @@ mod tests {
         }
         assert_eq!(flying(&w), 0, "it burst");
         assert_eq!(w.mobs[&cow].health, full - DIRECT_DAMAGE);
+    }
+
+    #[test]
+    fn charges_in_flight_are_shown_to_newcomers() {
+        let (mut w, _) = world_with_player();
+        assert!(projectile_packets(&w).is_empty());
+        charges(&mut w).0.insert(
+            next_entity_id(),
+            Charge {
+                pos: [0.5, -59.0, 0.5],
+                vel: [CHARGE_SPEED, 0.0, 0.0],
+                shooter: -1,
+                age: 0,
+            },
+        );
+        assert_eq!(projectile_packets(&w).len(), 1);
     }
 }

@@ -719,7 +719,8 @@ impl World {
             return;
         };
         let path = self.player_path(p.profile.uuid);
-        let nbt = p.to_nbt().with("Dimension", self.dimension.name());
+        let mut nbt = p.to_nbt().with("Dimension", self.dimension.name());
+        super::wardens::write_tracker(self, p.profile.uuid, &mut nbt);
         let result = fs::create_dir_all(path.parent().expect("has a parent"))
             .and_then(|()| write_atomic(&path, &levitas_nbt::to_gzip("", &nbt)));
         if let Err(e) = result {

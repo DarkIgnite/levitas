@@ -370,6 +370,7 @@ pub(super) fn block_tick(w: &mut World, pos: BlockPos, state: u16) -> bool {
         || super::allays::block_tick(w, pos, state)
         || super::bats::block_tick(w, pos, state)
         || super::copper_golems::block_tick(w, pos, state)
+        || super::copper::block_tick(w, pos, state)
         || super::happy_ghasts::block_tick(w, pos, state)
 }
 
@@ -386,6 +387,7 @@ pub fn ticks_randomly(state: u16) -> bool {
         || super::allays::ticks_randomly(state)
         || super::bats::ticks_randomly(state)
         || super::copper_golems::ticks_randomly(state)
+        || super::copper::ticks_randomly(state)
         || super::happy_ghasts::ticks_randomly(state)
 }
 
@@ -442,6 +444,29 @@ pub(super) fn damage_taken(
             damage
         }
         _ => damage,
+    }
+}
+
+/// Spawn packets of the projectiles modules keep in flight (wind charges, wither
+/// skulls, llama spit), for a player who just came into the world.
+pub(super) fn projectile_packets(w: &World) -> Vec<Writer> {
+    let mut packets = super::breezes::projectile_packets(w);
+    packets.extend(super::withers::projectile_packets(w));
+    packets.extend(super::llamas::projectile_packets(w));
+    packets
+}
+
+/// A chunk came into memory, loaded or freshly generated: blocks modules keep track
+/// of (natural creaking hearts) are noticed in it.
+pub(super) fn chunk_loaded(w: &mut World, chunk: (i32, i32)) {
+    super::creakings::chunk_loaded(w, chunk);
+}
+
+/// A mob taken out of the world without dying (despawned, or unloaded with its
+/// chunk): what it had in flight goes from the clients too.
+pub(super) fn removed(w: &mut World, mob: &mut Mob) {
+    if matches!(mob.kind, MobKind::Llama | MobKind::TraderLlama) {
+        super::llamas::removed(w, mob);
     }
 }
 

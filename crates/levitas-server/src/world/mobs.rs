@@ -2214,6 +2214,7 @@ impl World {
             {
                 self.stop_breaking(id, &mut mob);
                 self.send_to_viewers(&mob, items::remove_entity(id));
+                super::kin::removed(self, &mut mob);
                 continue;
             }
             self.tick_mob_effects(id, &mut mob);
@@ -2293,6 +2294,7 @@ impl World {
                 // One taken from its trader on a lead stays (`leads.rs`).
                 if !led && mob.name.is_none() && mob.leash.is_none() && !mob.persistent {
                     self.send_to_viewers(&mob, items::remove_entity(id));
+                    super::kin::removed(self, &mut mob);
                     continue;
                 }
             }
@@ -3733,8 +3735,9 @@ impl World {
         self.unload_extras(x, z);
         for id in ids {
             self.raider_unloaded(id);
-            let mob = self.mobs.remove(&id).expect("listed");
+            let mut mob = self.mobs.remove(&id).expect("listed");
             self.send_to_viewers(&mob, items::remove_entity(id));
+            super::kin::removed(self, &mut mob);
         }
         for id in item_ids {
             self.items.remove(&id);
