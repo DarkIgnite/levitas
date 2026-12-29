@@ -1124,7 +1124,10 @@ mod tests {
         assert!(w.arrows.values().all(|a| a.trident.is_some() && !a.pickup));
         throw_trident(&mut w, id, &mut d);
         assert_eq!(w.arrows.len(), 1, "not again at once");
-        assert!(equipment::spawn_extras(id, &d).len() == 1, "shown holding it");
+        assert!(
+            equipment::spawn_extras(id, &d).len() == 1,
+            "shown holding it"
+        );
         let nbt = d.to_nbt();
         let main = nbt
             .compound("equipment")
@@ -1208,8 +1211,14 @@ mod tests {
             assert!(s.persistent);
             assert!(equipment::wears_helmet(s));
             let j = s.jockey.as_ref().unwrap();
-            assert!(!equipment::get(s, HEAD).enchants.is_empty(), "enchanted helmet");
-            assert!(!equipment::get(s, MAIN_HAND).enchants.is_empty(), "enchanted bow");
+            assert!(
+                !equipment::get(s, HEAD).enchants.is_empty(),
+                "enchanted helmet"
+            );
+            assert!(
+                !equipment::get(s, MAIN_HAND).enchants.is_empty(),
+                "enchanted bow"
+            );
             let mount = j.mount.expect("on a horse");
             assert!(horses.contains(&mount));
             assert_eq!(s.vehicle, Some(mount));

@@ -16,6 +16,9 @@
 //!   the zombie's "is becoming a drowned" and the skeleton's "is being converted into a
 //!   stray" entity data.
 //!
+//! - Zombies and skeletons of every kind but the drowned (and iron golems) sink instead of
+//!   floating, so that they do end up under water (`sinks`).
+//!
 //! The state lives in `Mob::conversion`.
 
 use levitas_nbt::Compound;
@@ -60,6 +63,13 @@ fn drowns_into(kind: MobKind) -> Option<MobKind> {
         MobKind::Husk => Some(MobKind::Zombie),
         _ => None,
     }
+}
+
+/// Whether it sinks in water, where other land mobs swim up.
+pub(super) fn sinks(kind: MobKind) -> bool {
+    (super::jockeys::zombie_kin(kind) && kind != MobKind::Drowned)
+        || kind.family() == MobKind::Skeleton
+        || matches!(kind, MobKind::WitherSkeleton | MobKind::IronGolem)
 }
 
 fn data_index(kind: MobKind) -> Option<u8> {
@@ -168,6 +178,17 @@ fn convert(w: &mut World, id: i32, mob: &mut Mob, into: MobKind) {
     for p in mob.spawn_packets(id) {
         w.send_to_viewers(mob, p);
     }
+    // Clients forgot who it was riding.
+    if let Some(mount) = super::jockeys::mount_of(mob) {
+        let riders = w
+            .mobs
+            .get(&mount)
+            .and_then(|m| m.jockey.as_ref())
+            .map(|j| j.passengers.clone());
+        if let Some(riders) = riders {
+            w.send_to_viewers(mob, super::jockeys::passengers_packet(mount, &riders));
+        }
+    }
     w.play_sound_at(sound, mob.pos, 1.0, 1.0, None);
 }
 
@@ -229,7 +250,7 @@ mod tests {
     }
 
     fn fill(w: &mut World, name: &str, at: [i32; 3], height: i32) {
-        let state = crate::blocks::block_state(name).unwrap();
+        let state = BlockInfo::by_name(name).unwrap().default_state;
         for dy in 0..height {
             w.set_block(BlockPos::new(at[0], at[1] + dy, at[2]), state);
         }
@@ -264,7 +285,10 @@ mod tests {
         assert_eq!(z.kind, MobKind::Zombie);
         assert_eq!(z.health, MobKind::Zombie.max_health(), "full health");
         assert_eq!(z.name, crate::names::intern("Bob"));
-        assert!(super::super::equipment::wears_helmet(&z), "keeps its helmet");
+        assert!(
+            super::super::equipment::wears_helmet(&z),
+            "keeps its helmet"
+        );
         // A zombie under water goes on to a drowned.
         z.pos = [0.5, -60.0, 0.5];
         run(&mut w, id, &mut z, WATER_TICKS + SHAKE_TICKS + 1);
@@ -272,6 +296,27 @@ mod tests {
         // A drowned stays one.
         run(&mut w, id, &mut z, WATER_TICKS + SHAKE_TICKS + 1);
         assert_eq!(z.kind, MobKind::Drowned);
+    }
+
+    #[test]
+    fn zombies_sink_and_cows_float() {
+        let mut w = flat_world();
+        for x in 0..3 {
+            for z in 0..3 {
+                fill(&mut w, "minecraft:water", [x, -60, z], 6);
+            }
+        }
+        let mut fall = |kind| {
+            let mut m = Mob::new(kind, [1.5, -56.0, 1.5], &mut w.rng);
+            for _ in 0..400 {
+                w.step(&mut m);
+            }
+            m.pos[1]
+        };
+        for kind in [MobKind::Zombie, MobKind::Skeleton, MobKind::IronGolem] {
+            assert!((fall(kind) + 60.0).abs() < 1e-6, "{kind:?} on the bottom");
+        }
+        assert!(fall(MobKind::Cow) > -56.0);
     }
 
     #[test]
@@ -313,7 +358,11 @@ mod tests {
         run(&mut w, id, &mut back, SHAKE_TICKS + 1);
         assert_eq!(back.kind, MobKind::Stray);
         assert!(
-            super::super::equipment::holds(&back, super::super::equipment::MAIN_HAND, "minecraft:bow"),
+            super::super::equipment::holds(
+                &back,
+                super::super::equipment::MAIN_HAND,
+                "minecraft:bow"
+            ),
             "keeps its bow"
         );
         // Bogged do not.

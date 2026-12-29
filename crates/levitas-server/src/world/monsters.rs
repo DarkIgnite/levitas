@@ -811,7 +811,9 @@ impl World {
         // Structure mobs (elder guardians, mansion illagers, witches in huts) and
         // shulkers stay put.
         // Wardens leave only by digging back down.
-        if !(mob.kind.is_monster() || super::jockeys::chicken_jockey(mob))
+        // Water mobs and bats go like monsters, fish sooner.
+        let limit = super::natural_spawning::despawn_distance(mob);
+        if !(mob.kind.is_monster() || limit.is_some() || super::jockeys::chicken_jockey(mob))
             || mob.persistent
             || mob.kind == MobKind::Shulker
             || mob.kind == MobKind::Warden
@@ -830,7 +832,9 @@ impl World {
                 d.sqrt()
             })
             .fold(f64::INFINITY, f64::min);
-        nearest > 128.0 || (nearest > 32.0 && self.rng.below(800) == 0)
+        // Nobody in the dimension: nothing goes.
+        (nearest > limit.unwrap_or(128.0) && nearest.is_finite())
+            || (nearest > 32.0 && nearest.is_finite() && self.rng.below(800) == 0)
     }
 
     /// Whether monsters are close enough to a bed to keep players awake.
@@ -981,8 +985,19 @@ impl World {
             let in_water = kind
                 .stats()
                 .is_some_and(|s| s.spawns_in == levitas_registry::SpawnPlace::InWater);
+            let here = self.biome_at(gx, y, gz).unwrap_or_default();
             let placed = if in_water {
                 self.monster_can_spawn_in_water(pos, any_light)
+                    && (kind != MobKind::Drowned
+                        || super::natural_spawning::drowned_place(self, pos, &here))
+            } else if kind == MobKind::Slime {
+                // In slime chunks and swamps, by rules of their own.
+                super::natural_spawning::slime_place(self, pos, &here)
+                    && self.monster_can_stand(pos)
+                    && super::natural_spawning::slime_fits(self, at)
+            } else if kind == MobKind::MagmaCube {
+                self.monster_can_spawn(pos, any_light)
+                    && super::natural_spawning::slime_fits(self, at)
             } else {
                 self.monster_can_spawn(pos, any_light) && self.mob_fits(kind, at)
             };
@@ -992,7 +1007,10 @@ impl World {
                 } else {
                     kind
                 };
-                let mob = Mob::new(actual_kind, at, &mut self.rng);
+                let mut mob = Mob::new(actual_kind, at, &mut self.rng);
+                if matches!(kind, MobKind::Slime | MobKind::MagmaCube) {
+                    super::natural_spawning::roll_slime_size(self, &mut mob);
+                }
                 super::jockeys::spawn_natural(self, mob);
             }
         }
@@ -1042,6 +1060,11 @@ impl World {
     /// Whether a monster may appear standing at `pos`: on a solid block mobs can spawn on,
     /// with room for its body, far enough from players, and dark enough.
     fn monster_can_spawn(&mut self, pos: BlockPos, any_light: bool) -> bool {
+        self.monster_can_stand(pos) && self.dark_enough(pos, any_light)
+    }
+
+    /// The part of `monster_can_spawn` that light does not matter to.
+    fn monster_can_stand(&self, pos: BlockPos) -> bool {
         let centre = [
             f64::from(pos.x) + 0.5,
             f64::from(pos.y),
@@ -1065,9 +1088,10 @@ impl World {
             && below != block::BEDROCK
             && !block_has_tag(below, "minecraft:leaves")
             && !block_has_tag(below, "minecraft:impermeable");
-        if !ground_ok || !open(feet) || !open(head) {
-            return false;
-        }
+        ground_ok && open(feet) && open(head)
+    }
+
+    fn dark_enough(&mut self, pos: BlockPos, any_light: bool) -> bool {
         // Nether monsters do not care how dark it is.
         if !self.dimension.has_sky() {
             return true;

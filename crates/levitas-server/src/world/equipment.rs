@@ -30,7 +30,11 @@
 //!   damage, more enchantments, less damage. Nothing replaces an item cursed with
 //!   binding. The old item drops (spawned ones only now and then, as on death) and
 //!   cannot be picked up for half a second. A mob that picked something up never
-//!   despawns.
+//!   despawns. Skeletons and drowned leave spears, wither skeletons bows, riders of
+//!   chickens eggs. Grown piglins always take armour (gold before better armour) and
+//!   golden weapons, those with crossbows only crossbows.
+//! - A skeleton without a bow fights hand to hand. A cured zombie villager drops what it
+//!   had picked up.
 //! - A held weapon adds its damage (and Sharpness) to a zombie's blow; worn armour
 //!   softens hits like a player's, except damage that bypasses armour.
 //! - A helmet keeps a zombie or skeleton out of the sun's fire: instead it loses a
@@ -73,15 +77,22 @@ const PICK_UP_CHANCE: f64 = 0.55;
 const STOP_HARD: f64 = 0.1;
 const STOP: f64 = 0.25;
 /// Armour materials from worst to best, and the chance of each step up.
-const TIERS: [&str; 6] = ["leather", "copper", "golden", "chainmail", "iron", "diamond"];
+const TIERS: [&str; 6] = [
+    "leather",
+    "copper",
+    "golden",
+    "chainmail",
+    "iron",
+    "diamond",
+];
 const TIER_UP: f64 = 0.1087;
 /// Zombies: chance of a weapon, on Hard and otherwise.
 const ZOMBIE_WEAPON_HARD: f64 = 0.05;
 const ZOMBIE_WEAPON: f64 = 0.01;
 /// Piglins: each golden armour piece.
 const PIGLIN_ARMOR: f64 = 0.1;
-/// Ticks an item thrown out by a swap cannot be picked up (the shared drop delay).
-const SWAP_XP_MIN: i32 = 1;
+/// The least experience a spawned piece gives (up to two more).
+const GEAR_XP_MIN: i32 = 1;
 
 /// The armour slots, head first, as pieces are put on.
 const ARMOR_SLOTS: [usize; 4] = [HEAD, CHEST, LEGS, FEET];
@@ -291,7 +302,12 @@ pub(super) fn finalize_spawn(w: &mut World, mob: &mut Mob) {
             }
         }
     }
-    if adult && matches!(kind, MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager) {
+    if adult
+        && matches!(
+            kind,
+            MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager
+        )
+    {
         let chance = if hard {
             ZOMBIE_WEAPON_HARD
         } else {
@@ -352,13 +368,14 @@ pub(super) fn finalize_spawn(w: &mut World, mob: &mut Mob) {
     }
 }
 
-/// Extra blow damage from the weapon a zombie holds: the weapon's own damage, and
+/// Extra blow damage from the weapon a zombie (or a skeleton without its bow) holds: the weapon's own damage, and
 /// Sharpness. Other mobs' damage already counts their weapons.
 pub(super) fn attack_bonus(mob: &Mob) -> f32 {
     if !matches!(
         mob.kind,
         MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager | MobKind::Drowned
-    ) {
+    ) && mob.kind.family() != MobKind::Skeleton
+    {
         return 0.0;
     }
     let held = get(mob, MAIN_HAND);
@@ -485,13 +502,7 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     let mut g = mob.gear.as_deref().cloned().unwrap_or_default();
     if let Some(e) = nbt.compound("equipment") {
         for (slot, name) in SLOT_NAMES.iter().enumerate() {
-            match e.compound(name) {
-                Some(s) => g.slots[slot] = Stack::from_nbt(s),
-                // A mob saved without its main hand (by an older Levitas) keeps the
-                // weapon it was given.
-                None if slot == MAIN_HAND => {}
-                None => g.slots[slot] = Stack::EMPTY,
-            }
+            g.slots[slot] = e.compound(name).map_or(Stack::EMPTY, Stack::from_nbt);
         }
     }
     if let Some(c) = nbt.compound("drop_chances") {
@@ -506,7 +517,11 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     if mob.kind == MobKind::Piglin {
         let crossbow = ItemInfo::get(g.slots[MAIN_HAND].item)
             .is_some_and(|i| i.name == "minecraft:crossbow" && !g.slots[MAIN_HAND].is_empty());
-        mob.variant = if crossbow { super::piglins::CROSSBOW } else { 0 };
+        mob.variant = if crossbow {
+            super::piglins::CROSSBOW
+        } else {
+            0
+        };
     }
     let empty = g.slots.iter().all(Stack::is_empty) && !g.can_pick_up_loot;
     mob.gear = (!empty).then(|| Box::new(g));
@@ -533,7 +548,7 @@ pub(super) fn killed(w: &mut World, mob: &mut Mob, by_player: bool, looting: u32
         }
         let chance = g.drop_chances[slot];
         if chance <= 1.0 {
-            xp += SWAP_XP_MIN + w.rng.below(3) as i32;
+            xp += GEAR_XP_MIN + w.rng.below(3) as i32;
         }
         if stack.enchants.level_of("minecraft:vanishing_curse") > 0 {
             continue;
@@ -556,6 +571,18 @@ pub(super) fn killed(w: &mut World, mob: &mut Mob, by_player: bool, looting: u32
     }
     if by_player && xp > 0 && crate::rules::bool("mob_drops") {
         w.spawn_xp(mob.pos, xp);
+    }
+}
+
+/// A zombie villager was cured: what it picked up falls off, the rest is gone.
+pub(super) fn cured(w: &mut World, mob: &mut Mob) {
+    let Some(g) = mob.gear.take() else {
+        return;
+    };
+    for (slot, stack) in g.slots.into_iter().enumerate() {
+        if !stack.is_empty() && g.drop_chances[slot] > 1.0 {
+            w.scatter_item(mob.pos, stack);
+        }
     }
 }
 
@@ -586,7 +613,8 @@ fn is_gear(stack: Stack) -> bool {
                 i.name,
                 "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident" | "minecraft:shield"
             )
-            || i.equip_slot.is_some_and(|s| matches!(s, "head" | "chest" | "legs" | "feet"))
+            || i.equip_slot
+                .is_some_and(|s| matches!(s, "head" | "chest" | "legs" | "feet"))
     })
 }
 
@@ -645,11 +673,53 @@ fn better(kind: MobKind, slot: usize, new: Stack, old: Stack) -> bool {
     }
 }
 
+/// What a piglin takes besides the gold it admires: armour, gold before anything else,
+/// and golden weapons, but a crossbow only for a crossbow.
+fn piglin_wants(mob: &Mob, stack: Stack, name: &str) -> Option<usize> {
+    let gold = |s: Stack| {
+        ItemInfo::get(s.item).is_some_and(|i| !s.is_empty() && i.name.contains("golden_"))
+    };
+    let slot = slot_for(stack);
+    let old = get(mob, slot);
+    if slot == MAIN_HAND {
+        let crossbow = name == "minecraft:crossbow";
+        let weapon = crossbow || (gold(stack) && is_gear(stack));
+        let holds_crossbow = mob.variant == super::piglins::CROSSBOW;
+        if !weapon || crossbow != holds_crossbow {
+            return None;
+        }
+    } else if slot == OFF_HAND || !is_gear(stack) {
+        return None;
+    } else if !old.is_empty()
+        && gold(stack) != gold(old)
+        && old.enchants.level_of("minecraft:binding_curse") == 0
+    {
+        return gold(stack).then_some(slot);
+    }
+    better(mob.kind, slot, stack, old).then_some(slot)
+}
+
 /// Where the dropped `stack` would go on the mob, if it wants it.
 fn wants(mob: &Mob, stack: Stack) -> Option<usize> {
     let name = ItemInfo::get(stack.item)?.name;
     if name == "minecraft:glow_ink_sac" {
         return None;
+    }
+    let tagged = |tag: &str| levitas_registry::item_has_tag(name, tag);
+    // Riders of chickens leave eggs alone; skeletons and drowned never take spears.
+    if mob.jockey.as_ref().is_some_and(|j| j.mount.is_some()) && tagged("minecraft:eggs") {
+        return None;
+    }
+    if (mob.kind.family() == MobKind::Skeleton || mob.kind == MobKind::Drowned)
+        && tagged("minecraft:spears")
+    {
+        return None;
+    }
+    if mob.kind == MobKind::WitherSkeleton && name == "minecraft:bow" {
+        return None;
+    }
+    if mob.kind == MobKind::Piglin {
+        return piglin_wants(mob, stack, name);
     }
     let zombie = super::jockeys::zombie_kin(mob.kind);
     if !zombie && !is_gear(stack) {
@@ -663,11 +733,16 @@ fn wants(mob: &Mob, stack: Stack) -> Option<usize> {
 /// Once a tick: a mob that picks up loot takes a wanted item lying within a block of
 /// its body.
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
-    if !picks_up_loot(mob)
+    // Every grown piglin takes what it likes, unless it is busy with gold or angry.
+    let piglin = mob.kind == MobKind::Piglin
+        && mob.age >= 0
+        && mob.admiring.is_none()
+        && mob.hunting.is_none();
+    if w.items.is_empty()
+        || !(picks_up_loot(mob) || piglin)
+        || (mob.kind == MobKind::Piglin && !piglin)
         || !mob.alive()
-        || w.items.is_empty()
         || !crate::rules::bool("mob_griefing")
-        || super::piglins::is_piglin(mob.kind)
     {
         return;
     }
@@ -688,7 +763,10 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
         return;
     };
     let old = get(mob, slot);
-    let chance = mob.gear.as_ref().map_or(SPAWNED_DROP, |g| g.drop_chances[slot]);
+    let chance = mob
+        .gear
+        .as_ref()
+        .map_or(SPAWNED_DROP, |g| g.drop_chances[slot]);
     if !old.is_empty() && ((w.rng.f64() - 0.1).max(0.0) as f32) < chance {
         let at = [mob.pos[0], mob.pos[1] + 0.5, mob.pos[2]];
         w.spawn_dropped(old, at, [0.0, 0.1, 0.0]);
@@ -816,11 +894,26 @@ mod tests {
             weapons += i32::from(!get(&z, MAIN_HAND).is_empty());
         }
         let share = |n: i32, of: i32| f64::from(n) / f64::from(of);
-        assert!((0.13..0.17).contains(&share(armoured, tries)), "armour {armoured}");
-        assert!((0.66..0.79).contains(&share(full, armoured)), "full sets {full}");
-        assert!((0.52..0.58).contains(&share(looters, tries)), "loot {looters}");
-        assert!((0.04..0.06).contains(&share(weapons, tries)), "weapons {weapons}");
-        assert!((0.19..0.28).contains(&share(leather, armoured)), "leather {leather}");
+        assert!(
+            (0.13..0.17).contains(&share(armoured, tries)),
+            "armour {armoured}"
+        );
+        assert!(
+            (0.66..0.79).contains(&share(full, armoured)),
+            "full sets {full}"
+        );
+        assert!(
+            (0.52..0.58).contains(&share(looters, tries)),
+            "loot {looters}"
+        );
+        assert!(
+            (0.04..0.06).contains(&share(weapons, tries)),
+            "weapons {weapons}"
+        );
+        assert!(
+            (0.19..0.28).contains(&share(leather, armoured)),
+            "leather {leather}"
+        );
         assert!(diamond < armoured / 100, "diamond is rare: {diamond}");
         crate::rules::set_difficulty(Difficulty::Normal);
     }
@@ -834,20 +927,29 @@ mod tests {
         gear(&mut z).can_pick_up_loot = true;
         let nbt = z.to_nbt();
         let e = nbt.compound("equipment").unwrap();
-        assert_eq!(e.compound("head").and_then(|h| h.str("id")), Some("minecraft:iron_helmet"));
+        assert_eq!(
+            e.compound("head").and_then(|h| h.str("id")),
+            Some("minecraft:iron_helmet")
+        );
         let chances = nbt.compound("drop_chances").unwrap();
         assert_eq!(chances.get("mainhand").and_then(Tag::as_f64), Some(2.0));
         assert!(chances.get("head").is_none(), "the default is left out");
         assert_eq!(nbt.int("CanPickUpLoot"), Some(1));
         let back = Mob::read(&nbt, &mut w.rng).unwrap();
         assert_eq!(name(get(&back, HEAD)), "minecraft:iron_helmet");
-        assert_eq!(back.gear.as_ref().unwrap().drop_chances[MAIN_HAND], ALWAYS_DROPS);
+        assert_eq!(
+            back.gear.as_ref().unwrap().drop_chances[MAIN_HAND],
+            ALWAYS_DROPS
+        );
         assert!(picks_up_loot(&back));
-        // A skeleton saved by vanilla without its bow comes back as saved, with its
-        // helmet; one saved without a main hand at all keeps its bow.
+        // A skeleton that lost its bow comes back without it; one saved before Levitas
+        // saved equipment still has it.
         let mut s = Mob::new(MobKind::Skeleton, [0.5, -60.0, 0.5], &mut w.rng);
         set(&mut s, MAIN_HAND, Stack::EMPTY);
-        let back = Mob::read(&s.to_nbt(), &mut w.rng).unwrap();
+        let mut nbt = s.to_nbt();
+        assert!(get(&Mob::read(&nbt, &mut w.rng).unwrap(), MAIN_HAND).is_empty());
+        nbt.remove("equipment");
+        let back = Mob::read(&nbt, &mut w.rng).unwrap();
         assert_eq!(name(get(&back, MAIN_HAND)), "minecraft:bow");
     }
 
@@ -858,22 +960,36 @@ mod tests {
         let mut z = Mob::new(MobKind::Zombie, [0.5, -60.0, 0.5], &mut w.rng);
         gear(&mut z).can_pick_up_loot = true;
         let id = next_entity_id();
-        w.spawn_item_moving(item("minecraft:golden_helmet").unwrap(), [1.0, -60.0, 0.5], [0.0; 3]);
+        w.spawn_item_moving(
+            item("minecraft:golden_helmet").unwrap(),
+            [1.0, -60.0, 0.5],
+            [0.0; 3],
+        );
         tick(&mut w, id, &mut z);
         assert_eq!(name(get(&z, HEAD)), "minecraft:golden_helmet");
         assert!(z.persistent, "keeps what it took");
         assert!(w.items.is_empty());
         // A worse helmet is left; a better one taken, and the gold thrown out.
-        w.spawn_item_moving(item("minecraft:leather_helmet").unwrap(), [1.0, -60.0, 0.5], [0.0; 3]);
+        w.spawn_item_moving(
+            item("minecraft:leather_helmet").unwrap(),
+            [1.0, -60.0, 0.5],
+            [0.0; 3],
+        );
         tick(&mut w, id, &mut z);
         assert_eq!(name(get(&z, HEAD)), "minecraft:golden_helmet");
         let leather = *w.items.keys().next().unwrap();
         w.items.remove(&leather);
-        w.spawn_item_moving(item("minecraft:iron_helmet").unwrap(), [1.0, -60.0, 0.5], [0.0; 3]);
+        w.spawn_item_moving(
+            item("minecraft:iron_helmet").unwrap(),
+            [1.0, -60.0, 0.5],
+            [0.0; 3],
+        );
         tick(&mut w, id, &mut z);
         assert_eq!(name(get(&z, HEAD)), "minecraft:iron_helmet");
         assert!(
-            w.items.values().any(|i| name(i.stack()) == "minecraft:golden_helmet"),
+            w.items
+                .values()
+                .any(|i| name(i.stack()) == "minecraft:golden_helmet"),
             "the old helmet dropped"
         );
         w.items.clear();
@@ -881,7 +997,11 @@ mod tests {
         w.spawn_item_moving(item("minecraft:dirt").unwrap(), [1.0, -60.0, 0.5], [0.0; 3]);
         tick(&mut w, id, &mut z);
         assert_eq!(name(get(&z, MAIN_HAND)), "minecraft:dirt");
-        w.spawn_item_moving(item("minecraft:iron_sword").unwrap(), [1.0, -60.0, 0.5], [0.0; 3]);
+        w.spawn_item_moving(
+            item("minecraft:iron_sword").unwrap(),
+            [1.0, -60.0, 0.5],
+            [0.0; 3],
+        );
         tick(&mut w, id, &mut z);
         assert_eq!(name(get(&z, MAIN_HAND)), "minecraft:iron_sword");
         assert!(z.attack_damage() > 3.0, "the sword adds to its blow");
@@ -914,6 +1034,42 @@ mod tests {
         tick(&mut w, id, &mut z);
         crate::rules::set("mob_griefing", "true").unwrap();
         assert!(get(&z, MAIN_HAND).is_empty());
+    }
+
+    #[test]
+    fn piglins_take_gold_and_cured_villagers_drop_their_loot() {
+        let mut w = flat_world();
+        let mut p = Mob::new(MobKind::Piglin, [0.5, -60.0, 0.5], &mut w.rng);
+        p.variant = 0;
+        p.gear = None;
+        set(&mut p, MAIN_HAND, item("minecraft:golden_sword").unwrap());
+        let id = next_entity_id();
+        let take = |w: &mut World, p: &mut Mob, thing: &str| {
+            w.items.clear();
+            w.spawn_item_moving(item(thing).unwrap(), [1.0, -60.0, 0.5], [0.0; 3]);
+            tick(w, id, p);
+        };
+        take(&mut w, &mut p, "minecraft:iron_helmet");
+        take(&mut w, &mut p, "minecraft:golden_helmet");
+        assert_eq!(name(get(&p, HEAD)), "minecraft:golden_helmet");
+        take(&mut w, &mut p, "minecraft:diamond_helmet");
+        assert_eq!(name(get(&p, HEAD)), "minecraft:golden_helmet", "gold first");
+        take(&mut w, &mut p, "minecraft:diamond_sword");
+        take(&mut w, &mut p, "minecraft:crossbow");
+        assert_eq!(name(get(&p, MAIN_HAND)), "minecraft:golden_sword");
+        w.items.clear();
+        let mut zv = Mob::new(MobKind::ZombieVillager, [0.5, -60.0, 0.5], &mut w.rng);
+        set(&mut zv, HEAD, item("minecraft:iron_helmet").unwrap());
+        set_always_dropping(&mut zv, MAIN_HAND, item("minecraft:diamond").unwrap());
+        cured(&mut w, &mut zv);
+        assert!(zv.gear.is_none());
+        let left: Vec<&str> = w.items.values().map(|i| name(i.stack())).collect();
+        assert_eq!(left, ["minecraft:diamond"]);
+        // A skeleton with a sword hits harder than with bare hands.
+        let mut s = Mob::new(MobKind::Skeleton, [0.5, -60.0, 0.5], &mut w.rng);
+        let bare = s.attack_damage();
+        set(&mut s, MAIN_HAND, item("minecraft:iron_sword").unwrap());
+        assert!(bare > 0.0 && s.attack_damage() > bare);
     }
 
     #[test]

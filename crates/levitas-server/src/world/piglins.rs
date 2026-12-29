@@ -253,6 +253,9 @@ impl World {
         new.yaw = mob.yaw;
         new.head_yaw = mob.head_yaw;
         new.age = mob.age.min(0);
+        // It keeps what it held and wore.
+        new.gear = mob.gear.take().or(new.gear);
+        new.persistent = mob.persistent;
         new.viewers = std::mem::take(&mut mob.viewers);
         self.send_to_viewers(&new, super::items::remove_entity(id));
         for p in new.spawn_packets(id) {

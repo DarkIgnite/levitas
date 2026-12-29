@@ -14,6 +14,7 @@ use levitas_registry::{collision_boxes, entity_type, SyncedRegistry, BIOMES_JSON
 use serde_json::Value;
 use tracing::error;
 
+use super::natural_spawning::Category;
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
 use crate::enchanting::Enchantments;
@@ -1884,8 +1885,9 @@ struct SpawnList {
     creature_probability: f64,
     creatures: Vec<Spawner>,
     monsters: Vec<Spawner>,
-    /// Squid and fish.
-    water: Vec<Spawner>,
+    /// Bats, axolotls, squid and fish, in the order of `natural_spawning::Category::ALL`
+    /// after the land animals.
+    others: Vec<Vec<Spawner>>,
 }
 
 /// Mobs `/summon` knows, without the `minecraft:` prefix.
@@ -1962,7 +1964,10 @@ fn pick(list: &[Spawner], rng: &mut Rng) -> Option<(MobKind, u32)> {
         }
     })?;
     let size = spawner.min + rng.below(spawner.max.saturating_sub(spawner.min) + 1);
-    Some((spawner.kind, size.min(4)))
+    Some((
+        spawner.kind,
+        size.min(super::natural_spawning::max_pack(spawner.kind)),
+    ))
 }
 
 impl BiomeSpawns {
@@ -1982,9 +1987,9 @@ impl BiomeSpawns {
                         .unwrap_or(DEFAULT_CREATURE_PROBABILITY),
                     creatures: spawners(&spawns["creature"]),
                     monsters: spawners(&spawns["monster"]),
-                    water: ["water_creature", "water_ambient"]
+                    others: Category::ALL[1..]
                         .iter()
-                        .flat_map(|c| spawners(&spawns[*c]))
+                        .map(|c| spawners(&spawns[c.key()]))
                         .collect(),
                 };
                 (name, list)
@@ -1997,6 +2002,20 @@ impl BiomeSpawns {
     pub fn pick_monster(&self, biome: &str, rng: &mut Rng) -> Option<(MobKind, u32)> {
         pick(&self.by_biome.get(biome)?.monsters, rng)
     }
+
+    /// A group of land animals, bats or water mobs for a biome.
+    pub(super) fn pick_category(
+        &self,
+        biome: &str,
+        category: Category,
+        rng: &mut Rng,
+    ) -> Option<(MobKind, u32)> {
+        let list = self.by_biome.get(biome)?;
+        match category {
+            Category::Creature => pick(&list.creatures, rng),
+            other => pick(&list.others[other as usize - 1], rng),
+        }
+    }
 }
 
 impl World {
@@ -2004,6 +2023,9 @@ impl World {
     /// chunk: while a roll stays under the biome's creature probability, a group of one
     /// kind from the biome's list spawns around a random spot.
     pub(super) fn spawn_animals_in_chunk(&mut self, cx: i32, cz: i32) {
+        if !crate::rules::bool("spawn_mobs") {
+            return;
+        }
         // The biome where animals would stand, not the caves below it.
         let (x, z) = (cx * 16 + 8, cz * 16 + 8);
         let surface = self.surface_y(x, z).unwrap_or(64);
@@ -2030,63 +2052,14 @@ impl World {
                 x = (x + self.rng.below(11) as i32 - 5).clamp(cx * 16, cx * 16 + 15);
                 z = (z + self.rng.below(11) as i32 - 5).clamp(cz * 16, cz * 16 + 15);
                 if let Some(y) = self.animal_spawn_height(x, z) {
-                    let pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
-                    if !self.mob_fits(kind, pos) {
+                    let at = BlockPos::new(x, y, z);
+                    if !super::natural_spawning::may_spawn(self, kind, at, &biome) {
                         continue;
                     }
-                    let mut mob = Mob::new(kind, pos, &mut self.rng);
-                    if kind == MobKind::Wolf {
-                        mob.variant = wolf_variant_for(&biome);
-                    }
-                    if kind == MobKind::Fox {
-                        mob.variant = World::fox_variant_for(&biome);
-                    }
-                    super::kin::spawned(self, &mut mob, &biome);
+                    let pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                    let mob = super::natural_spawning::new_animal(self, kind, pos, &biome);
                     self.mobs.insert(next_entity_id(), mob);
                 }
-            }
-        }
-    }
-
-    /// Puts a group of squid or fish into the water of a freshly generated chunk.
-    pub(super) fn spawn_water_mobs_in_chunk(&mut self, cx: i32, cz: i32) {
-        // One chunk in three: every swimmer costs a movement packet each tick.
-        if self.rng.below(3) != 0 {
-            return;
-        }
-        let (x, z) = (cx * 16 + 8, cz * 16 + 8);
-        let Some(top) = self.surface_y(x, z) else {
-            return;
-        };
-        let centre = |y: i32| [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
-        if !self.in_water(centre(top)) {
-            return;
-        }
-        let Some(biome) = self.biome_at(x, top, z) else {
-            return;
-        };
-        let Some(list) = self.biome_spawns.by_biome.get(&biome) else {
-            return;
-        };
-        let Some((kind, size)) = pick(&list.water, &mut self.rng) else {
-            return;
-        };
-        let mut seabed = top;
-        while seabed > MIN_Y && self.in_water(centre(seabed)) {
-            seabed -= 1;
-        }
-        let depth = top - seabed;
-        if depth < 3 {
-            return;
-        }
-        let y = seabed + 1 + self.rng.below((depth - 2) as u32) as i32;
-        for _ in 0..size {
-            let mut pos = centre(y);
-            pos[0] += f64::from(self.rng.below(5)) - 2.0;
-            pos[2] += f64::from(self.rng.below(5)) - 2.0;
-            if self.in_water(pos) && self.mob_fits(kind, pos) {
-                let mob = Mob::new(kind, pos, &mut self.rng);
-                self.mobs.insert(next_entity_id(), mob);
             }
         }
     }
@@ -2167,15 +2140,16 @@ impl World {
         })
     }
 
-    /// The y an animal can stand at in column (`x`, `z`): on top of grass (or another
-    /// block animals spawn on), with two blocks of room above.
+    /// The y an animal can stand at in column (`x`, `z`): on top of the highest block that
+    /// has a body, leaves aside.
     fn animal_spawn_height(&self, x: i32, z: i32) -> Option<i32> {
-        let ground = self.surface_y(x, z)?;
         let chunk = self.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
-        let below = chunk.get(lx, ground, lz);
-        let room = (1..=2).all(|dy| collision_boxes(chunk.get(lx, ground + dy, lz)).is_empty());
-        (block_has_tag(below, "minecraft:animals_spawnable_on") && room).then_some(ground + 1)
+        let top = self.surface_y(x, z)?;
+        (MIN_Y..=top)
+            .rev()
+            .find(|&y| !collision_boxes(chunk.get(lx, y, lz)).is_empty())
+            .map(|ground| ground + 1)
     }
 
     /// The biome at a block, like `minecraft:plains`.
@@ -2250,6 +2224,7 @@ impl World {
                         if mob.age < 0 {
                             mob.age = -24000;
                         }
+                        super::equipment::cured(self, &mut mob);
                         mob.kind = MobKind::Villager;
                         mob.converting = None;
                         mob.health = MobKind::Villager.max_health();
@@ -2725,7 +2700,9 @@ impl World {
         }
         // Like vanilla, the mob moves first and gravity then slows the next move, so a
         // jump's full 0.42 counts and lifts it over a block.
-        if in_water {
+        if in_water && super::conversions::sinks(mob.kind) {
+            mob.vel[1] = mob.vel[1] * 0.8 - 0.005;
+        } else if in_water {
             // Swimming up to float at the surface.
             mob.vel[1] = (mob.vel[1] * 0.8 + 0.04).min(0.1);
         } else {
@@ -2845,6 +2822,11 @@ impl World {
     /// Whether a mob of `kind` at `pos` would be inside a block.
     pub(super) fn mob_fits(&self, kind: MobKind, pos: [f64; 3]) -> bool {
         let (width, height) = kind.size();
+        self.box_fits(width, height, pos)
+    }
+
+    /// Whether a body of that size standing at `pos` touches no block.
+    pub(super) fn box_fits(&self, width: f64, height: f64, pos: [f64; 3]) -> bool {
         let half = width / 2.0;
         let eps = 1e-7;
         let min = [pos[0] - half, pos[1], pos[2] - half];

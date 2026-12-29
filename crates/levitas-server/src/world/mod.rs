@@ -39,8 +39,8 @@ mod dolphins;
 mod dragon;
 mod effects;
 mod enchanting_table;
-mod equipment;
 mod end_portal;
+mod equipment;
 mod experience;
 mod explosion;
 mod falling;
@@ -69,6 +69,7 @@ mod maps;
 mod minecarts;
 mod mobs;
 mod monsters;
+mod natural_spawning;
 mod nature;
 mod pandas;
 mod pathfinding;
@@ -1868,6 +1869,7 @@ impl World {
         self.tick_eyes();
         self.tick_orbs();
         self.tick_monster_spawning();
+        natural_spawning::tick(self);
         self.tick_phantoms();
         self.tick_brewing();
         self.tick_survival();
@@ -2082,7 +2084,6 @@ impl World {
         for (x, z) in fresh {
             self.find_spawners(x, z);
             self.spawn_animals_in_chunk(x, z);
-            self.spawn_water_mobs_in_chunk(x, z);
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
