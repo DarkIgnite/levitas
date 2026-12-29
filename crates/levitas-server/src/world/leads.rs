@@ -12,8 +12,8 @@
 //!   leash knot on that fence. Using the knot ties the player's mobs to it as well, or,
 //!   if the player holds none, hands all the mobs tied there to the player. Hitting the
 //!   knot, or the fence going away, unties everything on it.
-//! - Using a leashed mob again (held by this player or tied to a knot) takes the lead
-//!   off; a mob tied to a knot is untied only with an empty hand, so it can still be fed,
+//! - Using a leashed mob again (held by this player, a knot or another mob) takes the
+//!   lead off; a mob tied to a knot or a mob is untied only with an empty hand, so it can still be fed,
 //!   sheared or ridden. Using a lead on a mob someone else leads snaps that lead and
 //!   leashes the mob to the player. A lead taken off or broken drops at the mob, except
 //!   that taking one off in creative drops nothing. A mob that dies or vanishes drops its
@@ -418,7 +418,7 @@ impl World {
                 true
             }
             // With something in hand it is fed, sheared, ridden ... as usual.
-            Some(Leash::Knot { .. }) if stack.is_empty() => {
+            Some(Leash::Knot { .. } | Leash::Mob { .. }) if stack.is_empty() => {
                 self.unleash_mob(target, drop, "minecraft:item.lead.untied");
                 true
             }
@@ -1486,6 +1486,18 @@ mod tests {
             );
         }
         assert!(w.mobs[&holder].leash.is_none());
+        // Using one of them with an empty hand takes its lead off, as from a knot.
+        let c = cow(&mut w, [2.5, -60.0, 2.5]);
+        let uuid = holder_uuid;
+        w.leash_mob(c, Leash::Mob { id: holder, uuid });
+        let slot = hold(&mut w, alice, "minecraft:wheat", 1);
+        assert!(!w.use_lead_on_mob(alice, c, slot), "fed as usual");
+        w.players.get_mut(&alice).unwrap().mode = GAME_MODE_CREATIVE;
+        w.players.get_mut(&alice).unwrap().inventory.slots[slot] = Stack::EMPTY;
+        assert!(w.use_lead_on_mob(alice, c, slot));
+        assert!(w.mobs[&c].leash.is_none());
+        assert_eq!(leads_on_ground(&w), 0, "nothing drops in creative");
+        w.players.get_mut(&alice).unwrap().mode = GAME_MODE_SURVIVAL;
         // Such a lead holds as a player's: pulled back, then snapped beyond twelve.
         w.mobs.get_mut(&a).unwrap().pos = [10.5, -60.0, 1.5];
         w.tick_leads();

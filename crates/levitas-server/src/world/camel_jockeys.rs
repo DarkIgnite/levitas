@@ -159,4 +159,155 @@ mod tests {
         assert!(c.jockey.as_ref().unwrap().passengers.is_empty());
         w.mobs.insert(chicken, c);
     }
+
+    fn add_player(w: &mut World, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Receiver<Frame>) {
+        let (out, frames) = tokio::sync::mpsc::channel(100_000);
+        let id = next_entity_id();
+        let profile = crate::connection::Profile {
+            name: "Alice".to_owned(),
+            uuid: 11,
+            properties: Vec::new(),
+        };
+        w.players.insert(id, Player::new(profile, out, at));
+        (id, frames)
+    }
+
+    /// A jockey at the middle of the world: the camel husk, the husk and the parched.
+    fn jockey(w: &mut World) -> (i32, i32, i32) {
+        let id = husk(w);
+        w.mobs.get_mut(&id).unwrap().age = 0;
+        mount(w, id);
+        let camel = w.mobs[&id].vehicle.unwrap();
+        let parched = w.mobs[&camel].jockey.as_ref().unwrap().passengers[1];
+        (camel, id, parched)
+    }
+
+    #[test]
+    fn a_wild_camel_husk_despawns_until_a_player_uses_it() {
+        let mut w = flat_world();
+        let (alice, _frames) = add_player(&mut w, [200.5, -60.0, 0.5]);
+        let (camel, _, _) = jockey(&mut w);
+        w.tick_mobs();
+        assert!(w.mobs.is_empty(), "the whole jockey goes");
+        let (camel2, ..) = jockey(&mut w);
+        assert_ne!(camel, camel2);
+        w.players.get_mut(&alice).unwrap().pos = [2.5, -60.0, 0.5];
+        w.use_on_mob(alice, camel2, 0);
+        assert!(w.mobs[&camel2].persistent);
+        w.players.get_mut(&alice).unwrap().pos = [200.5, -60.0, 0.5];
+        w.tick_mobs();
+        assert_eq!(w.mobs.keys().collect::<Vec<_>>(), [&camel2]);
+        // None is left about in Peaceful, but for those players have used.
+        w.players.get_mut(&alice).unwrap().pos = [10.5, -60.0, 0.5];
+        jockey(&mut w);
+        crate::rules::set_difficulty(crate::rules::Difficulty::Peaceful);
+        w.tick_mobs();
+        assert_eq!(w.mobs.keys().collect::<Vec<_>>(), [&camel2]);
+    }
+
+    #[test]
+    fn the_parched_shoots_past_the_husk() {
+        let mut w = flat_world();
+        let (alice, _frames) = add_player(&mut w, [8.5, -60.0, 0.5]);
+        let (camel, id, parched) = jockey(&mut w);
+        let mut shots = 0;
+        for i in 0..400 {
+            w.tick += 1;
+            // Round the jockey, so that it shoots every way.
+            let turn = f64::from(i / 40).to_radians() * 36.0;
+            let at = w.mobs[&camel].pos;
+            let p = w.players.get_mut(&alice).unwrap();
+            p.pos = [at[0] + 8.0 * turn.cos(), -60.0, at[2] + 8.0 * turn.sin()];
+            p.health = 20.0;
+            // It stays where it is, or it would leave the loaded chunks.
+            w.mobs.get_mut(&camel).unwrap().pos = [0.5, -60.0, 0.5];
+            let before = w.arrows.len();
+            w.tick_mobs();
+            shots += w.arrows.len().saturating_sub(before);
+            w.tick_arrows();
+            for m in [camel, id, parched] {
+                let m = &w.mobs[&m];
+                assert_eq!(m.health, m.max_health(), "{:?} was hit", m.kind);
+            }
+        }
+        assert!(shots >= 3, "{shots} shots");
+        let (a, b) = (w.mobs[&id].pos, w.mobs[&parched].pos);
+        assert!((a[0] - b[0]).hypot(a[2] - b[2]) > 1.0, "seats of their own");
+    }
+
+    #[test]
+    fn the_husk_strikes_players_standing_by_the_camel() {
+        let mut w = flat_world();
+        let (alice, _frames) = add_player(&mut w, [2.0, -60.0, 0.5]);
+        let (camel, _, parched) = jockey(&mut w);
+        w.mobs.remove(&parched);
+        let hurt = (0..100).any(|_| {
+            w.tick += 1;
+            w.mobs.get_mut(&camel).unwrap().pos = [0.5, -60.0, 0.5];
+            w.tick_mobs();
+            w.players[&alice].health < 20.0
+        });
+        assert!(hurt);
+    }
+
+    #[test]
+    fn a_ridden_camel_husk_never_sits_down() {
+        let mut w = flat_world();
+        let (_alice, _frames) = add_player(&mut w, [10.5, -60.0, 0.5]);
+        let (camel, id, _) = jockey(&mut w);
+        let sits = |w: &World| w.mobs[&camel].to_nbt().int("LastPoseTick").unwrap() < 0;
+        for _ in 0..2_000 {
+            w.tick += 1;
+            let mut mob = w.mobs.remove(&camel).unwrap();
+            mob.set_on_ground(true);
+            super::super::camels::tick(&mut w, camel, &mut mob);
+            w.mobs.insert(camel, mob);
+            assert!(!sits(&w));
+        }
+        // One loaded sitting gets up for its riders.
+        let nbt = levitas_nbt::Compound::new().with("LastPoseTick", -5i64);
+        let mut mob = w.mobs.remove(&camel).unwrap();
+        super::super::camels::read_nbt(&mut mob, &nbt);
+        w.mobs.insert(camel, mob);
+        assert!(sits(&w));
+        let mut mob = w.mobs.remove(&camel).unwrap();
+        super::super::camels::tick(&mut w, camel, &mut mob);
+        w.mobs.insert(camel, mob);
+        assert!(!sits(&w));
+        assert_eq!(w.mobs[&id].vehicle, Some(camel));
+    }
+
+    #[test]
+    fn whoever_comes_into_view_last_both_riders_are_shown() {
+        // Mobs are shown on ticks of their own by entity ID: every start gives another
+        // order.
+        for start in 0..3 {
+            let mut w = flat_world();
+            w.tick = start;
+            let (camel, id, parched) = jockey(&mut w);
+            let (alice, mut frames) = add_player(&mut w, [10.5, -60.0, 0.5]);
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    w.players.get_mut(&alice).unwrap().loaded.insert((cx, cz));
+                }
+            }
+            for _ in 0..3 {
+                w.tick += 1;
+                w.tick_mobs();
+            }
+            let mut last = None;
+            while let Ok(f) = frames.try_recv() {
+                let mut r = levitas_protocol::Reader::new(&f);
+                r.varint().unwrap(); // length
+                if r.varint().unwrap() == clientbound::SET_PASSENGERS {
+                    last = Some(f);
+                }
+            }
+            let both = frame(super::super::jockeys::passengers_packet(
+                camel,
+                &[id, parched],
+            ));
+            assert_eq!(last, Some(both), "start {start}");
+        }
+    }
 }

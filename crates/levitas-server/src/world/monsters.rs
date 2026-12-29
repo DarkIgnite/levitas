@@ -274,9 +274,16 @@ impl World {
         }
 
         let (width, _) = mob.size();
-        let reach = ((width * 2.0).powi(2) + 0.6).sqrt();
+        let mut reach = ((width * 2.0).powi(2) + 0.6).sqrt();
+        // A rider strikes down at what stands beside its mount, past its flank.
+        let mut above_ground = 0.0;
+        if let Some(mount) = super::jockeys::mount_of(mob).and_then(|m| self.mobs.get(&m)) {
+            reach += mount.size().0 / 2.0;
+            above_ground = (mob.pos[1] - mount.pos[1]).max(0.0);
+        }
         if distance <= reach
-            && dy.abs() < 1.5
+            && dy < 1.5
+            && dy > -1.5 - above_ground
             && mob.attack_cooldown == 0
             && mob.attack_damage() > 0.0
         {
@@ -807,7 +814,9 @@ impl World {
         // Structure mobs (elder guardians, mansion illagers, witches in huts) and
         // shulkers stay put.
         // Wardens leave only by digging back down.
-        if !(mob.kind.is_monster() || super::jockeys::chicken_jockey(mob))
+        if !(mob.kind.is_monster()
+            || super::jockeys::chicken_jockey(mob)
+            || super::camels::wild_husk(mob))
             || mob.persistent
             || mob.kind == MobKind::Shulker
             || mob.kind == MobKind::Warden
@@ -923,7 +932,10 @@ impl World {
             let near = self
                 .mobs
                 .values()
-                .filter(|m| m.kind.is_monster() && horizontal_distance(m.pos, pos) <= 128.0)
+                .filter(|m| {
+                    (m.kind.is_monster() || super::camels::wild_husk(m))
+                        && horizontal_distance(m.pos, pos) <= 128.0
+                })
                 .count();
             if near >= MONSTER_CAP {
                 continue;

@@ -102,6 +102,10 @@ const HORSEMEN: usize = 4;
 const GAME_MODE_SPECTATOR: u8 = 3;
 /// How far up its mount's height a rider sits.
 const SEAT_HEIGHT: f64 = 0.75;
+/// With two riders, how far before and behind the middle of its back they sit (the wiki
+/// gives no figures).
+const FRONT_SEAT: f64 = 0.5;
+const BACK_SEAT: f64 = -0.7;
 /// Ticks a lightning bolt is shown.
 const BOLT_TICKS: u64 = 10;
 
@@ -177,13 +181,31 @@ pub(super) fn mount_of(mob: &Mob) -> Option<i32> {
     mob.jockey.as_ref().and_then(|j| j.mount)
 }
 
-/// Where a rider sits on the mob `mount`, if that is a living mob: on its back, not at
-/// its feet, so that what it shoots clears its mount.
-pub(super) fn seat(w: &World, mount: i32) -> Option<[f64; 3]> {
-    w.mobs
-        .get(&mount)
-        .filter(|m| m.alive())
-        .map(|m| [m.pos[0], m.pos[1] + m.size().1 * SEAT_HEIGHT, m.pos[2]])
+/// Where `rider` sits on the mob `mount`, if that is a living mob: on its back, not at
+/// its feet, so that what it shoots clears its mount. Two riders sit one behind the
+/// other.
+pub(super) fn seat(w: &World, mount: i32, rider: i32) -> Option<[f64; 3]> {
+    let m = w.mobs.get(&mount).filter(|m| m.alive())?;
+    let riders = m.jockey.as_ref().map_or(&[][..], |j| &j.passengers);
+    let ahead = match riders {
+        [] | [_] => 0.0,
+        [first, ..] if *first == rider => FRONT_SEAT,
+        _ => BACK_SEAT,
+    };
+    let yaw = f64::from(m.yaw).to_radians();
+    Some([
+        m.pos[0] - yaw.sin() * ahead,
+        m.pos[1] + m.size().1 * SEAT_HEIGHT,
+        m.pos[2] + yaw.cos() * ahead,
+    ])
+}
+
+/// For a viewer just shown the rider `mob`: everyone on its mount (the packet replaces
+/// the whole list, and the rider may come into view after its mount).
+pub(super) fn seated_packet(w: &World, mob: &Mob) -> Option<Writer> {
+    let mount = mount_of(mob)?;
+    let riders = &w.mobs.get(&mount)?.jockey.as_ref()?.passengers;
+    Some(passengers_packet(mount, riders))
 }
 
 /// Whether a mob rides the mob (a player cannot get on then).
@@ -229,7 +251,8 @@ fn equipment_packet(id: i32, slot: usize, stack: Stack) -> Writer {
     crate::inventory::write_stack(packet, stack)
 }
 
-/// The packets showing a new viewer what the mob holds and who rides whom.
+/// The packets showing a new viewer what the mob holds and who rides it (what it rides
+/// itself comes from `seated_packet`).
 pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     let Some(j) = &mob.jockey else {
         return Vec::new();
@@ -243,10 +266,6 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
         .collect();
     if !j.passengers.is_empty() {
         out.push(passengers_packet(id, &j.passengers));
-    }
-    // The rider may come into view after its mount.
-    if let Some(m) = j.mount {
-        out.push(passengers_packet(m, &[id]));
     }
     out
 }
@@ -1025,7 +1044,7 @@ mod tests {
         w.mobs.get_mut(&spider).unwrap().pos = [5.5, -60.0, 2.5];
         w.tick_mobs();
         let (s, k) = (&w.mobs[&spider], &w.mobs[&skeleton]);
-        assert_eq!(k.pos, seat(&w, spider).unwrap(), "carried along");
+        assert_eq!(k.pos, seat(&w, spider, skeleton).unwrap(), "carried along");
         assert!(k.pos[1] > s.pos[1], "on its back");
         assert_eq!(s.jockey.as_ref().unwrap().passengers, vec![skeleton]);
 

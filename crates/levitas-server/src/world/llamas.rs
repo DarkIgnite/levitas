@@ -73,6 +73,12 @@ pub struct Llama {
     pub spits: Vec<Spit>,
     /// The llama it follows in a caravan (`caravans.rs`).
     pub caravan: Option<i32>,
+    /// How far behind that llama it is, while it walks after it.
+    pub caravan_gap: f64,
+    /// The block it last looked for a path to in a caravan.
+    pub caravan_goal: Option<BlockPos>,
+    /// The tick another llama last followed it.
+    pub followed_at: Option<u64>,
 }
 
 pub(super) fn is_llama(kind: MobKind) -> bool {

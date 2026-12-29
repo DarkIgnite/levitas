@@ -4,11 +4,12 @@
 //!   a line, ten llamas in all. Each leashed llama leads a caravan of its own, and a
 //!   caravan never holds a second leashed llama: a follower that gets leashed leads the
 //!   llamas behind it from then on.
-//! - Llamas following in a caravan do not breed.
+//! - Llamas in a caravan, its leader too, do not breed.
 //!
 //! Where the wiki gives no figures, Levitas reads "nearby" as within 9 blocks across
 //! and 4 up or down of the llama joined, looked for once a second; followers keep 2
-//! blocks behind the llama ahead. A follower left more than 16 blocks behind, ridden,
+//! blocks behind the llama ahead, and hurry the more the further they are behind, so
+//! that they keep up with a sprinting player. A follower left more than 16 blocks behind, ridden,
 //! leashed, or whose line no longer ends at a llama a player leashes, drops out. A
 //! trader llama still following its wandering trader does not join. Caravans are not
 //! saved; they form again.
@@ -17,7 +18,7 @@
 
 use super::leads::Leash;
 use super::llamas::{is_llama, peek, state};
-use super::mobs::{Mob, MobKind};
+use super::mobs::Mob;
 use super::*;
 
 /// Llamas in one caravan, its leader counted.
@@ -30,6 +31,12 @@ const LOOK_EVERY: u64 = 20;
 /// How close a follower keeps to the llama ahead, and how far behind it gives up.
 const GAP: f64 = 2.0;
 const LOST: f64 = 16.0;
+/// A follower walks this much faster for each block beyond the gap, up to a most (a
+/// llama's pace times this is just over a player's sprint).
+const HURRY: f64 = 1.0;
+const MAX_HURRY: f64 = 3.25;
+/// How far the llama ahead moves on before its follower looks for a new path.
+const GOAL_MOVED: i32 = 2;
 
 /// The llama `mob` follows, if it is in a caravan.
 fn ahead(mob: &Mob) -> Option<i32> {
@@ -85,6 +92,9 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
     if !is_llama(mob.kind) {
         return;
     }
+    if mob.love > 0 && !may_love(w, mob) {
+        mob.love = 0; // it joined a caravan, or was joined, while in love
+    }
     if let Some(a) = ahead(mob) {
         let keeps = free(mob)
             && place_in_line(w, a).is_some()
@@ -94,7 +104,10 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
         if keeps {
             follow(w, mob, a);
         } else {
-            state(mob).caravan = None;
+            let llama = state(mob);
+            llama.caravan = None;
+            llama.caravan_gap = 0.0;
+            llama.caravan_goal = None;
         }
         return;
     }
@@ -126,29 +139,60 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
 
 /// Walks after the llama ahead, stopping a little behind it.
 fn follow(w: &mut World, mob: &mut Mob, ahead: i32) {
-    let Some(goal) = w.mobs.get(&ahead).map(|m| m.pos) else {
+    let now = w.tick;
+    let Some(leader) = w.mobs.get_mut(&ahead) else {
         return;
     };
-    if apart(goal, mob.pos) > GAP {
+    state(leader).followed_at = Some(now);
+    let goal = leader.pos;
+    let gap = apart(goal, mob.pos);
+    let llama = state(mob);
+    llama.caravan_gap = gap;
+    if gap > GAP {
         let feet = BlockPos::new(
             goal[0].floor() as i32,
             (goal[1] + 0.01).floor() as i32,
             goal[2].floor() as i32,
         );
-        w.follow_path(mob, feet);
+        // A new path only once the llama ahead has moved on (and now and then besides):
+        // where none leads all the way, looking every tick would be wasted.
+        let search = llama.caravan_goal.is_none_or(|g| {
+            (g.x - feet.x).abs() + (g.y - feet.y).abs() + (g.z - feet.z).abs() > GOAL_MOVED
+        });
+        if search {
+            llama.caravan_goal = Some(feet);
+        }
+        w.steer_along(mob, feet, search);
     } else {
+        llama.caravan_goal = None;
         mob.target = None;
         mob.path.clear();
     }
 }
 
-/// Llamas following in a caravan do not breed.
-pub(super) fn may_love(_w: &World, mob: &Mob) -> bool {
-    !matches!(mob.kind, MobKind::Llama | MobKind::TraderLlama) || ahead(mob).is_none()
+/// How much faster than its kind a llama walks: one left behind in a caravan hurries.
+pub(super) fn speed_factor(mob: &Mob) -> f64 {
+    if !is_llama(mob.kind) || ahead(mob).is_none() {
+        return 1.0;
+    }
+    let gap = peek(mob).map_or(0.0, |l| l.caravan_gap);
+    (1.0 + (gap - GAP) * HURRY).clamp(1.0, MAX_HURRY)
+}
+
+/// Llamas in a caravan do not breed: neither its followers nor its leader.
+pub(super) fn may_love(w: &World, mob: &Mob) -> bool {
+    if !is_llama(mob.kind) {
+        return true;
+    }
+    let followed = peek(mob)
+        .and_then(|l| l.followed_at)
+        .is_some_and(|t| w.tick <= t + 1);
+    ahead(mob).is_none() && !followed
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::mobs::MobKind;
     use super::*;
     use crate::connection::Profile;
 
@@ -266,9 +310,59 @@ mod tests {
         tick(&mut w, far, &mut mob);
         assert!(mob.target.is_some());
         w.mobs.insert(far, mob);
-        // Followers do not breed.
+        // None of them breeds, the leader neither.
         assert!(!may_love(&w, &w.mobs[&joined[0]]));
-        assert!(may_love(&w, &w.mobs[&head]));
+        assert!(!may_love(&w, &w.mobs[&head]));
+        let alone = llama(&mut w, [30.5, -60.0, 30.5]);
+        assert!(may_love(&w, &w.mobs[&alone]));
+    }
+
+    #[test]
+    fn a_caravan_keeps_up_with_a_walking_player() {
+        let (mut w, alice) = world_with_player();
+        for cx in 3..=5 {
+            for cz in -2..=2 {
+                w.chunk(cx, cz);
+            }
+        }
+        let head = llama(&mut w, [-24.5, -60.0, 0.5]);
+        leash(&mut w, alice, head);
+        let others: Vec<i32> = (1..=9)
+            .map(|i| llama(&mut w, [-24.5 - 0.7 * f64::from(i), -60.0, 0.5]))
+            .collect();
+        turns(&mut w, 11 * LOOK_EVERY);
+        assert!(others.iter().all(|&o| caravan(&w, o).is_some()));
+        for _ in 0..500 {
+            w.tick += 1;
+            w.players.get_mut(&alice).unwrap().pos[0] += 0.2;
+            // The leader goes right along with its player.
+            let at = w.players[&alice].pos[0] - 25.0;
+            let m = w.mobs.get_mut(&head).unwrap();
+            m.pos = [at, -60.0, 0.5];
+            m.health = m.max_health();
+            w.tick_mobs();
+        }
+        for &o in &others {
+            assert!(caravan(&w, o).is_some(), "left behind");
+            let a = caravan(&w, o).unwrap();
+            assert!(apart(w.mobs[&a].pos, w.mobs[&o].pos) < 8.0);
+        }
+    }
+
+    #[test]
+    fn a_follower_that_cannot_get_there_does_not_search_every_tick() {
+        let (mut w, alice) = world_with_player();
+        let head = llama(&mut w, [2.5, -60.0, 0.5]);
+        leash(&mut w, alice, head);
+        let b = llama(&mut w, [8.5, -60.0, 0.5]);
+        turns(&mut w, LOOK_EVERY);
+        assert_eq!(caravan(&w, b), Some(head));
+        // Up where no path leads.
+        w.mobs.get_mut(&head).unwrap().pos = [2.5, -50.0, 0.5];
+        turns(&mut w, 1);
+        let first = w.mobs[&b].path_ticks;
+        turns(&mut w, 1);
+        assert_eq!(w.mobs[&b].path_ticks, first - 1, "no new search");
     }
 
     #[test]

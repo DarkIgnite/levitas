@@ -8,7 +8,7 @@
 //!   again. A sitting camel does not wander. It stands up when hurt (at once, with no
 //!   animation), when it panics, when a player close by holds its food, or, if someone
 //!   rides it, once its rider moves forward. It never stands up under a block it would
-//!   not fit beneath. How long an idle camel stands before it sits again is not on the
+//!   not fit beneath, nor sits down while a mob rides it. How long an idle camel stands before it sits again is not on the
 //!   wiki: Levitas rolls 30 to 90 seconds, and gives it a second to get up.
 //! - A saddled camel dashes when its rider jumps (the client sends "start jump with
 //!   horse" and moves the camel itself, as it steers it). It can dash again 2.75
@@ -18,7 +18,8 @@
 //! - Camels regain one health point with a chance of 1 in 900 each tick.
 //! - Camel husks are undead camels: they do not burn in sunlight and cannot breed.
 //!   A rabbit's foot heals them (cactus does nothing for them), and once a player has
-//!   used one it is marked persistent. Husk jockeys (a husk and a parched riding a
+//!   used one it is marked persistent. Until then it despawns as monsters do, counts
+//!   towards their cap and does not stay in Peaceful. Husk jockeys (a husk and a parched riding a
 //!   camel husk) spawn with husks (`camel_jockeys.rs`).
 //! - Saved as vanilla: `LastPoseTick`, negative while sitting.
 
@@ -120,6 +121,18 @@ fn camel_mut(mob: &mut Mob) -> &mut Camel {
 
 fn roll(rng: &mut Rng, (lo, hi): (u32, u32)) -> u32 {
     lo + rng.below(hi - lo + 1)
+}
+
+/// A camel husk no player has had to do with yet: it comes and goes as monsters do.
+pub(super) fn wild_husk(mob: &Mob) -> bool {
+    mob.kind == MobKind::CamelHusk && !mob.persistent && mob.name.is_none() && mob.leash.is_none()
+}
+
+/// A player used something on the mob: a camel husk stays from then on.
+pub(super) fn touched(w: &mut World, target: i32) {
+    if let Some(mob) = w.mobs.get_mut(&target) {
+        mob.persistent |= mob.kind == MobKind::CamelHusk;
+    }
 }
 
 /// The item tag of what it eats: cactus for camels, rabbit's feet for husks.
@@ -351,6 +364,7 @@ impl World {
             return true;
         }
         let idle = rider(mob).is_none()
+            && !super::jockeys::has_riders(mob)
             && c.back.is_none()
             && !c.dashing
             && mob.panic == 0
@@ -386,7 +400,8 @@ impl World {
     }
 
     /// A sitting camel's turn: it gets up when its time is up, when it panics, when
-    /// its food is held close by or when its rider moves forward, if there is room.
+    /// its food is held close by, when its rider moves forward or when a mob rides it,
+    /// if there is room.
     fn tick_sitting(&mut self, id: i32, mob: &mut Mob, c: &mut Camel) -> bool {
         mob.target = None;
         mob.path.clear();
@@ -398,7 +413,8 @@ impl World {
         let time_up = *timer == 0 && ridden.is_none() && c.back.is_none();
         let urged = ridden
             .and_then(|r| self.players.get(&r))
-            .is_some_and(|p| p.forward);
+            .is_some_and(|p| p.forward)
+            || super::jockeys::has_riders(mob);
         let wants_up = time_up || urged || mob.panic > 0 || self.camel_tempted(mob.kind, mob.pos);
         if !wants_up || !self.mob_fits(mob.kind, mob.pos) {
             return true;
