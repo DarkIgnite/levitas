@@ -1160,7 +1160,7 @@ pub struct Mob {
     pub head_yaw: f32,
     on_ground: bool,
     pub health: f32,
-    fall_distance: f64,
+    pub(super) fall_distance: f64,
     pub(super) hurt_ticks: u32,
     last_damage: f32,
     dying: Option<u32>,
@@ -2404,7 +2404,8 @@ impl World {
             } else if Self::horse_steered(&mob) {
                 // Its rider's client moves it.
             } else if mob.kind == MobKind::Shulker || resting {
-                // Fixed to its block, a fox asleep, or an axolotl playing dead.
+                // Fixed to its block, a fox asleep, an axolotl playing dead, or a parrot
+                // sitting or dancing.
             } else if (mob.kind.swims() || super::critters::amphibious(mob.kind))
                 && self.in_water(mob.pos)
             {
@@ -2418,6 +2419,7 @@ impl World {
             self.animal_chores(id, &mut mob);
             self.mobs.insert(id, mob);
         }
+        super::foxes::defend_all(self);
         self.track_mobs();
     }
 
@@ -2785,14 +2787,16 @@ impl World {
 
         if mob.on_ground || in_water {
             let fallen = std::mem::take(&mut mob.fall_distance);
+            // Foxes fall further unharmed than most.
+            let safe = if mob.kind == MobKind::Fox { 5.0 } else { 3.0 };
             if !in_water
-                && fallen > 3.0
+                && fallen > safe
                 && !matches!(
                     mob.kind,
                     MobKind::Chicken | MobKind::MagmaCube | MobKind::Slime | MobKind::IronGolem
                 )
             {
-                mob.health -= (fallen - 3.0).ceil() as f32;
+                mob.health -= (fallen - safe).ceil() as f32;
             }
             // Mobs big enough (width x width x height over 0.512) trample farmland, if
             // mob griefing allows.

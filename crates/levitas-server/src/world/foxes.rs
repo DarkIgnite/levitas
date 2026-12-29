@@ -7,16 +7,19 @@
 //!   chorus fruit teleports it). A weapon in its mouth adds to its bite, enchantments
 //!   included, and a totem of undying saves it from death. It drops what it holds when
 //!   it dies. It picks nothing up while the `mob_griefing` rule is off.
+//! - Asleep, it still picks up what lies right by it.
 //! - A ripe sweet berry bush (age 2 or 3) within 16 blocks draws it: it drops what it
 //!   held, picks the berries like a player would (the bush goes back to age 1), keeps
 //!   one in its mouth and lets the rest fall.
-//! - Land prey (chickens, rabbits, baby turtles) it stalks: it crouches, then leaps up
-//!   high at it and bites where it lands. Red foxes prefer land prey, snow foxes fish.
+//! - Land prey (chickens, rabbits, baby turtles) it stalks: it crouches, then leaps
+//!   about four blocks up at it and bites where it lands. Red foxes prefer land prey,
+//!   snow foxes fish. It falls 5 blocks unharmed.
 //! - A baby bred by a player trusts them, and does not flee from them as it grows up;
 //!   no fox flees from a player sneaking up on it. Trusted players are saved in
 //!   `Trusted`, as vanilla saves them, and what it holds under `equipment`.
-//! - It attacks what hurts a player it trusts within 15 blocks of it, but for a few
-//!   kinds of mob, and other players it trusts.
+//! - It attacks what hurts a player it trusts within 15 blocks of it (in melee, or with
+//!   arrows, fireballs and the like), but for a few kinds of mob, and other players it
+//!   trusts. On Peaceful it does not.
 //! - It runs from wolves and polar bears; one that trusts somebody does not mind tamed
 //!   wolves. It snores asleep, and screeches at night with no player within 16 blocks.
 
@@ -47,11 +50,16 @@ const ITEM_SCAN_EVERY: u64 = 20;
 const BERRY_RANGE: i32 = 16;
 const BERRY_HEIGHT: i32 = 4;
 const BERRY_SCAN_EVERY: u64 = 100;
+/// Ticks it tries to reach one item or bush, and how long it then leaves that one be.
+const GIVE_UP_AFTER: u32 = 400;
+const SHUN_TICKS: u64 = 2400;
+/// Asleep it picks up only what lies this close.
+const ASLEEP_REACH: f64 = 1.0;
 /// Prey is hunted within this range.
 const HUNT_RANGE: f64 = 8.0;
 /// A pounce: crouching first, then a leap of this speed upwards, at prey this far off.
 const CROUCH_TICKS: u32 = 15;
-const LEAP_UP: f64 = 0.6;
+const LEAP_UP: f64 = 0.8;
 const POUNCE_MIN: f64 = 2.0;
 const POUNCE_MAX: f64 = 5.0;
 const POUNCE_COOLDOWN: u32 = 60;
@@ -84,9 +92,21 @@ pub struct Fox {
     /// The dropped item or berry bush it is going for.
     item: Option<i32>,
     berry: Option<BlockPos>,
+    /// Where it was last heading, and the ticks spent on the way there.
+    heading: Option<Goal>,
+    going: u32,
+    /// What it could not reach, and until which tick it leaves that alone.
+    shunned: Vec<(Goal, u64)>,
     pickup_delay: u32,
     /// Who hurt a player it trusts: a mob or another player.
     foe: Option<i32>,
+}
+
+/// Something a fox goes to.
+#[derive(Clone, Copy, PartialEq)]
+enum Goal {
+    Item(i32),
+    Bush(BlockPos),
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
@@ -278,11 +298,18 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob, asleep: bool, night: b
     chew(w, id, mob, &mut f);
     let busy = if asleep {
         f.pounce = Pounce::Ready;
+        pick_up_asleep(w, id, mob, &mut f);
         true
     } else {
+        // In love, it goes nowhere but to its partner (`breeding.rs`).
+        if mob.love > 0 {
+            f.pounce = Pounce::Ready;
+        }
         fight(w, id, mob, &mut f)
             || flee(w, id, mob, &mut f)
-            || (mob.panic == 0 && ((night && hunt(w, mob, &mut f)) || forage(w, id, mob, &mut f)))
+            || (mob.panic == 0
+                && mob.love == 0
+                && ((night && hunt(w, mob, &mut f)) || forage(w, id, mob, &mut f)))
     };
     if mob.panic > 0 {
         f.pounce = Pounce::Ready;
@@ -326,9 +353,6 @@ fn chew(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) {
     let Some(info) = ItemInfo::get(food.item) else {
         return;
     };
-    if let Some(nutrition) = info.food.as_ref().map(|f| f.nutrition) {
-        mob.health = (mob.health + nutrition as f32).min(mob.max_health());
-    }
     let Some(consumable) = info.consumable.as_ref() else {
         return;
     };
@@ -432,9 +456,22 @@ pub(super) fn ambient(w: &mut World, mob: &Mob) -> bool {
     true
 }
 
+/// Foxes look into the hits players took since the last time. This waits until every mob
+/// has had its turn, as a mob is not in the mob map while it attacks.
+pub(super) fn defend_all(w: &mut World) {
+    let mut hits = std::mem::take(&mut w.fox_defences);
+    for (victim, attacker) in hits.drain(..) {
+        defend(w, victim, attacker);
+    }
+    w.fox_defences = hits;
+}
+
 /// `attacker` (a mob or another player) hurt player `victim`: foxes that trust the
 /// victim turn on it.
-pub(super) fn defend(w: &mut World, victim: i32, attacker: i32) {
+fn defend(w: &mut World, victim: i32, attacker: i32) {
+    if crate::rules::difficulty() == crate::rules::Difficulty::Peaceful {
+        return;
+    }
     let Some((at, uuid)) = w.players.get(&victim).map(|p| (p.pos, p.profile.uuid)) else {
         return;
     };
@@ -701,10 +738,9 @@ fn forage(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) -> bool {
         let flat = (at[0] - mob.pos[0]).hypot(at[2] - mob.pos[2]);
         if flat <= 1.0 && (at[1] - mob.pos[1]).abs() <= 1.0 {
             pick_up(w, id, mob, f, iid);
-        } else {
-            mob.target = Some(([at[0], at[2]], 20));
+            return true;
         }
-        return true;
+        return go(w, mob, f, Goal::Item(iid), at);
     }
     // Berries, unless it already has food in its mouth.
     if is_food(f.held) {
@@ -726,10 +762,59 @@ fn forage(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) -> bool {
     let flat = (centre[0] - mob.pos[0]).hypot(centre[2] - mob.pos[2]);
     if flat <= 1.3 && (centre[1] - mob.pos[1]).abs() <= 2.0 {
         harvest(w, id, mob, f, bush);
-    } else {
-        mob.target = Some(([centre[0], centre[2]], 20));
+        return true;
     }
+    go(w, mob, f, Goal::Bush(bush), centre)
+}
+
+/// On its way to an item or a bush at `at`; it gives up on one it cannot get to. Returns
+/// whether it is still going.
+fn go(w: &mut World, mob: &mut Mob, f: &mut Fox, goal: Goal, at: [f64; 3]) -> bool {
+    if f.heading != Some(goal) {
+        f.heading = Some(goal);
+        f.going = 0;
+    }
+    if f.going >= GIVE_UP_AFTER {
+        f.shunned.push((goal, w.tick + SHUN_TICKS));
+        f.item = None;
+        f.berry = None;
+        f.heading = None;
+        mob.target = None;
+        mob.path.clear();
+        return false;
+    }
+    if !mob.leash_pull {
+        let to = BlockPos::new(
+            at[0].floor() as i32,
+            (at[1] + 0.01).floor() as i32,
+            at[2].floor() as i32,
+        );
+        // Not `follow_path`, which would search anew every tick for a goal out of reach.
+        w.steer_along(mob, to, f.going == 0);
+    }
+    f.going += 1;
     true
+}
+
+/// Whether it lately gave up on this one.
+fn shuns(f: &Fox, goal: Goal) -> bool {
+    f.shunned.iter().any(|&(g, _)| g == goal)
+}
+
+/// Asleep, it takes what lies right by it.
+fn pick_up_asleep(w: &mut World, id: i32, mob: &Mob, f: &mut Fox) {
+    f.item = None;
+    f.berry = None;
+    f.heading = None;
+    if f.pickup_delay > 0
+        || !(w.tick + u64::from(id.unsigned_abs())).is_multiple_of(ITEM_SCAN_EVERY)
+        || !crate::rules::bool("mob_griefing")
+    {
+        return;
+    }
+    if let Some((iid, _)) = nearest_item(w, mob, f, ASLEEP_REACH) {
+        pick_up(w, id, mob, f, iid);
+    }
 }
 
 /// Whether the fox wants this stack, holding what it holds: anything in an empty mouth,
@@ -742,7 +827,10 @@ fn wants(held: Stack, stack: Stack) -> bool {
 fn item_for(w: &World, id: i32, mob: &Mob, f: &mut Fox) -> Option<(i32, [f64; 3])> {
     if let Some(iid) = f.item.take() {
         if let Some(item) = w.items.get(&iid) {
-            if item.can_be_picked_up() && wants(f.held, item.stack_ref()) {
+            if item.can_be_picked_up()
+                && wants(f.held, item.stack_ref())
+                && distance(item.pos(), mob.pos) <= ITEM_RANGE
+            {
                 f.item = Some(iid);
                 return Some((iid, item.pos()));
             }
@@ -751,18 +839,24 @@ fn item_for(w: &World, id: i32, mob: &Mob, f: &mut Fox) -> Option<(i32, [f64; 3]
     if !(w.tick + u64::from(id.unsigned_abs())).is_multiple_of(ITEM_SCAN_EVERY) {
         return None;
     }
-    let found = w
-        .items
-        .iter()
-        .filter(|(_, item)| {
-            item.can_be_picked_up()
-                && wants(f.held, item.stack_ref())
-                && distance(item.pos(), mob.pos) <= ITEM_RANGE
-        })
-        .map(|(&iid, item)| (iid, item.pos()))
-        .min_by(|a, b| distance(a.1, mob.pos).total_cmp(&distance(b.1, mob.pos)));
+    f.shunned.retain(|&(_, until)| w.tick < until);
+    let found = nearest_item(w, mob, f, ITEM_RANGE);
     f.item = found.map(|(iid, _)| iid);
     found
+}
+
+/// The nearest dropped item within `range` that it wants and did not give up on.
+fn nearest_item(w: &World, mob: &Mob, f: &Fox, range: f64) -> Option<(i32, [f64; 3])> {
+    w.items
+        .iter()
+        .filter(|(&iid, item)| {
+            item.can_be_picked_up()
+                && wants(f.held, item.stack_ref())
+                && distance(item.pos(), mob.pos) <= range
+                && !shuns(f, Goal::Item(iid))
+        })
+        .map(|(&iid, item)| (iid, item.pos()))
+        .min_by(|a, b| distance(a.1, mob.pos).total_cmp(&distance(b.1, mob.pos)))
 }
 
 /// Takes one of the dropped stack into its mouth, dropping what it held.
@@ -771,6 +865,7 @@ fn pick_up(w: &mut World, id: i32, mob: &Mob, f: &mut Fox, iid: i32) {
         return;
     };
     f.item = None;
+    f.heading = None;
     drop_held(w, mob, f);
     w.take_one_item(iid, id);
     f.held = stack.with_count(1);
@@ -812,6 +907,7 @@ fn bush_for(w: &World, id: i32, mob: &Mob, f: &mut Fox) -> Option<BlockPos> {
         mob.pos[1].floor() as i32,
         mob.pos[2].floor() as i32,
     );
+    f.shunned.retain(|&(_, until)| w.tick < until);
     let mut best: Option<(i32, BlockPos)> = None;
     for dy in -BERRY_HEIGHT..=BERRY_HEIGHT {
         for dx in -BERRY_RANGE..=BERRY_RANGE {
@@ -821,7 +917,7 @@ fn bush_for(w: &World, id: i32, mob: &Mob, f: &mut Fox) -> Option<BlockPos> {
                     continue;
                 }
                 let pos = BlockPos::new(here.x + dx, here.y + dy, here.z + dz);
-                if w.loaded_state(pos).is_some_and(ripe) {
+                if w.loaded_state(pos).is_some_and(ripe) && !shuns(f, Goal::Bush(pos)) {
                     best = Some((d, pos));
                 }
             }
@@ -834,6 +930,7 @@ fn bush_for(w: &World, id: i32, mob: &Mob, f: &mut Fox) -> Option<BlockPos> {
 /// Picks a bush's berries: one into its mouth (dropping what it held), the rest fall.
 fn harvest(w: &mut World, id: i32, mob: &Mob, f: &mut Fox, bush: BlockPos) {
     f.berry = None;
+    f.heading = None;
     let Some(state) = w.loaded_state(bush).filter(|&s| ripe(s)) else {
         return;
     };
@@ -943,7 +1040,14 @@ mod tests {
         mob.health = 5.0;
         run(&mut w, id, &mut mob, EAT_AFTER);
         assert!(!held(&mob).is_named("minecraft:chicken"), "eaten");
-        assert!(mob.health > 5.0, "the food healed it");
+        assert_eq!(mob.health, 5.0, "food only has its side effects");
+        let mut f = take(&mut mob);
+        f.held = stack("minecraft:golden_apple");
+        f.holding = EAT_AFTER - 1;
+        chew(&mut w, id, &mut mob, &mut f);
+        assert!(f.held.is_empty());
+        let regenerates = |e: &ActiveEffect| e.id == mob_effect::REGENERATION;
+        assert!(mob.effects.iter().any(regenerates));
         // What it holds is saved as vanilla saves equipment.
         let mut f = take(&mut mob);
         f.held = stack("minecraft:feather");
@@ -982,6 +1086,72 @@ mod tests {
     }
 
     #[test]
+    fn foxes_give_up_on_bushes_they_cannot_reach() {
+        let (mut w, _) = world_with_player();
+        let id = next_entity_id();
+        let info = BlockInfo::by_name("minecraft:sweet_berry_bush").unwrap();
+        let bush = with(info.default_state, "age", "3");
+        let dirt = BlockInfo::by_name("minecraft:dirt").unwrap().default_state;
+        // The nearer one stands on a pillar.
+        let high = BlockPos::new(4, -56, 0);
+        for y in -60..-56 {
+            w.set_block(BlockPos::new(4, y, 0), dirt);
+        }
+        w.set_block(high, bush);
+        let low = BlockPos::new(-9, -60, 0);
+        w.set_block(low, bush);
+        let mut mob = fox(&mut w, [0.5, -60.0, 0.5]);
+        run(&mut w, id, &mut mob, GIVE_UP_AFTER + 600);
+        assert_eq!(prop(w.block(high), "age"), Some("3"));
+        assert_eq!(prop(w.block(low), "age"), Some("1"), "went for the other");
+    }
+
+    #[test]
+    fn sleeping_foxes_pick_up_what_lies_by_them() {
+        let (mut w, alice) = world_with_player();
+        w.day_time = 6000;
+        w.players.get_mut(&alice).unwrap().sneaking = true;
+        let id = next_entity_id();
+        let mob = fox(&mut w, [18.5, -60.0, 20.5]);
+        w.mobs.insert(id, mob);
+        w.spawn_item_moving(stack("minecraft:stick"), [21.5, -60.0, 20.5], [0.0; 3]);
+        let turns = |w: &mut World| {
+            for _ in 0..60 {
+                w.tick += 1;
+                w.tick_items();
+                w.tick_mobs();
+            }
+        };
+        turns(&mut w);
+        assert!(w.mobs[&id].sitting, "asleep");
+        assert!(held(&w.mobs[&id]).is_empty(), "too far off");
+        w.spawn_item_moving(stack("minecraft:feather"), [18.9, -60.0, 20.5], [0.0; 3]);
+        turns(&mut w);
+        assert!(w.mobs[&id].sitting, "still asleep");
+        assert!(held(&w.mobs[&id]).is_named("minecraft:feather"));
+    }
+
+    #[test]
+    fn fed_foxes_find_each_other_by_day() {
+        let (mut w, alice) = world_with_player();
+        w.day_time = 6000;
+        w.players.get_mut(&alice).unwrap().sneaking = true;
+        for x in [16.5, 22.5] {
+            let mut mob = fox(&mut w, [x, -60.0, 21.5]);
+            mob.love = 600;
+            mob.helped_by = Some(alice);
+            w.mobs.insert(next_entity_id(), mob);
+        }
+        for _ in 0..400 {
+            w.tick += 1;
+            w.tick_mobs();
+        }
+        let babies: Vec<&Mob> = w.mobs.values().filter(|m| m.age < 0).collect();
+        assert_eq!(babies.len(), 1);
+        assert!(trusts(babies[0], 11));
+    }
+
+    #[test]
     fn foxes_crouch_and_pounce_on_chickens() {
         let (mut w, _) = world_with_player();
         let id = next_entity_id();
@@ -993,7 +1163,7 @@ mod tests {
         let mut mob = fox(&mut w, [0.5, -60.0, 0.5]);
         mob.set_on_ground(true);
         let full = w.mobs[&chicken].health;
-        let (mut crouched, mut leapt) = (false, false);
+        let (mut crouched, mut leapt, mut top) = (false, false, -60.0_f64);
         for _ in 0..200 {
             w.tick += 1;
             tick(&mut w, id, &mut mob, false, true);
@@ -1002,11 +1172,17 @@ mod tests {
             if !still(&mob) {
                 w.step(&mut mob);
             }
+            top = top.max(mob.pos[1]);
             if w.mobs[&chicken].health < full {
                 break;
             }
         }
         assert!(crouched && leapt, "stalked and pounced");
+        assert!(
+            (-56.5..=-55.5).contains(&top),
+            "about four blocks up: {top}"
+        );
+        assert_eq!(mob.health, mob.max_health(), "and down unharmed");
         assert!(w.mobs[&chicken].health < full, "bitten");
     }
 
@@ -1017,21 +1193,32 @@ mod tests {
         let mut mob = fox(&mut w, [18.5, -60.0, 20.5]);
         w.mobs.insert(id, mob);
         let zombie = next_entity_id();
-        w.mobs.insert(
-            zombie,
-            Mob::new(MobKind::Zombie, [21.5, -60.0, 20.5], &mut w.rng),
-        );
+        let mut undead = Mob::new(MobKind::Zombie, [21.5, -60.0, 20.5], &mut w.rng);
+        undead.persistent = true;
+        w.day_time = 18_000;
+        w.mobs.insert(zombie, undead);
         defend(&mut w, alice, zombie);
         assert!(!defending(&w.mobs[&id]), "no friend of Alice's yet");
         let mut f = take(w.mobs.get_mut(&id).unwrap());
         f.trusted.push(11);
         put(w.mobs.get_mut(&id).unwrap(), f);
-        w.damage_from(
-            alice,
-            1.0,
-            super::super::survival::Damage::Mob("Zombie"),
-            Some(zombie),
-        );
+        // A hit that does nothing does not matter.
+        w.players.get_mut(&alice).unwrap().mode = 1;
+        let hit = super::super::survival::Damage::Mob("Zombie");
+        assert!(!w.damage_from(alice, 1.0, hit, Some(zombie)));
+        defend_all(&mut w);
+        assert!(!defending(&w.mobs[&id]), "a creative player");
+        w.players.get_mut(&alice).unwrap().mode = 0;
+        // The zombie strikes in its own turn.
+        let health = w.players[&alice].health;
+        for _ in 0..60 {
+            w.tick += 1;
+            w.tick_mobs();
+            if w.players[&alice].health < health {
+                break;
+            }
+        }
+        assert!(w.players[&alice].health < health, "struck");
         assert!(defending(&w.mobs[&id]));
         assert!(flags(&w.mobs[&id]) & FLAG_DEFENDING != 0);
         mob = w.mobs.remove(&id).unwrap();

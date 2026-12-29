@@ -60,11 +60,12 @@ pub fn mob_in_bucket(item: &str) -> Option<MobKind> {
 }
 
 /// Whether it keeps still in its turn: a fox asleep or about to pounce, an axolotl
-/// playing dead.
+/// playing dead, a parrot sitting or dancing.
 pub(super) fn still(mob: &Mob) -> bool {
     match mob.kind {
         MobKind::Fox => super::foxes::still(mob),
         MobKind::Axolotl => super::axolotls::playing_dead(mob),
+        MobKind::Parrot => mob.sitting || super::parrots::dancing(mob),
         _ => false,
     }
 }
@@ -231,7 +232,10 @@ impl World {
             && !player_near
             && mob.panic == 0
             && mob.hurt_ticks == 0
-            && !super::foxes::defending(mob);
+            && !super::foxes::defending(mob)
+            // Looking for its partner, or after the berries in a player's hand.
+            && mob.love == 0
+            && self.tempting_player(mob).is_none();
         if sleeps != mob.sitting {
             mob.sitting = sleeps;
             self.send_to_viewers(mob, fox_data(id, mob));
@@ -249,7 +253,7 @@ impl World {
             return false;
         };
         if mob.sitting {
-            mob.fly_goal = Some(mob.pos);
+            super::parrots::settle(self, mob);
             return true;
         }
         let Some(at) = self

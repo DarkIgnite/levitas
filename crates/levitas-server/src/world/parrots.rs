@@ -44,6 +44,8 @@ const DANCE_RANGE: f64 = 3.0;
 const DANCE_CHECK_EVERY: u64 = 20;
 /// A dancing parrot follows its owner once they are this far off.
 const DANCE_LEAVE: f64 = 5.0;
+/// How fast a parrot that stays put comes down to the ground, in blocks a tick.
+const FLUTTER: f64 = 0.15;
 /// Monsters within this range are imitated.
 const IMITATE_RANGE: f64 = 20.0;
 
@@ -68,29 +70,48 @@ fn parrot_mut(mob: &mut Mob) -> &mut Parrot {
         .expect("just set")
 }
 
+/// Whether it is dancing by a jukebox.
+pub(super) fn dancing(mob: &Mob) -> bool {
+    parrot_of(mob).is_some_and(|p| p.dancing)
+}
+
+/// It stays where it is, sitting or dancing; if it was in the air, it flutters down.
+pub(super) fn settle(w: &mut World, mob: &mut Mob) {
+    mob.target = None;
+    mob.fly_goal = None;
+    mob.path.clear();
+    if mob.vehicle.is_none() {
+        mob.vel[1] = mob.vel[1].max(-FLUTTER);
+        w.step(mob);
+    }
+    mob.fall_distance = 0.0;
+}
+
 /// The parrot's own turn before following its owner: it dances by a playing jukebox,
 /// and flies to its owner's shoulder. Returns whether it is busy with that.
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     let check = (w.tick + u64::from(id.unsigned_abs())).is_multiple_of(DANCE_CHECK_EVERY);
-    let was_dancing = parrot_of(mob).is_some_and(|p| p.dancing);
+    let was_dancing = dancing(mob);
     let dance = check.then(|| jukebox_playing_near(w, mob.pos, !was_dancing));
     let p = parrot_mut(mob);
     p.ride_cooldown = p.ride_cooldown.saturating_sub(1);
     if let Some(dance) = dance {
         p.dancing = dance;
     }
-    let (dancing, cooldown) = (p.dancing, p.ride_cooldown);
+    let cooldown = p.ride_cooldown;
     // It dances on where it is, unless its owner has gone off.
     let left_behind = !mob.sitting
         && w.players
             .values()
             .any(|p| Some(p.profile.uuid) == mob.owner && distance(p.pos, mob.pos) > DANCE_LEAVE);
-    if dancing && !left_behind {
-        mob.target = None;
-        mob.fly_goal = Some(mob.pos);
+    if left_behind {
+        parrot_mut(mob).dancing = false;
+    }
+    if dancing(mob) {
+        settle(w, mob);
         return true;
     }
-    if dancing || mob.sitting || cooldown > 0 {
+    if mob.sitting || cooldown > 0 {
         return false;
     }
     let Some(owner) = mob.owner else {
@@ -577,6 +598,51 @@ mod tests {
         let state = w.block(at);
         w.use_jukebox(alice, 36, at, state);
         assert!(!dances(&mut w, &mut near, 20), "the music stopped");
+    }
+
+    #[test]
+    fn dancing_and_sitting_parrots_stay_where_they_are() {
+        let (mut w, alice) = world_with_player();
+        let at = BlockPos::new(1, -60, 1);
+        let jukebox = BlockInfo::by_name("minecraft:jukebox")
+            .unwrap()
+            .default_state;
+        w.set_block(at, jukebox);
+        w.players.get_mut(&alice).unwrap().inventory.slots[36] =
+            Stack::new(ItemInfo::id_of("minecraft:music_disc_cat").unwrap(), 1);
+        // One on the ground and one in the air; one far off, told to sit.
+        let dancers = [[2.5, -60.0, 1.5], [1.5, -58.5, 2.5]].map(|at| {
+            let id = add_parrot(&mut w, at);
+            let mob = w.mobs.get_mut(&id).unwrap();
+            mob.owner = None;
+            parrot_mut(mob).dancing = true;
+            id
+        });
+        let sitter = add_parrot(&mut w, [9.5, -58.0, 9.5]);
+        w.mobs.get_mut(&sitter).unwrap().sitting = true;
+        assert!(w.use_jukebox(alice, 36, at, jukebox));
+        let run = |w: &mut World, ticks: u32| {
+            for _ in 0..ticks {
+                w.tick += 1;
+                w.tick_jukeboxes();
+                w.tick_mobs();
+            }
+        };
+        run(&mut w, 60);
+        let all = [dancers[0], dancers[1], sitter];
+        let before = all.map(|id| w.mobs[&id].pos);
+        assert_eq!(before[0], [2.5, -60.0, 1.5]);
+        assert_eq!(before[1], [1.5, -60.0, 2.5], "came down");
+        assert_eq!(before[2], [9.5, -60.0, 9.5], "came down");
+        run(&mut w, 200);
+        assert_eq!(all.map(|id| w.mobs[&id].pos), before);
+        assert!(dancers.iter().all(|id| dancing(&w.mobs[id])));
+        // One whose owner leaves flies after them.
+        w.mobs.get_mut(&dancers[0]).unwrap().owner = Some(11);
+        w.players.get_mut(&alice).unwrap().pos = [12.5, -60.0, 1.5];
+        run(&mut w, 40);
+        assert!(!dancing(&w.mobs[&dancers[0]]));
+        assert_ne!(w.mobs[&dancers[0]].pos, before[0]);
     }
 
     #[test]

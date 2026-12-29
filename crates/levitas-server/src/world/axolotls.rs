@@ -39,6 +39,8 @@ const HELP_MAX: i32 = 2400;
 /// How far drowned notice axolotls, and how far a guardian's beam reaches.
 const DROWNED_RANGE: f64 = 8.0;
 const BEAM_RANGE: f64 = 16.0;
+/// How often they look for one (spread over the ticks by entity ID).
+const NOTICE_EVERY: u64 = 20;
 
 /// What the module keeps for an axolotl, in `Mob::kin`.
 #[derive(Default)]
@@ -232,14 +234,25 @@ pub(super) fn hunted_by(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         .hunting
         .and_then(|p| w.players.get(&p))
         .map_or(f64::INFINITY, |p| distance(p.pos, mob.pos));
-    let found = w
-        .mobs
-        .iter()
-        .filter(|(_, m)| m.kind == MobKind::Axolotl && m.alive() && !playing_dead(m))
-        .map(|(&mid, m)| (mid, m.pos, distance(m.pos, mob.pos)))
-        .filter(|&(_, _, d)| d <= range && d < player_at)
-        .min_by(|a, b| a.2.total_cmp(&b.2))
-        .filter(|&(_, at, _)| !guardian || w.line_of_sight(eye, [at[0], at[1] + 0.2, at[2]]));
+    // Where an axolotl worth attacking is, and how far off.
+    let fair = |mid: i32, m: &Mob| {
+        let d = distance(m.pos, mob.pos);
+        (m.kind == MobKind::Axolotl && d <= range && d < player_at && m.alive() && !playing_dead(m))
+            .then_some((mid, m.pos, d))
+    };
+    // It keeps to the one it has, and looks for another only now and then.
+    let mut found = mob
+        .prey
+        .and_then(|mid| w.mobs.get(&mid).and_then(|m| fair(mid, m)));
+    if found.is_none() && (w.tick + u64::from(id.unsigned_abs())).is_multiple_of(NOTICE_EVERY) {
+        found = w
+            .mobs
+            .iter()
+            .filter_map(|(&mid, m)| fair(mid, m))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+    }
+    let found =
+        found.filter(|&(_, at, _)| !guardian || w.line_of_sight(eye, [at[0], at[1] + 0.2, at[2]]));
     let before = mob
         .prey
         .filter(|p| w.mobs.get(p).is_none_or(|m| m.kind == MobKind::Axolotl));
@@ -463,15 +476,22 @@ mod tests {
             let id = next_entity_id();
             let mut mob = Mob::new(kind, [4.5, -60.0, 5.5], &mut w.rng);
             state(w.mobs.get_mut(&axolotl).unwrap()).playing_dead = 50;
-            assert!(!hunted_by(&mut w, id, &mut mob));
+            for _ in 0..NOTICE_EVERY {
+                w.tick += 1;
+                assert!(!hunted_by(&mut w, id, &mut mob));
+            }
             state(w.mobs.get_mut(&axolotl).unwrap()).playing_dead = 0;
             let full = w.mobs[&axolotl].health;
-            for _ in 0..80 {
+            let mut noticed = false;
+            for _ in 0..80 + NOTICE_EVERY {
                 if w.mobs[&axolotl].health < full {
                     break;
                 }
+                w.tick += 1;
                 mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
-                assert!(hunted_by(&mut w, id, &mut mob));
+                let busy = hunted_by(&mut w, id, &mut mob);
+                assert!(busy || !noticed, "keeps to it once noticed");
+                noticed |= busy;
             }
             assert!(w.mobs[&axolotl].health < full, "{kind:?} hit it");
         }
