@@ -291,6 +291,15 @@ impl World {
             p.hurt_ticks = HURT_TICKS;
             amount
         };
+        // The hit got through: foxes that trust the player look into it (`foxes.rs`).
+        if let Some(attacker) = source.filter(|_| {
+            matches!(
+                kind,
+                Damage::Mob(_) | Damage::Player(_) | Damage::Arrow(_) | Damage::Fireball(_)
+            )
+        }) {
+            self.fox_defences.push((id, attacker));
+        }
         let amount = if kind.reduced_by_armor() {
             self.through_armor(id, amount)
         } else {

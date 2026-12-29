@@ -59,6 +59,8 @@ pub enum Trigger {
     SummonedEntity(i32),
     /// A bucket the player filled, as it is now.
     FilledBucket(Stack),
+    /// An entity of this type gave the player a status effect.
+    EffectFrom(i32),
 }
 
 impl Trigger {
@@ -79,6 +81,7 @@ impl Trigger {
             Trigger::HeroOfTheVillage => "minecraft:hero_of_the_village",
             Trigger::SummonedEntity(_) => "minecraft:summoned_entity",
             Trigger::FilledBucket(_) => "minecraft:filled_bucket",
+            Trigger::EffectFrom(_) => "minecraft:effects_changed",
         }
     }
 }
@@ -727,6 +730,7 @@ impl World {
                 ("entity", Trigger::KilledEntity(kind))
                 | ("entity", Trigger::SummonedEntity(kind))
                 | ("entity", Trigger::TamedAnimal(kind))
+                | ("source", Trigger::EffectFrom(kind))
                 | ("child" | "parent" | "partner", Trigger::BredAnimals(kind)) => {
                     matches_entity_condition(value, kind, None)
                 }

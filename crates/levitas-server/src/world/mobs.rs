@@ -986,6 +986,7 @@ impl MobKind {
             MobKind::Ravager => 12.0,
             MobKind::Evoker => 6.0,
             MobKind::Wolf => 4.0,
+            MobKind::Fox | MobKind::Axolotl => 2.0,
             MobKind::WitherSkeleton => 8.0,
             MobKind::Phantom => 6.0,
             other if other.is_monster() => other.stats().map_or(0.0, |s| s.attack),
@@ -1160,7 +1161,7 @@ pub struct Mob {
     pub head_yaw: f32,
     on_ground: bool,
     pub health: f32,
-    fall_distance: f64,
+    pub(super) fall_distance: f64,
     pub(super) hurt_ticks: u32,
     last_damage: f32,
     dying: Option<u32>,
@@ -1176,7 +1177,7 @@ pub struct Mob {
     /// Whether a player dealt the last hit (some loot needs it).
     pub(super) killed_by_player: bool,
     /// The weapon enchantments of the player who last hit it, for looting.
-    looting: Enchantments,
+    pub(super) looting: Enchantments,
     /// Negative while a baby (it grows up at 0), positive while resting after breeding.
     pub age: i32,
     /// Ticks of love mode left.
@@ -2323,9 +2324,8 @@ impl World {
             if mob.bee.is_some() && self.tick_bee(id, &mut mob) {
                 continue; // gone into its hive
             }
-            let resting =
-                (self.tick_critter(id, &mut mob) && mob.kind == MobKind::Fox && mob.sitting)
-                    | super::kin::tick(self, id, &mut mob);
+            let resting = (self.tick_critter(id, &mut mob) && super::critters::still(&mob))
+                | super::kin::tick(self, id, &mut mob);
             if mob.kind.is_monster()
                 && !admiring
                 && mob.kind != MobKind::Shulker
@@ -2356,7 +2356,8 @@ impl World {
             } else if Self::horse_steered(&mob) {
                 // Its rider's client moves it.
             } else if mob.kind == MobKind::Shulker || resting {
-                // Fixed to its block, or a fox asleep.
+                // Fixed to its block, a fox asleep, an axolotl playing dead, or a parrot
+                // sitting or dancing.
             } else if (mob.kind.swims() || super::critters::amphibious(mob.kind))
                 && self.in_water(mob.pos)
             {
@@ -2370,6 +2371,7 @@ impl World {
             self.animal_chores(id, &mut mob);
             self.mobs.insert(id, mob);
         }
+        super::foxes::defend_all(self);
         self.track_mobs();
     }
 
@@ -2487,7 +2489,13 @@ impl World {
         let scared_of = (shy && !panicking)
             .then(|| {
                 self.players.values().find(|p| {
-                    p.alive && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < RABBIT_SHY
+                    p.alive
+                        && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < RABBIT_SHY
+                        // Foxes do not flee from players they trust, or who sneak up.
+                        && !(mob.kind == MobKind::Fox
+                            && (p.sneaking
+                                || super::foxes::defending(mob)
+                                || super::foxes::trusts(mob, p.profile.uuid)))
                 })
             })
             .flatten()
@@ -2735,8 +2743,10 @@ impl World {
 
         if mob.on_ground || in_water {
             let fallen = std::mem::take(&mut mob.fall_distance);
+            // Foxes fall further unharmed than most.
+            let safe = if mob.kind == MobKind::Fox { 5.0 } else { 3.0 };
             if !in_water
-                && fallen > 3.0
+                && fallen > safe
                 && !matches!(
                     mob.kind,
                     MobKind::Chicken
@@ -2747,7 +2757,7 @@ impl World {
                         | MobKind::Ocelot
                 )
             {
-                let hurt = (fallen - 3.0).ceil() as f32;
+                let hurt = (fallen - safe).ceil() as f32;
                 mob.health -= self.wolf_armor_absorbs(mob, hurt, "minecraft:fall");
             }
             // Mobs big enough (width x width x height over 0.512) trample farmland, if
@@ -2897,8 +2907,10 @@ impl World {
         mob.ambient += 1;
         if self.rng.below(1000) < mob.ambient.max(0) as u32 {
             mob.ambient = -80;
-            let sound = format!("minecraft:entity.{}.ambient", super::kin::sound_name(mob));
-            self.mob_sound(mob, &sound);
+            if !super::parrots::imitate(self, mob) && !super::foxes::ambient(self, mob) {
+                let sound = format!("minecraft:entity.{}.ambient", super::kin::sound_name(mob));
+                self.mob_sound(mob, &sound);
+            }
         }
         match mob.kind {
             MobKind::Chicken if !super::jockeys::chicken_jockey(mob) => {
@@ -3161,6 +3173,9 @@ impl World {
                 .varint(cause)
                 .bool(false),
         );
+        if mob.health <= 0.0 {
+            super::foxes::totem(self, target, &mut mob, damage_type);
+        }
         let killed = mob.health <= 0.0 && mob.dying.is_none();
         if mob.health <= 0.0 {
             self.kill_mob(target, &mut mob);
@@ -3186,6 +3201,7 @@ impl World {
                 1,
             );
             self.advance(attacker, super::advancements::Trigger::KilledEntity(kind));
+            super::axolotls::helped(self, attacker, target);
         }
         if let Some(attacker) = anger_piglins {
             self.anger_piglins(at, attacker);
@@ -3268,6 +3284,9 @@ impl World {
         // A horse's saddle, armour and chest (with what is in it), a llama's carpet.
         super::horse_gear::killed(self, mob);
         self.wolf_armor_dropped(mob);
+        if mob.kind == MobKind::Fox {
+            super::foxes::killed(self, mob);
+        }
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {

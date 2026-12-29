@@ -11,6 +11,7 @@ mod armadillos;
 mod armor_stands;
 mod arrows;
 mod attributes;
+mod axolotls;
 mod bats;
 mod beacon;
 mod bees;
@@ -54,6 +55,7 @@ mod fireballs;
 mod fish;
 mod fishing;
 mod fluids;
+mod foxes;
 mod frogs;
 mod goats;
 mod golems;
@@ -79,6 +81,7 @@ mod natural_spawning;
 mod nature;
 mod ocelots;
 mod pandas;
+mod parrots;
 mod pathfinding;
 mod piglins;
 mod piston;
@@ -381,6 +384,11 @@ pub enum Event {
         /// All the keys, as the Player Input packet's flags (`riding_input.rs`).
         input: u8,
     },
+    /// A creative player started or stopped flying.
+    Flying {
+        id: i32,
+        flying: bool,
+    },
     /// Where a player's client moved the boat they ride.
     MoveVehicle {
         id: i32,
@@ -574,6 +582,8 @@ struct Player {
     pub gliding: bool,
     /// Swimming (sprinting under water).
     pub swimming: bool,
+    /// Flying about in creative mode, as the client says.
+    pub flying: bool,
     /// The flags and pose last sent to others.
     pub shown_pose: (u8, i32),
     /// Dimension and position where the player last died (for recovery compass).
@@ -586,6 +596,8 @@ struct Player {
     /// The type of the last mob that hurt the player, for the killed-by statistics.
     /// The type of mob that last hurt the player, and when (for killed_by).
     pub hurt_by: Option<(i32, u64)>,
+    /// The parrots on the left and right shoulder, saved whole as vanilla saves them.
+    pub shoulders: [Option<levitas_nbt::Compound>; 2],
 }
 
 impl Player {
@@ -659,12 +671,14 @@ impl Player {
             brushing: None,
             gliding: false,
             swimming: false,
+            flying: false,
             shown_pose: (0, 0),
             last_death: None,
             known_maps: HashSet::new(),
             advancements: advancements::Progress::default(),
             stats: stats::Stats::default(),
             hurt_by: None,
+            shoulders: [None, None],
         }
     }
 
@@ -732,6 +746,8 @@ struct World {
     /// The cats, ocelots and wolves other mobs keep away from, listed anew every tick
     /// (`cats.rs`).
     scarers: Vec<(i32, mobs::MobKind, [f64; 3])>,
+    /// Players hurt since foxes last looked, and by whom (`foxes.rs`).
+    fox_defences: Vec<(i32, i32)>,
     arrows: HashMap<i32, arrows::Arrow>,
     orbs: HashMap<i32, experience::XpOrb>,
     /// Loaded chunks that held mobs at the last save, so emptied ones are saved too.
@@ -888,6 +904,7 @@ impl World {
             entity_storage: RegionStorage::new(folder.join("entities")),
             mobs: HashMap::new(),
             scarers: Vec::new(),
+            fox_defences: Vec::new(),
             arrows: HashMap::new(),
             orbs: HashMap::new(),
             mob_chunks: HashSet::new(),
@@ -1117,6 +1134,11 @@ impl World {
             }
             Event::StartGliding { id } => self.start_gliding(id),
             Event::OpenVehicleInventory { id } => horse_gear::open_vehicle_inventory(self, id),
+            Event::Flying { id, flying } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.flying = flying;
+                }
+            }
             Event::RiderJump { id, power } => {
                 camels::rider_jumped(self, id, power);
             }
@@ -1885,6 +1907,7 @@ impl World {
         self.tick_bullets();
         self.tick_hives();
         kin::tick_world(self);
+        parrots::tick_world(self);
         self.tick_bobbers();
         self.tick_area_effect_clouds();
         self.tick_boats();
@@ -2411,15 +2434,15 @@ fn entity_event(id: i32, event: i8) -> Writer {
 /// Entity data of a player others see: the main hand (index 15) and the skin layers
 /// shown (index 16), both set by the client.
 fn player_data(id: i32, p: &Player) -> Writer {
-    Writer::packet(clientbound::SET_ENTITY_DATA)
+    let packet = Writer::packet(clientbound::SET_ENTITY_DATA)
         .varint(id)
         .u8(15)
         .varint(42) // humanoid arm
         .varint(i32::from(p.main_hand))
         .u8(16)
         .varint(0) // byte
-        .u8(p.skin_parts)
-        .u8(0xFF)
+        .u8(p.skin_parts);
+    parrots::write_shoulders(packet, p).u8(0xFF)
 }
 
 /// Packets that make a player's entity appear for others.
@@ -2469,6 +2492,11 @@ mod skin_tests {
         assert_eq!(r.varint().unwrap(), 0);
         assert_eq!((r.u8().unwrap(), r.varint().unwrap()), (16, 0));
         assert_eq!(r.u8().unwrap(), 0x7F);
+        // No parrot on either shoulder.
+        for index in [19, 20] {
+            assert_eq!((r.u8().unwrap(), r.varint().unwrap()), (index, 19));
+            assert_eq!(r.varint().unwrap(), 0);
+        }
         assert_eq!(r.u8().unwrap(), 0xFF);
     }
 }

@@ -9,9 +9,9 @@
 //!   carries an egg home and lays one to four on sand; eggs crack on random ticks,
 //!   nearly always at night, and hatch after the third into baby turtles, which drop a
 //!   scute when they grow up.
-//! - Axolotls come in four colours (blue only by breeding, one in 1200); in water they
-//!   hunt fish, squid, drowned and guardians; out of water they dry out after five
-//!   minutes (rain keeps them wet). They breed on tropical fish buckets, which give back
+//! - Axolotls come in four colours (blue only by breeding, one in 1200); out of water
+//!   they dry out after five minutes (rain keeps them wet). How they fight is in
+//!   `axolotls.rs`. They breed on tropical fish buckets, which give back
 //!   a water bucket.
 //! - A water bucket scoops up cod, salmon, pufferfish, tropical fish, axolotls and
 //!   tadpoles; emptying the filled bucket pours the water and lets the mob out.
@@ -21,17 +21,12 @@ use super::*;
 use crate::blocks::{prop, with};
 
 const DATA_FOX_TYPE: u8 = 18;
-const DATA_FOX_FLAGS: u8 = 19;
-const FOX_SLEEPING: u8 = 0x20;
 const DATA_PARROT_VARIANT: u8 = 20;
 const DATA_TURTLE_HAS_EGG: u8 = 18;
-const DATA_AXOLOTL_VARIANT: u8 = 18;
-const SERIALIZER_BYTE: i32 = 0;
 const SERIALIZER_INT: i32 = 1;
 const SERIALIZER_BOOL: i32 = 8;
 /// Ticks out of water before an axolotl starts drying out.
 const AXOLOTL_MOIST: u32 = 6000;
-const HUNT_RANGE: f64 = 8.0;
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
@@ -73,6 +68,17 @@ pub fn mob_in_bucket(item: &str) -> Option<MobKind> {
     .find(|&k| bucket_of(k) == Some(item))
 }
 
+/// Whether it keeps still in its turn: a fox asleep or about to pounce, an axolotl
+/// playing dead, a parrot sitting or dancing.
+pub(super) fn still(mob: &Mob) -> bool {
+    match mob.kind {
+        MobKind::Fox => super::foxes::still(mob),
+        MobKind::Axolotl => super::axolotls::playing_dead(mob),
+        MobKind::Parrot => mob.sitting || super::parrots::dancing(mob),
+        _ => false,
+    }
+}
+
 /// Whether it swims when in water although it walks on land.
 pub fn amphibious(kind: MobKind) -> bool {
     matches!(kind, MobKind::Axolotl | MobKind::Turtle | MobKind::Frog)
@@ -91,32 +97,24 @@ pub fn roll_variant(kind: MobKind, rng: &mut Rng) -> Option<u8> {
 pub fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     let packet = || Writer::packet(clientbound::SET_ENTITY_DATA).varint(id);
     match mob.kind {
-        MobKind::Fox => vec![fox_data(id, mob)],
+        MobKind::Fox => {
+            let mut packets = vec![super::foxes::data(id, mob, DATA_FOX_TYPE, SERIALIZER_INT)];
+            packets.extend(super::foxes::spawn_extras(id, mob));
+            packets
+        }
         MobKind::Parrot => vec![packet()
             .u8(DATA_PARROT_VARIANT)
             .varint(SERIALIZER_INT)
             .varint(i32::from(mob.variant))
             .u8(0xFF)],
-        MobKind::Axolotl => vec![packet()
-            .u8(DATA_AXOLOTL_VARIANT)
-            .varint(SERIALIZER_INT)
-            .varint(i32::from(mob.variant))
-            .u8(0xFF)],
+        MobKind::Axolotl => vec![super::axolotls::data(id, mob)],
         MobKind::Turtle if mob.egg => vec![turtle_data(id, true)],
         _ => Vec::new(),
     }
 }
 
 fn fox_data(id: i32, mob: &Mob) -> Writer {
-    Writer::packet(clientbound::SET_ENTITY_DATA)
-        .varint(id)
-        .u8(DATA_FOX_TYPE)
-        .varint(SERIALIZER_INT)
-        .varint(i32::from(mob.variant))
-        .u8(DATA_FOX_FLAGS)
-        .varint(SERIALIZER_BYTE)
-        .u8(if mob.sitting { FOX_SLEEPING } else { 0 })
-        .u8(0xFF)
+    super::foxes::data(id, mob, DATA_FOX_TYPE, SERIALIZER_INT)
 }
 
 fn turtle_data(id: i32, egg: bool) -> Writer {
@@ -137,6 +135,7 @@ pub fn write_nbt(mob: &Mob, nbt: &mut levitas_nbt::Compound) {
         MobKind::Fox => {
             nbt.insert("Type", if mob.variant == 1 { "snow" } else { "red" });
             nbt.insert("Sleeping", mob.sitting);
+            super::foxes::write_nbt(mob, nbt);
         }
         // A tropical fish's packed `Variant` is `fish.rs`'s.
         MobKind::Parrot | MobKind::Axolotl => {
@@ -159,6 +158,7 @@ pub fn read_nbt(mob: &mut Mob, nbt: &levitas_nbt::Compound) {
         MobKind::Fox => {
             mob.variant = u8::from(nbt.str("Type") == Some("snow"));
             mob.sitting = nbt.int("Sleeping").unwrap_or(0) != 0;
+            super::foxes::read_nbt(mob, nbt);
         }
         MobKind::Parrot | MobKind::Axolotl => {
             if let Some(v) = nbt.int("Variant") {
@@ -260,7 +260,7 @@ impl World {
     pub(super) fn tick_critter(&mut self, id: i32, mob: &mut Mob) -> bool {
         match mob.kind {
             MobKind::Fox => self.tick_fox(id, mob),
-            MobKind::Parrot => self.tick_parrot(mob),
+            MobKind::Parrot => super::parrots::tick(self, id, mob) || self.tick_parrot(mob),
             MobKind::Turtle => self.tick_turtle(id, mob),
             MobKind::Axolotl => self.tick_axolotl(id, mob),
             _ => false,
@@ -272,8 +272,17 @@ impl World {
         let player_near = self
             .players
             .values()
-            .any(|p| p.alive && p.survival() && distance(p.pos, mob.pos) < 6.0);
-        let sleeps = day && !player_near && mob.panic == 0 && mob.hurt_ticks == 0;
+            .filter(|p| p.alive && p.survival() && distance(p.pos, mob.pos) < 6.0)
+            // Those it trusts, or who sneak, do not wake it.
+            .any(|p| !p.sneaking && !super::foxes::trusts(mob, p.profile.uuid));
+        let sleeps = day
+            && !player_near
+            && mob.panic == 0
+            && mob.hurt_ticks == 0
+            && !super::foxes::defending(mob)
+            // Looking for its partner, or after the berries in a player's hand.
+            && mob.love == 0
+            && self.tempting_player(mob).is_none();
         if sleeps != mob.sitting {
             mob.sitting = sleeps;
             self.send_to_viewers(mob, fox_data(id, mob));
@@ -281,35 +290,9 @@ impl World {
         if sleeps {
             mob.target = None;
             mob.path.clear();
-            return true;
+            return super::foxes::tick(self, id, mob, true, false);
         }
-        // At night: after chickens, rabbits and fish close by.
-        if day {
-            return false;
-        }
-        mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
-        let prey = self
-            .mobs
-            .iter()
-            .filter(|(_, m)| {
-                m.alive()
-                    && matches!(
-                        m.kind,
-                        MobKind::Chicken | MobKind::Rabbit | MobKind::Cod | MobKind::Salmon
-                    )
-                    && distance(m.pos, mob.pos) <= HUNT_RANGE
-            })
-            .min_by(|a, b| distance(a.1.pos, mob.pos).total_cmp(&distance(b.1.pos, mob.pos)))
-            .map(|(&mid, m)| (mid, m.pos));
-        let Some((mid, at)) = prey else {
-            return false;
-        };
-        mob.target = Some(([at[0], at[2]], 20));
-        if distance(at, mob.pos) <= 1.5 && mob.attack_cooldown == 0 {
-            mob.attack_cooldown = 20;
-            self.hit_mob(mid, 2.0, None, [0.0, 0.0], "minecraft:mob_attack");
-        }
-        true
+        super::foxes::tick(self, id, mob, false, !day)
     }
 
     fn tick_parrot(&mut self, mob: &mut Mob) -> bool {
@@ -317,7 +300,7 @@ impl World {
             return false;
         };
         if mob.sitting {
-            mob.fly_goal = Some(mob.pos);
+            super::parrots::settle(self, mob);
             return true;
         }
         let Some(at) = self
@@ -489,41 +472,7 @@ impl World {
                 self.hurt_mob(id, mob, 1.0, "minecraft:dry_out");
             }
         }
-        if !self.in_water(mob.pos) {
-            return false;
-        }
-        mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
-        let prey = self
-            .mobs
-            .iter()
-            .filter(|(_, m)| {
-                m.alive()
-                    && matches!(
-                        m.kind,
-                        MobKind::Cod
-                            | MobKind::Salmon
-                            | MobKind::TropicalFish
-                            | MobKind::Pufferfish
-                            | MobKind::Squid
-                            | MobKind::GlowSquid
-                            | MobKind::Drowned
-                            | MobKind::Guardian
-                            | MobKind::ElderGuardian
-                            | MobKind::Tadpole
-                    )
-                    && distance(m.pos, mob.pos) <= HUNT_RANGE
-            })
-            .min_by(|a, b| distance(a.1.pos, mob.pos).total_cmp(&distance(b.1.pos, mob.pos)))
-            .map(|(&mid, m)| (mid, m.pos));
-        let Some((mid, at)) = prey else {
-            return false;
-        };
-        mob.fly_goal = Some(at);
-        if distance(at, mob.pos) <= 1.5 && mob.attack_cooldown == 0 {
-            mob.attack_cooldown = 20;
-            self.hit_mob(mid, 2.0, None, [0.0, 0.0], "minecraft:mob_attack");
-        }
-        true
+        super::axolotls::tick(self, id, mob)
     }
 
     /// Feeding an axolotl its tropical fish bucket leaves a water bucket.
