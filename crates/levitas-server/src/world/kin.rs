@@ -41,7 +41,9 @@ pub(super) fn spawned(w: &mut World, mob: &mut Mob, biome: &str) {
         MobKind::Bat => super::bats::spawned(w, mob, biome),
         MobKind::CopperGolem => super::copper_golems::spawned(w, mob, biome),
         MobKind::HappyGhast => super::happy_ghasts::spawned(w, mob, biome),
-        MobKind::Cow | MobKind::Pig | MobKind::Chicken => super::farm_animals::spawned(w, mob, biome),
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken => {
+            super::farm_animals::spawned(w, mob, biome)
+        }
         MobKind::Rabbit => super::rabbits::spawned(w, mob, biome),
         kind if super::fish::is_fish(kind) => super::fish::spawned(w, mob, biome),
         _ => {}
@@ -251,7 +253,7 @@ pub(super) fn baby_made(rng: &mut Rng, a: &Mob, b: &Mob, baby: &mut Mob) {
         super::goats::bred_baby(rng, a, b, baby);
     }
     match baby.kind {
-        MobKind::Cow | MobKind::Pig | MobKind::Chicken => {
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
             super::farm_animals::baby_made(rng, a, b, baby)
         }
         MobKind::Rabbit => super::rabbits::baby_made(rng, a, b, baby),

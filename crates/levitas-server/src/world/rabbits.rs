@@ -14,7 +14,7 @@
 //!   not flee players as other rabbits do.
 //! - A rabbit named Toast looks like Toast: the client draws that from its name alone.
 //! - With `mob_griefing` on and `MoreCarrotTicks` at 0, a rabbit seeks out a fully grown
-//!   carrot crop nearby and eats from it: the crop loses a growth stage, and goes when
+//!   carrot crop within 16 blocks and eats from it: the crop loses a growth stage, and goes when
 //!   none is left. `MoreCarrotTicks` is then 40, and falls by 0 to 2 a tick.
 
 use levitas_nbt::Compound;
@@ -47,7 +47,7 @@ const BITE_COOLDOWN: u32 = 20;
 /// Ticks a rabbit waits after eating a carrot before it wants another.
 const MORE_CARROT_TICKS: i32 = 40;
 /// How far a rabbit looks for a ripe carrot, and how often.
-const CARROT_SEARCH: i32 = 8;
+const CARROT_SEARCH: i32 = 16;
 const CARROT_SEARCH_EVERY: u64 = 40;
 /// How close it must get to eat.
 const EAT_REACH: f64 = 1.0;
@@ -282,7 +282,11 @@ fn raid_carrots(w: &mut World, id: i32, mob: &mut Mob) {
         with(crop, "age", &(age - 1).to_string())
     };
     w.set_block_updating(carrot, next);
-    w.level_event(super::falling::LEVEL_EVENT_BLOCK_BREAK, carrot, i32::from(crop));
+    w.level_event(
+        super::falling::LEVEL_EVENT_BLOCK_BREAK,
+        carrot,
+        i32::from(crop),
+    );
     let s = state(mob);
     s.more_carrot_ticks = MORE_CARROT_TICKS;
     s.carrot = None;
@@ -313,7 +317,9 @@ pub(super) fn damage_taken(
     if !is_killer(mob) || bypasses {
         return damage;
     }
-    let reduction = (KILLER_ARMOR / 5.0).max(KILLER_ARMOR - damage / 2.0).min(20.0);
+    let reduction = (KILLER_ARMOR / 5.0)
+        .max(KILLER_ARMOR - damage / 2.0)
+        .min(20.0);
     damage * (1.0 - reduction / 25.0)
 }
 
@@ -362,7 +368,6 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blocks::BlockInfo;
     use crate::connection::Profile;
 
     fn world_with_player() -> (World, i32) {
@@ -451,17 +456,24 @@ mod tests {
     #[test]
     fn rabbits_eat_ripe_carrots() {
         let (mut w, _) = world_with_player();
-        let carrots = BlockInfo::by_name("minecraft:carrots").unwrap().default_state;
+        let carrots = BlockInfo::by_name("minecraft:carrots")
+            .unwrap()
+            .default_state;
         let ripe = with(carrots, "age", "7");
         let pos = BlockPos::new(3, -60, 3);
-        w.set_block(BlockPos::new(3, -61, 3), BlockInfo::by_name("minecraft:farmland").unwrap().default_state);
+        w.set_block(
+            BlockPos::new(3, -61, 3),
+            BlockInfo::by_name("minecraft:farmland")
+                .unwrap()
+                .default_state,
+        );
         w.set_block(pos, ripe);
         let mut rabbit = Mob::new(MobKind::Rabbit, [3.5, -60.0, 3.5], &mut w.rng);
         rabbit.variant = BROWN;
         state(&mut rabbit).carrot = Some(pos);
         tick(&mut w, 1, &mut rabbit);
         assert_eq!(prop(w.block(pos), "age"), Some("6"));
-        assert_eq!(read_state(&rabbit).more_carrot_ticks > 0, true);
+        assert!(read_state(&rabbit).more_carrot_ticks > 0);
         // Not again until the ticks run out, and never an unripe crop.
         state(&mut rabbit).carrot = Some(pos);
         tick(&mut w, 1, &mut rabbit);

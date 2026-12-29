@@ -10,6 +10,8 @@
 //!   shape's pattern in the next, then base colour and pattern colour. Nine schools in
 //!   ten are one of the 22 common kinds, the rest any shape, pattern and colours; fish
 //!   of one school look alike.
+//! - Salmon come small, medium or large (weights 30, 50 and 15), half, one and one and a
+//!   half times the medium size; saved as vanilla's `type`.
 //! - A pufferfish puffs up when a survival player, an axolotl, a drowned or a mob that
 //!   does not swim comes within 2 blocks: half puffed first, fully puffed if the threat
 //!   stays, and it lets the air out slowly once it is gone. Touching a puffed one stings:
@@ -19,7 +21,7 @@
 //!   glow squid also goes dark for 5 seconds.
 //! - A water bucket keeps the mob's health (and age, for axolotls and tadpoles) in its
 //!   `minecraft:bucket_entity_data`, its name as the bucket's name, and its looks
-//!   (`axolotl/variant`, `tropical_fish/pattern`, `.../base_color`, `.../pattern_color`);
+//!   (`axolotl/variant`, `salmon/size`, `tropical_fish/pattern`, `.../base_color`, `.../pattern_color`);
 //!   emptying the bucket lets that mob out again.
 
 use levitas_nbt::Compound;
@@ -32,18 +34,33 @@ use crate::buckets;
 use crate::rules::Difficulty;
 
 // Fish fields start at 16 (Mob ends at 15): whether it came from a bucket, then the
-// pufferfish's puff state or the tropical fish's variant. Squid are Ageable Mobs, so a
+// pufferfish's puff state, the salmon's size or the tropical fish's variant. Squid are Ageable Mobs, so a
 // glow squid's dark ticks come at 18.
 const DATA_PUFF_STATE: u8 = 17;
 const DATA_TROPICAL_VARIANT: u8 = 17;
+const DATA_SALMON_SIZE: u8 = 17;
 const DATA_DARK_TICKS: u8 = 18;
 const SERIALIZER_VARINT: i32 = 1;
 
 /// The 22 common tropical fish (clownfish, triggerfish, ... red lipped blenny).
 const COMMON_TROPICAL: [i32; 22] = [
     65536, 459008, 917504, 918273, 918529, 16778497, 50660352, 50726144, 67108865, 67110144,
-    67371009, 67699456, 67764993, 101253888, 117441025, 117441793, 117506305, 117899265,
-    118161664, 185008129, 234882305, 235340288,
+    67371009, 67699456, 67764993, 101253888, 117441025, 117441793, 117506305, 117899265, 118161664,
+    185008129, 234882305, 235340288,
+];
+
+/// A medium salmon, in `buckets::SALMON_SIZES`.
+const MEDIUM: u8 = 1;
+
+/// Tags a bucket keeps besides health and age, for every mob that fits in one; the last
+/// for axolotls and tadpoles only. Levitas keeps them as they were saved.
+const BUCKET_FLAGS: [&str; 6] = [
+    "NoAI",
+    "Silent",
+    "NoGravity",
+    "Glowing",
+    "Invulnerable",
+    "AgeLocked",
 ];
 
 /// How close a threat comes before a pufferfish puffs up.
@@ -71,11 +88,13 @@ const SALMON_STRAY: u32 = 2400;
 /// A fish's or squid's own state, kept in `Mob::kin`.
 #[derive(Clone, Copy, Default)]
 struct Water {
-    /// Its look is settled (a tropical fish from a spawn egg or command rolls one on its
+    /// Its look is settled (a tropical fish or salmon from a spawn egg or command rolls one on its
     /// first turn).
     settled: bool,
     /// A tropical fish's packed variant.
     pattern: i32,
+    /// A salmon's size, in `buckets::SALMON_SIZES` (medium until it is rolled).
+    salmon: Option<u8>,
     /// A pufferfish's puff state (0 to 2), how long the threat has been there or gone,
     /// and ticks until it can sting again.
     puff: u8,
@@ -162,6 +181,34 @@ fn pack(pattern: &str, base: &str, color: &str) -> Option<i32> {
     Some((index / 6) | ((index % 6) << 8) | (base << 16) | (color << 24))
 }
 
+/// A new salmon's size.
+fn roll_salmon(rng: &mut Rng) -> u8 {
+    match rng.below(95) {
+        0..=29 => 0,
+        30..=79 => MEDIUM,
+        _ => 2,
+    }
+}
+
+/// The size of a salmon or pufferfish, which depends on its state (`None` for others).
+pub fn size(mob: &Mob) -> Option<(f64, f64)> {
+    let scale = match mob.kind {
+        MobKind::Salmon => match read_state(mob).salmon.unwrap_or(MEDIUM) {
+            0 => 0.5,
+            1 => 1.0,
+            _ => 1.5,
+        },
+        MobKind::Pufferfish => match read_state(mob).puff {
+            0 => 0.5,
+            1 => 0.7,
+            _ => 1.0,
+        },
+        _ => return None,
+    };
+    let (width, height) = mob.kind.size();
+    Some((width * scale, height * scale))
+}
+
 fn data(id: i32, index: u8, value: i32) -> Writer {
     Writer::packet(clientbound::SET_ENTITY_DATA)
         .varint(id)
@@ -185,6 +232,9 @@ fn settle(w: &mut World, mob: &mut Mob) {
             None => roll_pattern(&mut w.rng),
         };
         state(mob).pattern = pattern;
+    }
+    if mob.kind == MobKind::Salmon {
+        state(mob).salmon = Some(roll_salmon(&mut w.rng));
     }
     state(mob).settled = true;
 }
@@ -229,8 +279,7 @@ fn puff(w: &mut World, id: i32, mob: &mut Mob) {
         .values()
         .any(|p| p.alive && p.survival() && distance(p.pos, mob.pos) <= reach);
     let threat = player_near
-        || w
-            .mobs
+        || w.mobs
             .values()
             .any(|m| m.alive() && threatens(m.kind) && distance(m.pos, mob.pos) <= reach);
     let s = state(mob);
@@ -275,8 +324,7 @@ fn puff(w: &mut World, id: i32, mob: &mut Mob) {
 
 /// A puffed pufferfish stings what touches it. Returns whether it stung anything.
 fn sting(w: &mut World, mob: &Mob, puff: u8) -> bool {
-    // Half puffed it is 0.49 blocks wide, fully puffed 0.7.
-    let half = if puff == 1 { 0.245 } else { 0.35 };
+    let half = mob.size().0 / 2.0;
     let touches = |pos: [f64; 3], width: f64, height: f64| {
         (pos[0] - mob.pos[0]).abs() < half + width / 2.0
             && (pos[2] - mob.pos[2]).abs() < half + width / 2.0
@@ -329,7 +377,13 @@ fn sting(w: &mut World, mob: &Mob, puff: u8) -> bool {
         stung = true;
     }
     if stung {
-        w.play_sound_at("minecraft:entity.puffer_fish.sting", mob.pos, 1.0, 1.0, None);
+        w.play_sound_at(
+            "minecraft:entity.puffer_fish.sting",
+            mob.pos,
+            1.0,
+            1.0,
+            None,
+        );
     }
     stung
 }
@@ -364,7 +418,8 @@ fn school(w: &mut World, id: i32, mob: &mut Mob, max: usize) {
         return;
     }
     // A fish others follow leads, and does not join another school.
-    let followers = |w: &World, lead: i32| w.mobs.values().filter(|m| m.leader == Some(lead)).count();
+    let followers =
+        |w: &World, lead: i32| w.mobs.values().filter(|m| m.leader == Some(lead)).count();
     if followers(w, id) > 0 {
         return;
     }
@@ -450,6 +505,11 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     let s = read_state(mob);
     match mob.kind {
         MobKind::TropicalFish if s.settled => vec![data(id, DATA_TROPICAL_VARIANT, s.pattern)],
+        MobKind::Salmon if s.settled => vec![data(
+            id,
+            DATA_SALMON_SIZE,
+            i32::from(s.salmon.unwrap_or(MEDIUM)),
+        )],
         MobKind::Pufferfish if s.puff > 0 => vec![data(id, DATA_PUFF_STATE, i32::from(s.puff))],
         MobKind::GlowSquid if s.dark > 0 => vec![data(id, DATA_DARK_TICKS, s.dark)],
         _ => Vec::new(),
@@ -460,6 +520,10 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
     let s = read_state(mob);
     match mob.kind {
         MobKind::TropicalFish if s.settled => nbt.insert("Variant", s.pattern),
+        MobKind::Salmon => {
+            let size = usize::from(s.salmon.unwrap_or(MEDIUM));
+            nbt.insert("type", buckets::SALMON_SIZES[size.min(2)]);
+        }
         MobKind::Pufferfish => nbt.insert("PuffState", i32::from(s.puff)),
         MobKind::GlowSquid => nbt.insert("DarkTicksRemaining", s.dark.max(0)),
         _ => {}
@@ -467,14 +531,29 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
 }
 
 pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
+    let kind = mob.kind;
     let s = state(mob);
     s.settled = true;
-    match mob.kind {
+    match kind {
+        // Those saved before sizes were kept are medium.
+        MobKind::Salmon => s.salmon = Some(nbt.str("type").and_then(salmon_id).unwrap_or(MEDIUM)),
         MobKind::TropicalFish => s.pattern = nbt.int("Variant").unwrap_or(0) as i32,
         MobKind::Pufferfish => s.puff = nbt.int("PuffState").unwrap_or(0).clamp(0, 2) as u8,
         MobKind::GlowSquid => s.dark = nbt.int("DarkTicksRemaining").unwrap_or(0).max(0) as i32,
         _ => {}
     }
+}
+
+fn salmon_id(name: &str) -> Option<u8> {
+    buckets::SALMON_SIZES
+        .iter()
+        .position(|&n| n == name)
+        .map(|i| i as u8)
+}
+
+/// Whether a bucket keeps `flag` for this kind of mob.
+fn keeps_flag(kind: MobKind, flag: &str) -> bool {
+    flag != "AgeLocked" || matches!(kind, MobKind::Axolotl | MobKind::Tadpole)
 }
 
 /// The components a bucket keeps of the mob scooped into it.
@@ -486,6 +565,13 @@ pub fn bucket_components(mob: &Mob) -> Compound {
         MobKind::Tadpole => data.insert("Age", (mob.age + 24_000).max(0)),
         _ => {}
     }
+    if let Some(kept) = &mob.kept {
+        for flag in BUCKET_FLAGS {
+            if let Some(tag) = kept.get(flag).filter(|_| keeps_flag(mob.kind, flag)) {
+                data.insert(flag, tag.clone());
+            }
+        }
+    }
     let mut c = Compound::new().with(buckets::ENTITY_DATA, data);
     match mob.kind {
         MobKind::Axolotl => {
@@ -494,6 +580,10 @@ pub fn bucket_components(mob: &Mob) -> Compound {
                 .copied()
                 .unwrap_or("lucy");
             c.insert(buckets::AXOLOTL_VARIANT, name);
+        }
+        MobKind::Salmon => {
+            let size = usize::from(read_state(mob).salmon.unwrap_or(MEDIUM));
+            c.insert(buckets::SALMON_SIZE, buckets::SALMON_SIZES[size.min(2)]);
         }
         MobKind::TropicalFish if read_state(mob).settled => {
             let (pattern, base, color) = unpack(read_state(mob).pattern);
@@ -519,8 +609,25 @@ pub fn from_bucket(mob: &mut Mob, c: &Compound) {
                 _ => {}
             }
         }
+        let mut flags = Compound::new();
+        for flag in BUCKET_FLAGS {
+            if let Some(tag) = data.get(flag).filter(|_| keeps_flag(mob.kind, flag)) {
+                flags.insert(flag, tag.clone());
+            }
+        }
+        if !flags.is_empty() {
+            mob.kept = Some(Box::new(flags));
+        }
     }
     match mob.kind {
+        // A bucket without a size (from the creative inventory) holds a random one.
+        MobKind::Salmon => {
+            if let Some(size) = c.str(buckets::SALMON_SIZE).and_then(salmon_id) {
+                let s = state(mob);
+                s.salmon = Some(size);
+                s.settled = true;
+            }
+        }
         MobKind::Axolotl => {
             if let Some(i) = c.str(buckets::AXOLOTL_VARIANT).and_then(|v| {
                 let v = v.strip_prefix("minecraft:").unwrap_or(v);
@@ -642,12 +749,18 @@ mod tests {
         let (mut w, _) = world_with_player();
         pool(&mut w, BlockPos::new(0, -60, 0), BlockPos::new(15, -57, 15));
         let leader = next_entity_id();
-        w.mobs
-            .insert(leader, Mob::new(MobKind::Cod, [8.5, -59.0, 8.5], &mut w.rng));
+        w.mobs.insert(
+            leader,
+            Mob::new(MobKind::Cod, [8.5, -59.0, 8.5], &mut w.rng),
+        );
         let mut joined = 0;
         for i in 0..12 {
             let id = next_entity_id();
-            let mut cod = Mob::new(MobKind::Cod, [6.5 + f64::from(i % 4), -59.0, 6.5], &mut w.rng);
+            let mut cod = Mob::new(
+                MobKind::Cod,
+                [6.5 + f64::from(i % 4), -59.0, 6.5],
+                &mut w.rng,
+            );
             for t in 0..SCHOOL_SEARCH_EVERY {
                 w.tick = t;
                 tick(&mut w, id, &mut cod);
@@ -671,6 +784,32 @@ mod tests {
             .values()
             .filter_map(|m| m.leader)
             .all(|l| w.mobs[&l].leader.is_none()));
+    }
+
+    #[test]
+    fn salmon_come_in_three_sizes() {
+        let (mut w, _) = world_with_player();
+        let mut counts = [0u32; 3];
+        for _ in 0..950 {
+            let mut salmon = Mob::new(MobKind::Salmon, [3.5, -60.0, 3.5], &mut w.rng);
+            assert_eq!(
+                salmon.size(),
+                MobKind::Salmon.size(),
+                "medium until settled"
+            );
+            spawned(&mut w, &mut salmon, "minecraft:river");
+            let size = read_state(&salmon).salmon.unwrap();
+            counts[usize::from(size)] += 1;
+            let mut nbt = Compound::new();
+            write_nbt(&salmon, &mut nbt);
+            let mut back = Mob::new(MobKind::Salmon, [3.5, -60.0, 3.5], &mut w.rng);
+            read_nbt(&mut back, &nbt);
+            assert_eq!(back.size(), salmon.size());
+        }
+        assert!(
+            counts[1] > counts[0] && counts[0] > counts[2] && counts[2] > 50,
+            "{counts:?}"
+        );
     }
 
     #[test]
@@ -708,10 +847,24 @@ mod tests {
         from_bucket(&mut back, &c);
         assert_eq!(read_state(&back).pattern, 918529);
 
+        let mut salmon = Mob::new(MobKind::Salmon, [3.5, -60.0, 3.5], &mut w.rng);
+        state(&mut salmon).salmon = Some(2);
+        salmon.kept = Some(Box::new(Compound::new().with("Silent", true).with("X", 1)));
+        let c = bucket_components(&salmon);
+        assert_eq!(c.str(buckets::SALMON_SIZE), Some("large"));
+        let mut back = Mob::new(MobKind::Salmon, [3.5, -60.0, 3.5], &mut w.rng);
+        from_bucket(&mut back, &c);
+        assert_eq!(read_state(&back).salmon, Some(2));
+        let nbt = back.kept.as_ref().expect("flags kept");
+        assert!(nbt.get("Silent").is_some() && nbt.get("X").is_none());
+
         let mut tadpole = Mob::new(MobKind::Tadpole, [3.5, -60.0, 3.5], &mut w.rng);
         tadpole.age = -4000;
         let c = bucket_components(&tadpole);
-        assert_eq!(c.compound(buckets::ENTITY_DATA).unwrap().int("Age"), Some(20_000));
+        assert_eq!(
+            c.compound(buckets::ENTITY_DATA).unwrap().int("Age"),
+            Some(20_000)
+        );
         let mut back = Mob::new(MobKind::Tadpole, [3.5, -60.0, 3.5], &mut w.rng);
         from_bucket(&mut back, &c);
         assert_eq!(back.age, -4000);

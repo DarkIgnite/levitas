@@ -1248,7 +1248,7 @@ pub struct Mob {
     pub panic_ticks: u32,
     /// What it was loaded from, so that tags Levitas does not handle (a horse's saddle,
     /// a fox's trusted players) are saved back.
-    kept: Option<Box<Compound>>,
+    pub(super) kept: Option<Box<Compound>>,
     /// Horses and their kin: saddle, temper, rider and the stats they were born with.
     pub horse: Option<Box<super::horses::Horse>>,
     /// Piglins: the gold they admire, and for how many more ticks.
@@ -1409,7 +1409,7 @@ impl Mob {
 
     /// Hitbox width and height: babies are half size, magma cubes grow with theirs.
     pub fn size(&self) -> (f64, f64) {
-        let (width, height) = self.kind.size();
+        let (width, height) = super::fish::size(self).unwrap_or_else(|| self.kind.size());
         if self.kind.family() == MobKind::MagmaCube {
             let s = f64::from(self.slime_size);
             return (width * s, height * s);

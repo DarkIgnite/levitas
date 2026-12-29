@@ -35,7 +35,7 @@ impl ThrownKind {
         match name {
             "minecraft:ender_pearl" => Some(ThrownKind::EnderPearl),
             "minecraft:snowball" => Some(ThrownKind::Snowball),
-            "minecraft:egg" => Some(ThrownKind::Egg),
+            "minecraft:egg" | "minecraft:brown_egg" | "minecraft:blue_egg" => Some(ThrownKind::Egg),
             "minecraft:splash_potion" => Some(ThrownKind::SplashPotion),
             "minecraft:lingering_potion" => Some(ThrownKind::LingeringPotion),
             _ => None,
@@ -359,6 +359,7 @@ impl World {
                 for _ in 0..chicks {
                     let mut chick = Mob::new(MobKind::Chicken, t.pos, &mut self.rng);
                     chick.age = -24_000;
+                    chick.variant = super::farm_animals::hatched_from(t.stack.item);
                     self.mobs.insert(next_entity_id(), chick);
                 }
             }

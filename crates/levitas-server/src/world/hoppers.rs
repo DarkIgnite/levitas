@@ -345,6 +345,16 @@ impl World {
                 self.set_block_updating(front, fluid);
                 Some(Some("minecraft:bucket"))
             }
+            // A bucket of mob lets its mob out too; in the Nether, the mob alone.
+            _ if replaceable && super::critters::mob_in_bucket(name).is_some() => {
+                if self.dimension.ultrawarm() {
+                    self.play_sound("minecraft:block.fire.extinguish", front, None);
+                } else {
+                    self.set_block_updating(front, block::WATER);
+                }
+                self.release_from_bucket(stack, front);
+                Some(Some("minecraft:bucket"))
+            }
             "minecraft:bucket" => {
                 let filled = match blocks::name(front_state) {
                     "minecraft:water" if prop(front_state, "level") == Some("0") => {
@@ -604,5 +614,17 @@ mod tests {
         );
         let left = w.block_entities.get_mut(&dispenser).unwrap().stacks_mut()[0];
         assert_eq!(ItemInfo::get(left.item).unwrap().name, "minecraft:bucket");
+
+        // A bucket of cod lets its cod out with the water.
+        w.set_block(BlockPos::new(2, y, 5), block::AIR);
+        let bucket = ItemInfo::id_of("minecraft:cod_bucket").unwrap();
+        w.block_entities.get_mut(&dispenser).unwrap().stacks_mut()[0] = Stack::new(bucket, 1);
+        let facing = w.block(dispenser);
+        w.dispense(dispenser, facing);
+        assert_eq!(
+            crate::blocks::name(w.block(BlockPos::new(2, y, 5))),
+            "minecraft:water"
+        );
+        assert!(w.mobs.values().any(|m| m.kind == super::mobs::MobKind::Cod));
     }
 }

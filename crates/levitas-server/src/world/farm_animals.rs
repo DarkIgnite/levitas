@@ -9,7 +9,9 @@
 //!   from a spawn egg or command (or a chicken under a jockey) takes the biome it is in
 //!   on its first turn. A baby takes the variant of one of its parents, whatever the
 //!   biome it is bred in.
-//! - Warm chickens lay brown eggs and cold chickens blue ones.
+//! - Warm chickens lay brown eggs and cold chickens blue ones, and chicks hatched from a
+//!   thrown egg are of the variant that lays it.
+//! - A wolf pup has the coat of one of its parents.
 //! - Each of these and wolves gets a random sound variant when it spawns (cows: classic
 //!   or moody; pigs: big, classic or mini; chickens: classic or picky; wolves: angry,
 //!   big, classic, cute, grumpy, puglin or sad, one in seven each), unrelated to its
@@ -76,7 +78,11 @@ fn id_in(registry: Option<&'static SyncedRegistry>, name: &str, default: &str) -
         .map_or(0, |i| i as u8)
 }
 
-fn name_in(registry: Option<&'static SyncedRegistry>, id: u8, default: &'static str) -> &'static str {
+fn name_in(
+    registry: Option<&'static SyncedRegistry>,
+    id: u8,
+    default: &'static str,
+) -> &'static str {
     registry
         .and_then(|r| r.entries.get(usize::from(id)).copied())
         .unwrap_or(default)
@@ -141,6 +147,16 @@ pub fn egg_of(mob: &Mob) -> &'static str {
     }
 }
 
+/// The variant of a chick hatched from an egg item, whatever biome it lands in.
+pub fn hatched_from(egg: i32) -> u8 {
+    let name = match ItemInfo::get(egg).map_or("", |i| i.name) {
+        "minecraft:brown_egg" => WARM,
+        "minecraft:blue_egg" => COLD,
+        _ => TEMPERATE,
+    };
+    variant_id(MobKind::Chicken, name)
+}
+
 /// The sound family (`minecraft:entity.<family>.hurt`) of a mob's sound variant.
 pub fn sound_family(mob: &Mob) -> &'static str {
     let baby = mob.age < 0;
@@ -193,7 +209,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
 
 /// A baby takes the variant of one of its parents.
 pub(super) fn baby_made(rng: &mut Rng, a: &Mob, b: &Mob, baby: &mut Mob) {
-    if has_variants(baby.kind) {
+    if has_variants(baby.kind) || baby.kind == MobKind::Wolf {
         let parent = if rng.below(2) == 0 { a } else { b };
         baby.variant = parent.variant;
     }
@@ -327,11 +343,7 @@ mod tests {
         let (mut w, _) = world_with_player();
         let mut chicken = Mob::new(MobKind::Chicken, [3.5, -60.0, 3.5], &mut w.rng);
         chicken.variant = variant_id(MobKind::Chicken, COLD);
-        chicken.sound_variant = id_in(
-            sound_registry(MobKind::Chicken),
-            "minecraft:picky",
-            CLASSIC,
-        );
+        chicken.sound_variant = id_in(sound_registry(MobKind::Chicken), "minecraft:picky", CLASSIC);
         let mut nbt = Compound::new();
         write_nbt(&chicken, &mut nbt);
         assert_eq!(nbt.str("variant"), Some(COLD));
@@ -341,6 +353,8 @@ mod tests {
         assert_eq!(back.variant, chicken.variant);
         assert_eq!(back.sound_variant, chicken.sound_variant);
         assert_eq!(egg_of(&back), "minecraft:blue_egg");
+        let egg = ItemInfo::id_of("minecraft:blue_egg").unwrap();
+        assert_eq!(hatched_from(egg), chicken.variant);
         assert_eq!(sound_family(&back), "chicken_picky");
         back.age = -100;
         assert_eq!(sound_family(&back), "baby_chicken");

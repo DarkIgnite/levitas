@@ -531,6 +531,8 @@ impl World {
                 if fluid == Fluid::Water && self.dimension.ultrawarm() {
                     let pos = offset(hit, face);
                     self.play_sound("minecraft:block.fire.extinguish", pos, None);
+                    // A mob in the bucket comes out all the same.
+                    self.release_from_bucket(stack, pos);
                     self.exchange_held(id, slot, "minecraft:bucket");
                     return true;
                 }
