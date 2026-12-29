@@ -10,7 +10,7 @@
 //!   it. When the owner wakes in the morning after sleeping at night, it brings a gift
 //!   seven times in ten: an item from the `gameplay/cat_morning_gift` loot table.
 //! - Creepers keep 6 blocks away from cats and ocelots unless already hissing, and
-//!   phantoms 16 blocks from cats; cats hiss at phantoms hunting nearby.
+//!   phantoms 16 blocks from cats, which hiss at one that was after a player.
 //! - Stray cats (and ocelots, `ocelots.rs`) come to a player holding raw cod or salmon,
 //!   but if that player moves or turns quickly within 6 blocks, or stops holding the
 //!   fish, they bolt and keep away for a few seconds.
@@ -33,9 +33,12 @@ const PERCH_SIT: u32 = 1200;
 pub(super) const PERCH_REST: u32 = 400;
 /// Close enough to a perch or bed to hop on.
 const HOP: f64 = 1.3;
-/// How far from its owner a cat leaves its perch, and how far it goes to their bed.
+/// How much higher or lower than its feet the block may be.
+const HOP_HEIGHT: f64 = 1.5;
+/// How far from its owner a cat leaves its perch, and how far it goes to their bed (the
+/// one distance the wiki gives for cats and beds).
 const OWNER_FAR: f64 = 12.0;
-const BED_RANGE: f64 = 16.0;
+const BED_RANGE: f64 = 10.0;
 /// Ticks it gets to reach the bed.
 const BED_WALK: u32 = 400;
 /// How likely a gift is in the morning, out of 10.
@@ -54,8 +57,8 @@ const WATCH_RANGE: f64 = 6.0;
 const STILL_MOVE: f64 = 0.1;
 const STILL_TURN: f32 = 5.0;
 const BOLT_TICKS: u32 = 100;
-/// A cat near a hunting phantom hisses one tick in this many.
-const HISS_CHANCE: u32 = 60;
+/// Ticks between two hisses of a cat at phantoms.
+const HISS_REST: u64 = 60;
 
 /// How high a cat sits on a block it perches on, or `None` if it would not.
 fn perch_height(state: u16) -> Option<f64> {
@@ -87,6 +90,12 @@ fn horizontal(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
 
+/// Whether a cat at `at` can hop onto the block at `pos`: right next to it, not on
+/// another floor.
+fn can_hop(at: [f64; 3], pos: BlockPos) -> bool {
+    horizontal(centre(pos), at) <= HOP && (f64::from(pos.y) - at[1]).abs() <= HOP_HEIGHT
+}
+
 /// Whether a player holds raw cod or salmon.
 fn holds_fish(p: &Player) -> bool {
     [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
@@ -106,7 +115,6 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
 /// A cat's own turn, before the shared one. Returns whether it is busy on (or on its
 /// way to) a bed or perch, which the shared following and hunting then leave be.
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
-    hiss_at_phantoms(w, mob);
     let Some(owner) = mob.owner else {
         wary(w, mob);
         return false;
@@ -123,22 +131,6 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         return true;
     }
     w.perch(id, mob, owner.map(|o| o.1))
-}
-
-/// Cats near a phantom that is after a player hiss at it now and then.
-fn hiss_at_phantoms(w: &mut World, mob: &Mob) {
-    if w.rng.below(HISS_CHANCE) != 0 {
-        return;
-    }
-    let near = w.mobs.values().any(|m| {
-        m.kind == MobKind::Phantom
-            && m.hunting.is_some()
-            && m.alive()
-            && distance3(m.pos, mob.pos) <= PHANTOM_KEEPS
-    });
-    if near {
-        w.play_sound_at("minecraft:entity.cat.hiss", mob.pos, 1.0, 1.0, None);
-    }
 }
 
 /// A stray cat or wary ocelot watches the player holding fish close by: moving or
@@ -190,10 +182,27 @@ pub(super) fn on_chest(w: &World, pos: BlockPos) -> bool {
     })
 }
 
+/// Lists the living cats, ocelots and wolves for `keeps_away`, once a tick.
+pub(super) fn list_scarers(w: &mut World) {
+    w.scarers.clear();
+    w.scarers.extend(
+        w.mobs
+            .iter()
+            .filter(|(_, m)| {
+                matches!(m.kind, MobKind::Cat | MobKind::Ocelot | MobKind::Wolf) && m.alive()
+            })
+            .map(|(&id, m)| (id, m.kind, m.pos)),
+    );
+}
+
 /// A creeper or phantom near a cat (or, for creepers, an ocelot) keeps away from it,
-/// and so does a skeleton of any kind near a wolf.
+/// and so does a skeleton of any kind near a wolf. A cat hisses at a phantom it drives
+/// off a player.
 /// Returns whether it did, which takes the place of its hunting this tick.
-pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
+pub(super) fn keeps_away(w: &mut World, mob: &mut Mob) -> bool {
+    if w.scarers.is_empty() {
+        return false;
+    }
     let range = match mob.kind {
         // One already hissing goes on.
         MobKind::Creeper if mob.fuse.is_none() => CREEPER_KEEPS,
@@ -202,21 +211,17 @@ pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
         _ => return false,
     };
     let scarer = w
-        .mobs
-        .values()
-        .filter(|m| {
-            m.alive()
-                && match m.kind {
-                    MobKind::Cat => !skeleton(mob.kind),
-                    MobKind::Ocelot => mob.kind == MobKind::Creeper,
-                    MobKind::Wolf => skeleton(mob.kind),
-                    _ => false,
-                }
+        .scarers
+        .iter()
+        .filter(|(_, kind, _)| match kind {
+            MobKind::Cat => !skeleton(mob.kind),
+            MobKind::Ocelot => mob.kind == MobKind::Creeper,
+            _ => skeleton(mob.kind),
         })
-        .map(|m| (m.pos, distance3(m.pos, mob.pos)))
-        .filter(|&(_, d)| d <= range)
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    let Some((cat, _)) = scarer else {
+        .map(|&(id, _, pos)| (id, pos, distance3(pos, mob.pos)))
+        .filter(|&(_, _, d)| d <= range)
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    let Some((cat_id, cat, _)) = scarer else {
         return false;
     };
     let d = [mob.pos[0] - cat[0], mob.pos[2] - cat[2]];
@@ -227,7 +232,9 @@ pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
         [d[0] / length, d[1] / length]
     };
     if mob.kind == MobKind::Phantom {
-        mob.hunting = None;
+        if mob.hunting.take().is_some() {
+            hiss(w, cat_id);
+        }
         mob.fly_goal = Some([
             mob.pos[0] + away[0] * range,
             mob.pos[1] + 4.0,
@@ -238,6 +245,21 @@ pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
         mob.target = Some(([mob.pos[0] + away[0] * 8.0, mob.pos[2] + away[1] * 8.0], 20));
     }
     true
+}
+
+/// A cat hisses, unless it just did.
+fn hiss(w: &mut World, cat: i32) {
+    let now = w.tick;
+    let Some(mob) = w.mobs.get_mut(&cat) else {
+        return;
+    };
+    let st = pet_mut(mob);
+    if now < st.hiss_after {
+        return;
+    }
+    st.hiss_after = now + HISS_REST;
+    let (pos, pitch) = (mob.pos, if mob.age < 0 { 1.5 } else { 1.0 });
+    w.play_sound_at("minecraft:entity.cat.hiss", pos, 1.0, pitch, None);
 }
 
 impl World {
@@ -280,14 +302,16 @@ impl World {
             return false;
         };
         let foot = blocks::other_part(self.block(head), head).unwrap_or(head);
-        if horizontal(centre(foot), mob.pos) > BED_RANGE {
+        if distance3(centre(foot), mob.pos) > BED_RANGE {
             pet_mut(mob).lie_goal = None;
             return false;
         }
         let at = mob.pos;
-        // One cat to a bed.
+        // One cat to a bed; one that never got there (no ticks left) does not keep it.
         let taken = self.mobs.values().any(|m| {
-            pet(m).is_some_and(|p| p.lying == Some(head) || p.lie_goal.is_some_and(|g| g.0 == head))
+            pet(m).is_some_and(|p| {
+                p.lying == Some(head) || p.lie_goal.is_some_and(|g| g.0 == head && g.1 > 0)
+            })
         });
         let st = pet_mut(mob);
         let ticks = match st.lie_goal {
@@ -301,7 +325,7 @@ impl World {
         st.perch = None;
         st.perch_goal = None;
         let spot = centre(foot);
-        if horizontal(spot, at) <= HOP {
+        if can_hop(at, foot) {
             st.lie_goal = None;
             st.lying = Some(head);
             let time = self.day_time.rem_euclid(super::time::DAY_TICKS);
@@ -313,7 +337,7 @@ impl World {
             self.send_to_viewers(mob, bool_data(id, DATA_LYING, true));
         } else {
             st.lie_goal = Some((head, ticks - 1));
-            mob.target = Some(([spot[0], spot[2]], 20));
+            self.pet_walk(mob, BlockPos::new(foot.x, foot.y + 1, foot.z));
         }
         true
     }
@@ -365,7 +389,7 @@ impl World {
                 return false;
             };
             let spot = centre(pos);
-            if horizontal(spot, at) <= HOP {
+            if can_hop(at, pos) {
                 st.perch_goal = None;
                 st.perch = Some(pos);
                 st.perch_ticks = PERCH_SIT + self.rng.below(PERCH_SIT);
@@ -376,7 +400,7 @@ impl World {
                 self.send_to_viewers(mob, wolf_data(mob, id));
             } else {
                 st.perch_goal = Some((pos, ticks - 1));
-                mob.target = Some(([spot[0], spot[2]], 20));
+                self.pet_walk(mob, BlockPos::new(pos.x, pos.y + 1, pos.z));
             }
             return true;
         }
@@ -572,23 +596,80 @@ mod tests {
     }
 
     #[test]
+    fn a_cat_on_another_floor_is_not_pulled_onto_the_bed() {
+        let mut w = world();
+        let head = BlockPos::new(12, -56, 8);
+        let foot = BlockPos::new(11, -56, 8);
+        let bed = |part: &str| {
+            let s = state("minecraft:red_bed");
+            blocks::with(blocks::with(s, "facing", "east"), "part", part)
+        };
+        for x in 8..15 {
+            for z in 5..12 {
+                w.set_block(BlockPos::new(x, -57, z), block::STONE);
+            }
+        }
+        w.set_block(head, bed("head"));
+        w.set_block(foot, bed("foot"));
+        w.day_time = 13_000;
+        w.players.get_mut(&OWNER).unwrap().sleeping = Some(head);
+        // Right below the bed, a storey down.
+        let id = cat(&mut w, [11.5, -60.0, 8.5], true);
+        for _ in 0..(BED_WALK + 50) {
+            turn(&mut w, id);
+            assert_eq!(w.mobs[&id].pos[1], -60.0);
+        }
+        assert_eq!(pet(&w.mobs[&id]).unwrap().lying, None);
+        // It gave the bed up, so another cat may have it.
+        let other = cat(&mut w, [9.5, -56.0, 8.5], true);
+        for _ in 0..20 {
+            turn(&mut w, other);
+        }
+        assert_eq!(pet(&w.mobs[&other]).unwrap().lying, Some(head));
+    }
+
+    #[test]
+    fn a_scared_or_tempted_stray_cat_drops_its_prey() {
+        let mut w = world();
+        let id = cat(&mut w, [16.5, -60.0, 8.5], false);
+        let rabbit = next_entity_id();
+        let r = Mob::new(MobKind::Rabbit, [18.5, -60.0, 8.5], &mut w.rng);
+        w.mobs.insert(rabbit, r);
+        let m = w.mobs.get_mut(&id).unwrap();
+        m.prey = Some(rabbit);
+        m.panic = 20;
+        turn(&mut w, id);
+        assert_eq!(w.mobs[&id].prey, None);
+        let cod = ItemInfo::id_of("minecraft:cod").unwrap();
+        w.players.get_mut(&OWNER).unwrap().inventory.slots[36] = Stack::new(cod, 1);
+        let m = w.mobs.get_mut(&id).unwrap();
+        m.prey = Some(rabbit);
+        m.panic = 0;
+        turn(&mut w, id);
+        assert_eq!(w.mobs[&id].prey, None);
+    }
+
+    #[test]
     fn creepers_and_phantoms_keep_away_from_cats() {
         let mut w = world();
-        cat(&mut w, [8.5, -60.0, 8.5], false);
+        let id = cat(&mut w, [8.5, -60.0, 8.5], false);
+        list_scarers(&mut w);
         let mut creeper = Mob::new(MobKind::Creeper, [11.5, -60.0, 8.5], &mut w.rng);
-        assert!(keeps_away(&w, &mut creeper));
+        assert!(keeps_away(&mut w, &mut creeper));
         let (t, _) = creeper.target.unwrap();
         assert!(t[0] > 11.5, "runs away from the cat");
         // Hissing already, it goes on.
         creeper.fuse = Some(3);
-        assert!(!keeps_away(&w, &mut creeper));
+        assert!(!keeps_away(&mut w, &mut creeper));
         let mut far = Mob::new(MobKind::Creeper, [20.5, -60.0, 8.5], &mut w.rng);
-        assert!(!keeps_away(&w, &mut far));
+        assert!(!keeps_away(&mut w, &mut far));
         let mut phantom = Mob::new(MobKind::Phantom, [8.5, -50.0, 18.5], &mut w.rng);
         phantom.hunting = Some(OWNER);
-        assert!(keeps_away(&w, &mut phantom));
+        assert!(keeps_away(&mut w, &mut phantom));
         assert_eq!(phantom.hunting, None);
         assert!(phantom.fly_goal.unwrap()[2] > 18.5);
+        // The cat hissed at it, and will not again at once.
+        assert_eq!(pet(&w.mobs[&id]).unwrap().hiss_after, w.tick + HISS_REST);
     }
 
     #[test]

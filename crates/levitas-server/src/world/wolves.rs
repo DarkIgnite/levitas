@@ -54,6 +54,22 @@ pub(super) struct Pet {
     /// Stray cats and wary ocelots: the player holding fish near them, where they
     /// stood and which way they looked (yaw and pitch) last tick.
     pub watched: Option<(i32, [f64; 3], [f32; 2])>,
+    /// Cats: the world tick before which they do not hiss again.
+    pub hiss_after: u64,
+    /// The last path search (`pet_walk`): ticks before the next, where it was for, and
+    /// whether a way there was found.
+    path_wait: u32,
+    path_goal: Option<BlockPos>,
+    path_reaches: bool,
+    /// The prey being chased, the closest it was, and ticks spent getting no closer
+    /// with no way to it.
+    chased: Option<i32>,
+    closest: f64,
+    stuck: u32,
+    /// Prey given up, not picked again until this world tick; and the tick before
+    /// which no prey is looked for at all.
+    given_up: Option<(i32, u64)>,
+    hunt_after: u64,
     /// Stray cats and ocelots: ticks lived since loaded, before which they never leave.
     lived: u32,
 }
@@ -121,6 +137,17 @@ const ATTACK_TICKS: u32 = 20;
 /// Ticks of anger at a player who hit a wild wolf: 20 to 39 seconds.
 const ANGER_MIN: u32 = 400;
 const ANGER_SPREAD: u32 = 400;
+/// The end of anger sent for wolves and bees that are angry. The field holds the game
+/// tick anger ends at (since 1.21.11), but how long it lasts is the server's business (a
+/// hunt has no set end), so this is a time that never comes; -1 follows once it is calm.
+pub(super) const ANGRY_UNTIL_TOLD: i64 = i64::MAX / 2;
+/// Ticks between two path searches of one of these mobs.
+const SEARCH_EVERY: u32 = 10;
+/// Ticks without getting closer to prey there is no way to before giving it up; ticks
+/// before hunting again, and before going after that same prey again.
+const STUCK_TICKS: u32 = 100;
+const HUNT_REST: u64 = 200;
+const GIVEN_UP_TICKS: u64 = 600;
 /// How far the pack joins in, how far a hunt goes on, and how far an owner can be before
 /// the wolf comes to them or jumps to them.
 const PACK_RANGE: f64 = 16.0;
@@ -212,11 +239,9 @@ pub fn wolf_data(mob: &Mob, id: i32) -> Writer {
         .varint(i32::from(mob.collar))
         .u8(DATA_ANGER)
         .varint(SERIALIZER_VARLONG)
-        .varlong(if mob.anger > 0 {
-            i64::from(mob.anger)
-        } else if mob.prey.is_some() {
+        .varlong(if mob.anger > 0 || mob.prey.is_some() {
             // Hunting, it looks angry too.
-            i64::from(ANGER_MIN)
+            ANGRY_UNTIL_TOLD
         } else {
             -1
         })
@@ -536,6 +561,14 @@ impl World {
             mob.path.clear();
             return;
         }
+        // A stray cat's fright, and fish in a player's hand, come before hunting.
+        if mob.kind == MobKind::Cat
+            && mob.owner.is_none()
+            && (mob.panic > 0 || self.tempting_player(mob).is_some())
+        {
+            mob.prey = None;
+            return;
+        }
         let owner_pos = mob.owner.and_then(|uuid| {
             self.players
                 .values()
@@ -568,13 +601,70 @@ impl World {
                         (owner[1] + 0.01).floor() as i32,
                         owner[2].floor() as i32,
                     );
-                    self.follow_path(mob, goal);
+                    self.pet_walk(mob, goal);
                 }
             }
             return;
         };
         let player = hunted.and(mob.hunting);
         self.chase(id, mob, target, player);
+    }
+
+    /// Walks towards `goal` as `follow_path` does, but searches for a way only every so
+    /// often, so that a goal it cannot reach does not cost a full search every tick.
+    pub(super) fn pet_walk(&mut self, mob: &mut Mob, goal: BlockPos) {
+        if mob.leash_pull {
+            return; // its stretched lead steers it (`leads.rs`)
+        }
+        let feet = super::pathfinding::mob_feet(mob);
+        let st = pet_mut(mob);
+        st.path_wait = st.path_wait.saturating_sub(1);
+        let ready = st.path_wait == 0;
+        let moved = st
+            .path_goal
+            .is_none_or(|g| (g.x - goal.x).abs() + (g.y - goal.y).abs() + (g.z - goal.z).abs() > 2);
+        let search = ready && (moved || mob.path.is_empty() || mob.path_ticks <= 1);
+        if !search {
+            // Keeps `steer_along` from searching of its own accord.
+            mob.path_ticks = mob.path_ticks.max(2);
+        }
+        self.steer_along(mob, goal, search);
+        if search {
+            let reaches = feet == goal || mob.path.last() == Some(&goal);
+            let st = pet_mut(mob);
+            st.path_wait = SEARCH_EVERY;
+            st.path_goal = Some(goal);
+            st.path_reaches = reaches;
+        }
+    }
+
+    /// Keeps track of whether a chase gets anywhere; prey with no way to it is given up
+    /// after a while. Returns whether it was.
+    fn gives_up(&mut self, mob: &mut Mob, prey: i32, target: [f64; 3]) -> bool {
+        let gap = distance(target, mob.pos) + (target[1] - mob.pos[1]).abs();
+        let now = self.tick;
+        let st = pet_mut(mob);
+        if st.chased != Some(prey) {
+            st.chased = Some(prey);
+            st.closest = gap;
+            st.stuck = 0;
+        }
+        if st.path_reaches || gap <= REACH || gap < st.closest - 0.5 {
+            st.closest = st.closest.min(gap);
+            st.stuck = 0;
+            return false;
+        }
+        st.stuck += 1;
+        if st.stuck < STUCK_TICKS {
+            return false;
+        }
+        st.chased = None;
+        st.given_up = Some((prey, now + GIVEN_UP_TICKS));
+        st.hunt_after = now + HUNT_REST;
+        mob.prey = None;
+        mob.target = None;
+        mob.path.clear();
+        true
     }
 
     /// Runs at `target` (the player `player`, or else its prey) and bites when close.
@@ -585,7 +675,12 @@ impl World {
             (target[1] + 0.01).floor() as i32,
             target[2].floor() as i32,
         );
-        self.follow_path(mob, goal);
+        self.pet_walk(mob, goal);
+        if let (None, Some(prey)) = (player, mob.prey) {
+            if self.gives_up(mob, prey, target) {
+                return;
+            }
+        }
         let close = distance(target, mob.pos) <= REACH && (target[1] - mob.pos[1]).abs() < 2.0;
         if !close || mob.attack_cooldown > 0 {
             return;
@@ -706,7 +801,13 @@ impl World {
         if !prey_valid {
             mob.prey = None;
         }
+        let now = self.tick;
+        let (rested, given_up) = pet(mob).map_or((true, None), |p| {
+            let shunned = p.given_up.filter(|g| now < g.1).map(|g| g.0);
+            (now >= p.hunt_after, shunned)
+        });
         if mob.prey.is_none()
+            && rested
             && mob.hunting.is_none()
             && mob.age >= 0
             && self.rng.below(PREY_CHANCE) == 0
@@ -714,7 +815,7 @@ impl World {
             mob.prey = self
                 .mobs
                 .iter()
-                .filter(|(&i, m)| i != id && m.alive() && hunts(mob, m))
+                .filter(|(&i, m)| i != id && Some(i) != given_up && m.alive() && hunts(mob, m))
                 .map(|(&i, m)| {
                     let dy = (m.pos[1] - mob.pos[1]).abs();
                     (i, distance(m.pos, mob.pos), dy)
@@ -1266,8 +1367,84 @@ mod tests {
         assert_eq!(w.mobs[&id].prey, Some(stray));
         // The stray runs from it.
         let mut s = w.mobs.remove(&stray).unwrap();
-        assert!(super::super::cats::keeps_away(&w, &mut s));
+        super::super::cats::list_scarers(&mut w);
+        assert!(super::super::cats::keeps_away(&mut w, &mut s));
         assert!(s.target.unwrap().0[0] > 14.5);
+    }
+
+    #[test]
+    fn a_wolf_gives_up_penned_sheep_and_searches_only_now_and_then() {
+        let mut w = world();
+        // A sheep walled in on all sides.
+        for x in 14..=18 {
+            for z in 6..=10 {
+                if x == 14 || x == 18 || z == 6 || z == 10 {
+                    for y in -60..-57 {
+                        w.set_block(BlockPos::new(x, y, z), block::STONE);
+                    }
+                }
+            }
+        }
+        let sheep = add(&mut w, MobKind::Sheep, [16.5, -60.0, 8.5]);
+        let id = wolf(&mut w, [13.5, -60.0, 8.5]);
+        w.mobs.get_mut(&id).unwrap().prey = Some(sheep);
+        let mut searches = 0;
+        let mut ticks = 0;
+        while w.mobs[&id].prey.is_some() {
+            w.tick += 1;
+            turns(&mut w, id, 1);
+            searches += usize::from(pet(&w.mobs[&id]).unwrap().path_wait == SEARCH_EVERY);
+            ticks += 1;
+            assert!(ticks <= 2 * STUCK_TICKS, "never gave up");
+        }
+        assert!(searches <= 12, "{searches} searches in {ticks} ticks");
+        // It leaves that sheep be for a while, then tries again.
+        for _ in 0..GIVEN_UP_TICKS - 1 {
+            w.tick += 1;
+            turns(&mut w, id, 1);
+            assert_eq!(w.mobs[&id].prey, None);
+        }
+        for _ in 0..500 {
+            w.tick += 1;
+            turns(&mut w, id, 1);
+            if w.mobs[&id].prey.is_some() {
+                break;
+            }
+        }
+        assert_eq!(w.mobs[&id].prey, Some(sheep));
+    }
+
+    #[test]
+    fn an_angry_wolf_looks_angry_however_old_the_world() {
+        let mut w = world();
+        let id = wolf(&mut w, [10.5, -60.0, 8.5]);
+        let anger_sent = |mob: &Mob| {
+            let frame = wolf_data(mob, id).into_frame();
+            let mut r = levitas_protocol::Reader::new(&frame);
+            for _ in 0..3 {
+                r.varint().unwrap();
+            }
+            r.u8().unwrap();
+            r.varint().unwrap();
+            r.u8().unwrap();
+            r.u8().unwrap();
+            r.varint().unwrap();
+            assert!(!r.bool().unwrap(), "no owner");
+            r.u8().unwrap();
+            r.varint().unwrap();
+            r.varint().unwrap();
+            assert_eq!((r.u8().unwrap(), r.varint().unwrap()), (22, 2));
+            r.varlong().unwrap()
+        };
+        let mob = w.mobs.get_mut(&id).unwrap();
+        assert_eq!(anger_sent(mob), -1);
+        // A world twenty years old at 20 ticks a second.
+        let old = 20 * 60 * 60 * 24 * 365 * 20;
+        mob.anger = 100;
+        assert!(anger_sent(mob) > old);
+        mob.anger = 0;
+        mob.prey = Some(1);
+        assert!(anger_sent(mob) > old);
     }
 
     #[test]

@@ -112,10 +112,10 @@ pub(super) fn spawn_group(w: &mut World, at: BlockPos, size: u32) {
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
     mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
     super::wolves::lived_on(mob);
+    let tempted = w.tempting_player(mob).is_some();
     if !trusting(mob) {
         super::cats::wary(w, mob);
         // Running from players who come close, unless they hold fish.
-        let tempted = w.tempting_player(mob).is_some();
         let near = w
             .players
             .values()
@@ -128,7 +128,8 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
             mob.ai.scared([mob.pos[0] - p[0], mob.pos[2] - p[2]], true);
         }
     }
-    if mob.panic > 0 {
+    // Fleeing, and fish in a player's hand, come before hunting.
+    if mob.panic > 0 || tempted {
         mob.prey = None;
         return;
     }
@@ -244,6 +245,14 @@ mod tests {
             }
         }
         assert_eq!(mob.prey, Some(chicken));
+        // Fish held close by beats the chicken.
+        let cod = ItemInfo::id_of("minecraft:cod").unwrap();
+        let p = w.players.get_mut(&PLAYER).unwrap();
+        p.pos = [10.5, -60.0, 16.5];
+        p.inventory.slots[SLOT] = Stack::new(cod, 1);
+        w.tick_wolf(id, &mut mob);
+        assert_eq!(mob.prey, None);
+        w.players.get_mut(&PLAYER).unwrap().inventory.slots[SLOT] = Stack::EMPTY;
         // A trusting one does not run.
         pet_mut(&mut mob).trusting = true;
         mob.prey = None;

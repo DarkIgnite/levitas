@@ -68,12 +68,14 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Option<Writer> {
 }
 
 pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
+    // Written even when bare: the tag the wolf was loaded with must not come back once
+    // its armour is off (see `Mob::to_nbt`).
     let armor = worn(mob);
-    if armor.is_empty() {
-        return;
-    }
     let mut equipment = nbt.compound("equipment").cloned().unwrap_or_default();
-    equipment.insert("body", armor.to_nbt());
+    equipment.remove("body");
+    if !armor.is_empty() {
+        equipment.insert("body", armor.to_nbt());
+    }
     nbt.insert("equipment", equipment);
 }
 
@@ -304,6 +306,22 @@ mod tests {
         w.use_on_wolf(OWNER, id, SLOT, "minecraft:shears");
         assert!(worn(&w.mobs[&id]).is_empty());
         assert_eq!(w.items.len(), items + 1);
+    }
+
+    #[test]
+    fn armour_taken_off_a_loaded_wolf_does_not_come_back() {
+        let mut w = world();
+        let id = tamed_wolf(&mut w);
+        give(&mut w, ARMOR, 1);
+        w.use_on_wolf(OWNER, id, SLOT, ARMOR);
+        let loaded = Mob::read(&w.mobs[&id].to_nbt(), &mut w.rng).unwrap();
+        assert!(!worn(&loaded).is_empty());
+        w.mobs.insert(id, loaded);
+        give(&mut w, "minecraft:shears", 1);
+        w.use_on_wolf(OWNER, id, SLOT, "minecraft:shears");
+        assert!(worn(&w.mobs[&id]).is_empty());
+        let back = Mob::read(&w.mobs[&id].to_nbt(), &mut w.rng).unwrap();
+        assert!(worn(&back).is_empty());
     }
 
     #[test]

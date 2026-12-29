@@ -2237,6 +2237,7 @@ impl World {
     }
 
     pub(super) fn tick_mobs(&mut self) {
+        super::cats::list_scarers(self);
         let ids: Vec<i32> = self.mobs.keys().copied().collect();
         for id in ids {
             let Some(mut mob) = self.mobs.remove(&id) else {
