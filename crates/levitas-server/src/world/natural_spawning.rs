@@ -20,12 +20,17 @@
 //!   dark stone (light 3 or less) without sky above.
 //! - Squid, dolphins and fish need water above and below them, from 13 blocks under the
 //!   sea level up to it (nautiluses 25 to 5 under it; tropical fish of lush caves any
-//!   height), glow squid darkness at y 30 or lower, axolotls clay below.
+//!   height), glow squid only darkness and y 30 or lower, axolotls clay
+//!   below.
 //! - Farm animals, rabbits, turtles, ocelots, striders and squid are babies 5% of the
 //!   time, dolphins 10%.
 //! - Water mobs and bats despawn like monsters: always beyond 128 blocks from every player
 //!   (64 for fish), now and then beyond 32 (`World::despawns`). Tamed, named and bucketed
-//!   ones stay.
+//!   ones stay, and so do axolotls and hoglins fed by a player or born from breeding, and
+//!   nautiluses a player has used in any way. Land animals never despawn; as in Java
+//!   Edition, fed and bred ones still count towards the cap (only in Bedrock Edition does
+//!   feeding make every mob persistent), but those given a saddle, carpet or harness
+//!   do not.
 //! - Slimes appear in slime chunks below y 40, one try in ten, whatever the light; and in
 //!   the swamps (`allows_surface_slime_spawns`) from y 51 to 69, half the time, where the
 //!   light is at most a roll of 0 to 7 and the lit share of the moon beats another roll.
@@ -148,6 +153,23 @@ pub(super) fn despawn_distance(mob: &Mob) -> Option<f64> {
         Category::Creature => None,
         Category::WaterAmbient => Some(TOO_FAR_FISH),
         _ => Some(TOO_FAR),
+    }
+}
+
+/// A mob that was fed, or born from breeding: a kind that despawns now stays for good.
+/// Others need no mark, and go on counting towards their cap.
+pub(super) fn keep(mob: &mut Mob) {
+    if mob.kind.is_monster() || despawn_distance(mob).is_some() {
+        mob.persistent = true;
+    }
+}
+
+/// A player used something (or an empty hand) on mob `id`: a nautilus stays from then on.
+pub(super) fn player_used(w: &mut World, id: i32) {
+    if let Some(mob) = w.mobs.get_mut(&id) {
+        if matches!(mob.kind, MobKind::Nautilus | MobKind::ZombieNautilus) {
+            mob.persistent = true;
+        }
     }
 }
 
@@ -468,7 +490,8 @@ pub(super) fn may_spawn(w: &mut World, kind: MobKind, pos: BlockPos, biome: &str
                 && open(w, pos)
         }
         MobKind::GlowSquid => {
-            pos.y <= GLOW_SQUID_MAX_Y && sky == 0 && light == 0 && water(w, 0) && water(w, 1)
+            // Unlike the other water mobs, no water above or below is needed.
+            pos.y <= GLOW_SQUID_MAX_Y && sky == 0 && light == 0 && water(w, 0)
         }
         MobKind::Axolotl => {
             water(w, 0)
@@ -675,8 +698,9 @@ mod tests {
             w.tick = round * CREATURE_TICKS;
             tick(&mut w);
         }
+        // The cap is checked per chunk: 9 animals still let three packs of up to 6 come.
         let animals = w.mobs.len();
-        assert!((10..=22).contains(&animals), "{animals} animals");
+        assert!((10..=27).contains(&animals), "{animals} animals");
         for m in w.mobs.values() {
             assert_eq!(category(m.kind), Some(Category::Creature), "{:?}", m.kind);
             let d = (m.pos[0] - 8.5).hypot(m.pos[2] - 8.5);
@@ -807,6 +831,19 @@ mod tests {
         assert!(at(MobKind::Nautilus, 45));
         assert!(!at(MobKind::GlowSquid, 45), "too high and too light");
         assert!(!at(MobKind::Cow, 55));
+        // Glow squid are content with one block of water in the dark.
+        for y in -45..=-42 {
+            for x in 6..=10 {
+                for z in 6..=10 {
+                    set(&mut w, "minecraft:stone", BlockPos::new(x, y, z));
+                }
+            }
+        }
+        let pool = BlockPos::new(8, -44, 8);
+        set(&mut w, "minecraft:water", pool);
+        set(&mut w, "minecraft:air", BlockPos::new(8, -43, 8));
+        assert!(may_spawn(&mut w, MobKind::GlowSquid, pool, ocean));
+        assert!(!may_spawn(&mut w, MobKind::Squid, pool, ocean));
         add_player(&mut w, [0.5, 50.0, 0.5]);
         let cod = Mob::new(MobKind::Cod, [90.5, 50.0, 0.5], &mut w.rng);
         assert!(w.despawns(&cod), "fish go beyond 64 blocks");
@@ -817,6 +854,61 @@ mod tests {
         assert!(!w.despawns(&cow));
         let near = Mob::new(MobKind::Squid, [20.5, 50.0, 0.5], &mut w.rng);
         assert!((0..2_000).all(|_| !w.despawns(&near)));
+    }
+
+    #[test]
+    fn mobs_players_looked_after_stay() {
+        let mut w = flat_world(0);
+        let alice = add_player(&mut w, [0.5, -60.0, 0.5]);
+        let slot = w.players[&alice].hand_slot(0);
+        let hold = |w: &mut World, item: &str| {
+            let stack = Stack::new(ItemInfo::id_of(item).unwrap(), 64);
+            w.players.get_mut(&alice).unwrap().inventory.slots[slot] = stack;
+        };
+        let add = |w: &mut World, kind| {
+            let id = next_entity_id();
+            let mob = Mob::new(kind, [1.5, -60.0, 0.5], &mut w.rng);
+            w.mobs.insert(id, mob);
+            id
+        };
+        // Two fed axolotls and their baby.
+        let (a, b) = (add(&mut w, MobKind::Axolotl), add(&mut w, MobKind::Axolotl));
+        hold(&mut w, "minecraft:tropical_fish_bucket");
+        assert!(w.feed_animal(alice, a, slot));
+        hold(&mut w, "minecraft:tropical_fish_bucket");
+        assert!(w.feed_animal(alice, b, slot));
+        let mut parent = w.mobs.remove(&a).unwrap();
+        w.tick_breeding(a, &mut parent);
+        w.mobs.insert(a, parent);
+        assert_eq!(w.mobs.len(), 3, "a baby");
+        assert!(w.mobs.values().any(|m| m.age < 0));
+        let family: Vec<Mob> = std::mem::take(&mut w.mobs).into_values().collect();
+        for mut m in family {
+            m.pos = [500.5, -60.0, 0.5];
+            assert!(!w.despawns(&m), "stays however far the player is");
+            m.pos = [1.5, -60.0, 0.5];
+            w.mobs.insert(next_entity_id(), m);
+        }
+        let of = |w: &World, c: Category| Counts::new(w).unwrap().total[c as usize];
+        assert_eq!(of(&w, Category::Axolotls), 0, "nor do they count");
+        let mut wild = Mob::new(MobKind::Axolotl, [500.5, -60.0, 0.5], &mut w.rng);
+        assert!(w.despawns(&wild));
+        wild.pos[0] = 1.5;
+        w.mobs.insert(next_entity_id(), wild);
+        assert_eq!(of(&w, Category::Axolotls), 1);
+        // A fed hoglin stays; a fed cow counts on, as in Java Edition.
+        let hoglin = add(&mut w, MobKind::Hoglin);
+        assert!(w.feed_animal(alice, hoglin, slot));
+        assert!(w.mobs[&hoglin].persistent);
+        let cow = add(&mut w, MobKind::Cow);
+        assert!(w.feed_animal(alice, cow, slot));
+        assert_eq!(of(&w, Category::Creature), 1);
+        // Any use of a nautilus keeps it.
+        let nautilus = add(&mut w, MobKind::Nautilus);
+        assert_eq!(of(&w, Category::WaterCreature), 1);
+        w.use_on_mob(alice, nautilus, 0);
+        assert!(w.mobs[&nautilus].persistent);
+        assert_eq!(of(&w, Category::WaterCreature), 0);
     }
 
     #[test]

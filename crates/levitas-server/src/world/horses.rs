@@ -408,6 +408,7 @@ impl World {
         if held == "minecraft:saddle" && takes_saddle(kind) && tame && adult && !saddled {
             let mob = self.mobs.get_mut(&target).expect("checked");
             mob.horse.as_mut().expect("checked").saddled = true;
+            mob.persistent = true; // saddled mobs stay, and leave the mob cap
             let pos = mob.pos;
             self.show_mob(target, saddle_packet(target, true));
             self.play_sound_at("minecraft:entity.horse.saddle", pos, 1.0, 1.0, None);

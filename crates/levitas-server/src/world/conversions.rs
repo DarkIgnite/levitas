@@ -188,6 +188,17 @@ fn convert(w: &mut World, id: i32, mob: &mut Mob, into: MobKind) {
         if let Some(riders) = riders {
             w.send_to_viewers(mob, super::jockeys::passengers_packet(mount, &riders));
         }
+    } else if let Some(v) = mob.vehicle {
+        let seated = w.boats.get(&v).map_or_else(
+            || {
+                let rider = w.carts.get(&v)?.mob?;
+                Some(super::minecarts::passengers(v, Some(rider)))
+            },
+            |boat| Some(super::boats::passengers(v, boat)),
+        );
+        if let Some(packet) = seated {
+            w.send_to_viewers(mob, packet);
+        }
     }
     w.play_sound_at(sound, mob.pos, 1.0, 1.0, None);
 }
@@ -296,6 +307,41 @@ mod tests {
         // A drowned stays one.
         run(&mut w, id, &mut z, WATER_TICKS + SHAKE_TICKS + 1);
         assert_eq!(z.kind, MobKind::Drowned);
+    }
+
+    #[test]
+    fn a_zombie_that_turns_in_a_boat_keeps_its_seat() {
+        let mut w = flat_world();
+        let (out, mut frames) = tokio::sync::mpsc::channel(1_000);
+        let alice = next_entity_id();
+        let profile = crate::connection::Profile {
+            name: "Alice".to_owned(),
+            uuid: 1,
+            properties: Vec::new(),
+        };
+        w.players
+            .insert(alice, Player::new(profile, out, [3.5, -60.0, 0.5]));
+        let (id, boat_id) = (next_entity_id(), next_entity_id());
+        let mut boat = super::super::boats::Boat::new(
+            "minecraft:oak_boat",
+            [0.5, -60.0, 0.5],
+            0.0,
+            &mut w.rng,
+        );
+        boat.mobs.push(id);
+        let seated = frame(super::super::boats::passengers(boat_id, &boat));
+        w.boats.insert(boat_id, boat);
+        let mut z = Mob::new(MobKind::Zombie, [0.5, -60.0, 0.5], &mut w.rng);
+        z.vehicle = Some(boat_id);
+        z.viewers.insert(alice);
+        z.conversion.shaking = 0;
+        tick(&mut w, id, &mut z);
+        assert_eq!(z.kind, MobKind::Drowned);
+        let sent: Vec<_> = std::iter::from_fn(|| frames.try_recv().ok()).collect();
+        assert!(
+            sent.contains(&seated),
+            "the boat's passengers are sent again"
+        );
     }
 
     #[test]

@@ -224,7 +224,10 @@ impl World {
             return false;
         }
 
-        if mob.kind.family() == MobKind::Skeleton {
+        // Without a bow a skeleton charges and strikes (below).
+        if mob.kind.family() == MobKind::Skeleton
+            && super::equipment::holds(mob, super::equipment::MAIN_HAND, "minecraft:bow")
+        {
             self.shoot_at(id, mob, target, distance);
             return false;
         }

@@ -36,13 +36,15 @@
 //! - A skeleton without a bow fights hand to hand. A cured zombie villager drops what it
 //!   had picked up.
 //! - A held weapon adds its damage (and Sharpness) to a zombie's blow; worn armour
-//!   softens hits like a player's, except damage that bypasses armour.
+//!   softens hits like a player's, on top of the mob's natural armour (2 points for
+//!   zombies), except damage that bypasses armour.
 //! - A helmet keeps a zombie or skeleton out of the sun's fire: instead it loses a
 //!   point of durability half the times the sun would light the mob, until it breaks.
 //! - On death, spawned equipment drops with a chance of 8.5% (1% more a level of
 //!   Looting) when a player killed it, badly damaged; picked-up equipment always drops
 //!   as it is. Items cursed with vanishing never drop. Each spawned piece is worth 1 to 3
-//!   more experience.
+//!   more experience. An item whose own chance is 0 (a vex's sword) never drops, not even
+//!   with Looting, and nothing drops without the `mob_drops` game rule.
 //! - Saved as vanilla: `equipment` (by slot name), `drop_chances` (the ones that are not
 //!   the default 8.5%) and `CanPickUpLoot`.
 //!
@@ -373,8 +375,8 @@ pub(super) fn finalize_spawn(w: &mut World, mob: &mut Mob) {
     }
 }
 
-/// Extra blow damage from the weapon a zombie (or a skeleton without its bow) holds: the weapon's own damage, and
-/// Sharpness. Other mobs' damage already counts their weapons.
+/// Extra blow damage from the weapon a zombie (or a skeleton without its bow) holds: the
+/// weapon's own damage, and Sharpness. Other mobs' damage already counts their weapons.
 pub(super) fn attack_bonus(mob: &Mob) -> f32 {
     if !matches!(
         mob.kind,
@@ -397,15 +399,16 @@ pub(super) fn attack_bonus(mob: &Mob) -> f32 {
     weapon + sharp
 }
 
-/// The armour points and toughness of what the mob wears.
+/// The mob's armour points and toughness: its natural armour and what it wears.
 pub(super) fn armor(mob: &Mob) -> (f32, f32) {
+    let natural = mob.kind.stats().map_or(0.0, |s| s.armor);
     let Some(g) = &mob.gear else {
-        return (0.0, 0.0);
+        return (natural, 0.0);
     };
     ARMOR_SLOTS
         .iter()
         .filter_map(|&s| ItemInfo::get(g.slots[s].item).filter(|_| !g.slots[s].is_empty()))
-        .fold((0.0, 0.0), |(a, t), i| (a + i.armor, t + i.toughness))
+        .fold((natural, 0.0), |(a, t), i| (a + i.armor, t + i.toughness))
 }
 
 /// What is left of `damage` of `damage_type` after the mob's armour.
@@ -545,6 +548,9 @@ pub(super) fn killed(w: &mut World, mob: &mut Mob, by_player: bool, looting: u32
     let Some(g) = mob.gear.take() else {
         return;
     };
+    if !crate::rules::bool("mob_drops") {
+        return;
+    }
     let bonus = 0.01 * looting as f32;
     let mut xp = 0;
     for (slot, mut stack) in g.slots.into_iter().enumerate() {
@@ -555,7 +561,8 @@ pub(super) fn killed(w: &mut World, mob: &mut Mob, by_player: bool, looting: u32
         if chance <= 1.0 {
             xp += GEAR_XP_MIN + w.rng.below(3) as i32;
         }
-        if stack.enchants.level_of("minecraft:vanishing_curse") > 0 {
+        // Looting does nothing for what never drops.
+        if chance <= 0.0 || stack.enchants.level_of("minecraft:vanishing_curse") > 0 {
             continue;
         }
         let drops = if chance > 1.0 {
@@ -574,7 +581,7 @@ pub(super) fn killed(w: &mut World, mob: &mut Mob, by_player: bool, looting: u32
         }
         w.scatter_item(mob.pos, stack);
     }
-    if by_player && xp > 0 && crate::rules::bool("mob_drops") {
+    if by_player && xp > 0 {
         w.spawn_xp(mob.pos, xp);
     }
 }
@@ -614,6 +621,7 @@ fn is_gear(stack: Stack) -> bool {
     ItemInfo::get(stack.item).is_some_and(|i| {
         i.armor > 0.0
             || i.attack_damage > 1.0
+            || levitas_registry::item_has_tag(i.name, "minecraft:spears")
             || matches!(
                 i.name,
                 "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident" | "minecraft:shield"
@@ -623,15 +631,16 @@ fn is_gear(stack: Stack) -> bool {
     })
 }
 
-/// The weapon a mob would rather hold.
+/// The weapon a mob would rather hold (the `*_preferred_weapons` item tags).
 fn preferred(kind: MobKind, stack: Stack) -> bool {
-    let name = ItemInfo::get(stack.item).map_or("", |i| i.name);
-    match kind {
-        MobKind::Drowned => name == "minecraft:trident",
-        MobKind::Pillager | MobKind::Piglin => name == "minecraft:crossbow",
-        k if k.family() == MobKind::Skeleton => name == "minecraft:bow",
-        _ => false,
-    }
+    let tag = match kind {
+        MobKind::Drowned => "minecraft:drowned_preferred_weapons",
+        MobKind::Pillager => "minecraft:pillager_preferred_weapons",
+        MobKind::Piglin => "minecraft:piglin_preferred_weapons",
+        k if k.family() == MobKind::Skeleton => "minecraft:skeleton_preferred_weapons",
+        _ => return false,
+    };
+    ItemInfo::get(stack.item).is_some_and(|i| levitas_registry::item_has_tag(i.name, tag))
 }
 
 /// Whether `new` is better than `old` in `slot`, by the wiki's order.
@@ -1071,11 +1080,39 @@ mod tests {
         assert!(zv.gear.is_none());
         let left: Vec<&str> = w.items.values().map(|i| name(i.stack())).collect();
         assert_eq!(left, ["minecraft:diamond"]);
+        // A golden spear is as dear to them as a crossbow, and not given up for a sword.
+        take(&mut w, &mut p, "minecraft:golden_spear");
+        assert_eq!(name(get(&p, MAIN_HAND)), "minecraft:golden_spear");
+        take(&mut w, &mut p, "minecraft:golden_sword");
+        assert_eq!(name(get(&p, MAIN_HAND)), "minecraft:golden_spear");
+        w.items.clear();
         // A skeleton with a sword hits harder than with bare hands.
         let mut s = Mob::new(MobKind::Skeleton, [0.5, -60.0, 0.5], &mut w.rng);
         let bare = s.attack_damage();
         set(&mut s, MAIN_HAND, item("minecraft:iron_sword").unwrap());
         assert!(bare > 0.0 && s.attack_damage() > bare);
+    }
+
+    #[test]
+    fn skeletons_without_a_bow_strike_instead_of_shooting() {
+        let mut w = flat_world();
+        let alice = add_player(&mut w, [1.5, -60.0, 0.5]);
+        for weapon in [Some("minecraft:iron_sword"), None, Some("minecraft:bow")] {
+            let full = w.players[&alice].health;
+            let mut s = Mob::new(MobKind::Skeleton, [0.5, -60.0, 0.5], &mut w.rng);
+            set(
+                &mut s,
+                MAIN_HAND,
+                weapon.map_or(Stack::EMPTY, |n| item(n).unwrap()),
+            );
+            assert!(!w.hunt(next_entity_id(), &mut s));
+            let (shot, hurt) = (!w.arrows.is_empty(), w.players[&alice].health < full);
+            let archer = weapon == Some("minecraft:bow");
+            assert_eq!((shot, hurt), (archer, !archer), "{weapon:?}");
+            let p = w.players.get_mut(&alice).unwrap();
+            p.health = full;
+            p.hurt_ticks = 0;
+        }
     }
 
     #[test]
@@ -1095,8 +1132,26 @@ mod tests {
         // 8.5% and 3% for Looting III.
         let share = f64::from(dropped) / f64::from(tries);
         assert!((0.095..0.135).contains(&share), "{share}");
-        // Not without a player.
+        // A vex's sword never does, Looting or not.
         w.items.clear();
+        for _ in 0..1_000 {
+            let mut vex = Mob::new(MobKind::Vex, [0.5, -60.0, 0.5], &mut w.rng);
+            killed(&mut w, &mut vex, true, 3);
+        }
+        assert!(w.items.is_empty(), "no iron swords");
+        // Nothing at all without mob drops, picked up or not.
+        crate::rules::set("mob_drops", "false").unwrap();
+        for _ in 0..200 {
+            let mut s = Mob::new(MobKind::Skeleton, [0.5, -60.0, 0.5], &mut w.rng);
+            set_always_dropping(&mut s, HEAD, item("minecraft:iron_helmet").unwrap());
+            killed(&mut w, &mut s, true, 3);
+            // Nor its loot table.
+            let mut z = Mob::new(MobKind::Zombie, [0.5, -60.0, 0.5], &mut w.rng);
+            w.kill_mob(next_entity_id(), &mut z);
+        }
+        crate::rules::set("mob_drops", "true").unwrap();
+        assert!(w.items.is_empty());
+        // Not without a player.
         for _ in 0..200 {
             let mut s = Mob::new(MobKind::Skeleton, [0.5, -60.0, 0.5], &mut w.rng);
             killed(&mut w, &mut s, false, 0);
@@ -1108,14 +1163,24 @@ mod tests {
     fn armour_softens_hits_and_helmets_wear_in_the_sun() {
         let mut w = flat_world();
         let mut z = Mob::new(MobKind::Zombie, [0.5, -60.0, 0.5], &mut w.rng);
-        assert_eq!(after_armor(&z, 6.0, "minecraft:player_attack"), 6.0);
+        // Its own 2 points take a little off; 15 more in full iron.
+        assert_eq!(armor(&z), (2.0, 0.0));
+        let bare = after_armor(&z, 6.0, "minecraft:player_attack");
+        assert!((5.0..6.0).contains(&bare), "{bare}");
+        for slot in ARMOR_SLOTS {
+            set(&mut z, slot, armor_piece(4, slot).unwrap());
+        }
+        assert_eq!(armor(&z), (17.0, 0.0));
+        z.gear = None;
+        let cow = Mob::new(MobKind::Cow, [0.5, -60.0, 0.5], &mut w.rng);
+        assert_eq!(after_armor(&cow, 6.0, "minecraft:player_attack"), 6.0);
         for (slot, piece) in [
             (HEAD, "minecraft:diamond_helmet"),
             (CHEST, "minecraft:diamond_chestplate"),
         ] {
             set(&mut z, slot, item(piece).unwrap());
         }
-        assert!(after_armor(&z, 6.0, "minecraft:player_attack") < 6.0);
+        assert!(after_armor(&z, 6.0, "minecraft:player_attack") < bare);
         assert_eq!(after_armor(&z, 6.0, "minecraft:magic"), 6.0);
         let id = next_entity_id();
         let mut leather = item("minecraft:leather_helmet").unwrap();

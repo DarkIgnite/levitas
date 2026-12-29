@@ -101,6 +101,7 @@ impl World {
             false
         };
         if eaten {
+            super::natural_spawning::keep(&mut mob);
             let sound = format!("minecraft:entity.{}.ambient", mob.kind.sound());
             self.play_sound_at(&sound, mob.pos, 1.0, 1.0, None);
         }
@@ -177,6 +178,7 @@ impl World {
         let kind = World::foal_kind(mob.kind, partner_kind).unwrap_or(mob.kind);
         let mut baby = Mob::new(kind, at, &mut self.rng);
         baby.age = BABY_AGE;
+        super::natural_spawning::keep(&mut baby);
         if let Some(partner) = self.mobs.get(&pid) {
             super::kin::baby_made(&mut self.rng, mob, partner, &mut baby);
         }

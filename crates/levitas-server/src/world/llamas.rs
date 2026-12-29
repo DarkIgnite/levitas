@@ -233,6 +233,7 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     if is_carpet(held) && tame && adult && !ridden && worn.is_none() {
         let mob = w.mobs.get_mut(&target).expect("checked");
         state(mob).carpet = Some(held.to_owned());
+        mob.persistent = true;
         let pos = mob.pos;
         let m = w.mobs.remove(&target).expect("checked");
         w.send_to_viewers(&m, carpet_packet(target, Some(held)));

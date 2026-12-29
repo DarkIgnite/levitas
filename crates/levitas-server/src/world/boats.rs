@@ -70,7 +70,7 @@ fn entity_type_of(kind: &str) -> i32 {
 }
 
 impl Boat {
-    fn new(kind: &'static str, pos: [f64; 3], yaw: f32, rng: &mut Rng) -> Self {
+    pub(super) fn new(kind: &'static str, pos: [f64; 3], yaw: f32, rng: &mut Rng) -> Self {
         Boat {
             kind,
             uuid: (u128::from(rng.next_u64()) << 64) | u128::from(rng.next_u64()),
@@ -192,7 +192,8 @@ pub fn spawn_packets(id: i32, boat: &Boat) -> Vec<Writer> {
     packets
 }
 
-fn passengers(id: i32, boat: &Boat) -> Writer {
+/// The packet seating everyone aboard boat `id`.
+pub(super) fn passengers(id: i32, boat: &Boat) -> Writer {
     let aboard = boat.aboard();
     let mut packet = Writer::packet(clientbound::SET_PASSENGERS)
         .varint(id)

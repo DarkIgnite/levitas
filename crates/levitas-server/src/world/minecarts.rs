@@ -360,7 +360,8 @@ fn furnace_lit(id: i32, lit: bool) -> Writer {
         .u8(0xFF)
 }
 
-fn passengers(cart: i32, rider: Option<i32>) -> Writer {
+/// The packet seating `rider` (a player or a mob) in the cart.
+pub(super) fn passengers(cart: i32, rider: Option<i32>) -> Writer {
     let packet = Writer::packet(clientbound::SET_PASSENGERS).varint(cart);
     match rider {
         Some(r) => packet.varint(1).varint(r),

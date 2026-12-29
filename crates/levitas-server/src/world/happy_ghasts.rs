@@ -760,6 +760,7 @@ fn use_on_ghast(
         let st = ghast(mob);
         st.harness = worn;
         st.set_home(at);
+        mob.persistent = true;
         w.send_to_viewers(mob, harness_packet(id, worn));
         w.play_sound_at("minecraft:entity.happy_ghast.equip", at, 1.0, 1.0, None);
         if survival {

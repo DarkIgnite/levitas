@@ -3243,7 +3243,8 @@ impl World {
             }
             return;
         }
-        if mob.is_patrol_leader {
+        let drops_loot = crate::rules::bool("mob_drops");
+        if mob.is_patrol_leader && drops_loot {
             if let Some(bottle) = ItemInfo::id_of("minecraft:ominous_bottle") {
                 self.scatter_item(mob.pos, Stack::new(bottle, 1));
             }
@@ -3258,10 +3259,10 @@ impl World {
                 entity: mob.loot_props(),
             },
         );
-        for (item, count) in drops {
+        for (item, count) in drops.into_iter().filter(|_| drops_loot) {
             self.scatter_item(mob.pos, Stack::new(item, count));
         }
-        if mob.killed_by_player && crate::rules::bool("mob_drops") {
+        if mob.killed_by_player && drops_loot {
             self.mob_xp(mob.pos, mob.kind);
         }
         if let Some(raid_id) = mob.raid_id {
@@ -3282,6 +3283,7 @@ impl World {
         }
         let slot = p.hand_slot(hand);
         let held = ItemInfo::get(p.inventory.slots[slot].item).map_or("", |i| i.name);
+        super::natural_spawning::player_used(self, target);
         if self.use_lead_on_mob(id, target, slot) {
             return;
         }
