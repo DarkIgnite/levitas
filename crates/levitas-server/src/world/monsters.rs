@@ -37,7 +37,14 @@ const KNOCKBACK: f64 = 0.4;
 /// fast and how wildly (on Normal difficulty) their arrows fly.
 const SKELETON_KEEP_DISTANCE: f64 = 12.0;
 const SKELETON_RANGE: f64 = 15.0;
-const SKELETON_SHOT_TICKS: u32 = 40;
+const SKELETON_SHOT_TICKS: u32 = 60;
+const SKELETON_SHOT_TICKS_HARD: u32 = 40;
+/// Closer than this, archers back off.
+const BACK_OFF: f64 = 4.0;
+/// How long a skeleton circles one way.
+const CIRCLE_TICKS: u64 = 60;
+/// A monster this long without a player within 32 blocks may despawn.
+const UNSEEN_TICKS: u32 = 600;
 const SKELETON_ARROW_SPEED: f64 = 1.6;
 const SKELETON_INACCURACY: f64 = 6.0;
 
@@ -544,20 +551,44 @@ impl World {
         }
     }
 
-    /// A skeleton keeps its distance and shoots when it can see its target.
+    /// An archer shoots when it can see its target, and backs off from one who comes
+    /// close; skeletons circle it meanwhile.
     pub(super) fn shoot_at(&mut self, id: i32, mob: &mut Mob, target: [f64; 3], distance: f64) {
-        if distance <= SKELETON_KEEP_DISTANCE {
-            mob.target = None; // stand and shoot
-            mob.yaw = mob.head_yaw;
-        }
         let eye = [mob.pos[0], mob.pos[1] + mob.size().1 * 0.85, mob.pos[2]];
-        let chest = [target[0], target[1] + 0.6, target[2]];
+        // Out of sight, or too far, it goes on along its path.
         if distance > SKELETON_RANGE
-            || mob.attack_cooldown > 0
             || !self.line_of_sight(eye, [target[0], target[1] + 1.62, target[2]])
         {
             return;
         }
+        if distance <= SKELETON_KEEP_DISTANCE {
+            mob.target = None; // stand and shoot
+            mob.yaw = mob.head_yaw;
+            let away = [mob.pos[0] - target[0], mob.pos[2] - target[2]];
+            let length = away[0].hypot(away[1]).max(1e-6);
+            let away = [away[0] / length, away[1] / length];
+            let back = if distance < BACK_OFF { 1.0 } else { 0.0 };
+            let side = if mob.kind.family() != MobKind::Skeleton {
+                0.0
+            } else if ((self.tick + u64::from(id.unsigned_abs())) / CIRCLE_TICKS).is_multiple_of(2)
+            {
+                1.0
+            } else {
+                -1.0
+            };
+            if (back != 0.0 || side != 0.0) && super::jockeys::mount_of(mob).is_none() {
+                let step = [
+                    away[0] * back - away[1] * side,
+                    away[1] * back + away[0] * side,
+                ];
+                mob.target = Some(([mob.pos[0] + step[0] * 2.0, mob.pos[2] + step[1] * 2.0], 2));
+                mob.strafing = true;
+            }
+        }
+        if mob.attack_cooldown > 0 {
+            return;
+        }
+        let chest = [target[0], target[1] + 0.6, target[2]];
         // Aimed a little high, more the farther the target, to make up for the drop.
         let (dx, dy, dz) = (chest[0] - eye[0], chest[1] - eye[1], chest[2] - eye[2]);
         let lift = dx.hypot(dz) * 0.2;
@@ -580,7 +611,11 @@ impl World {
                 ..Default::default()
             },
         );
-        mob.attack_cooldown = SKELETON_SHOT_TICKS;
+        mob.attack_cooldown = if crate::rules::difficulty() == crate::rules::Difficulty::Hard {
+            SKELETON_SHOT_TICKS_HARD
+        } else {
+            SKELETON_SHOT_TICKS
+        };
     }
 
     /// A guardian's beam: it locks on to its prey in sight within 16 blocks, charges for
@@ -830,7 +865,7 @@ impl World {
     }
 
     /// Whether a monster is too far from every player to stay: always beyond 128
-    /// blocks, now and then beyond 32.
+    /// blocks, now and then beyond 32 once none was nearer for half a minute.
     pub(super) fn despawns(&mut self, mob: &Mob) -> bool {
         // Named mobs stay, and so do raiders: a raid is won by fighting them.
         // A zombie villager being cured stays too.
@@ -865,7 +900,10 @@ impl World {
             .fold(f64::INFINITY, f64::min);
         // Nobody in the dimension: nothing goes.
         (nearest > limit.unwrap_or(128.0) && nearest.is_finite())
-            || (nearest > 32.0 && nearest.is_finite() && self.rng.below(800) == 0)
+            || (nearest > 32.0
+                && mob.unseen > UNSEEN_TICKS
+                && nearest.is_finite()
+                && self.rng.below(800) == 0)
     }
 
     /// Whether monsters are close enough to a bed to keep players awake.

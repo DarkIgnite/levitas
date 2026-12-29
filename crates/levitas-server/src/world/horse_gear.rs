@@ -56,7 +56,10 @@ pub fn wears_armor(kind: MobKind) -> bool {
 
 /// Whether `kind` takes a chest.
 pub fn takes_chest(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Donkey | MobKind::Mule | MobKind::Llama)
+    matches!(
+        kind,
+        MobKind::Donkey | MobKind::Mule | MobKind::Llama | MobKind::TraderLlama
+    )
 }
 
 fn is_horse_armor(name: &str) -> bool {
@@ -65,7 +68,7 @@ fn is_horse_armor(name: &str) -> bool {
 
 /// The slots of the chest a horse of `kind` would carry.
 fn chest_size(kind: MobKind, horse: &Horse) -> usize {
-    if kind == MobKind::Llama {
+    if super::llamas::is_llama(kind) {
         LLAMA_CHEST_PER_STRENGTH * usize::from(horse.markings.clamp(1, 5))
     } else {
         DONKEY_CHEST
@@ -81,7 +84,7 @@ fn is_tame(mob: &Mob) -> bool {
 pub fn slots_of(mob: &Mob) -> HorseSlots {
     let body = if wears_armor(mob.kind) {
         HorseBody::Armor
-    } else if mob.kind == MobKind::Llama {
+    } else if super::llamas::is_llama(mob.kind) {
         HorseBody::Carpet
     } else {
         HorseBody::None
@@ -504,7 +507,9 @@ impl World {
         let layout = slots_of(mob);
         let columns = match (&horse.chest, mob.kind) {
             (None, _) => 0,
-            (Some(_), MobKind::Llama) => i32::from(horse.markings.clamp(1, 5)),
+            (Some(_), kind) if super::llamas::is_llama(kind) => {
+                i32::from(horse.markings.clamp(1, 5))
+            }
             (Some(_), _) => DONKEY_COLUMNS,
         };
         self.close_container(id);

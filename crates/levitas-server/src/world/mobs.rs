@@ -48,8 +48,11 @@ const SERIALIZER_BYTE: i32 = 0;
 const SHEARED: u8 = 0x10;
 const ENTITY_EVENT_MOB_DEATH: i8 = 3;
 const ENTITY_EVENT_EAT_GRASS: i8 = 10;
-/// How close a player gets before a rabbit runs.
-const RABBIT_SHY: f64 = 5.0;
+/// How close a player gets before a rabbit runs, and a wild cat or fox.
+const RABBIT_SHY: f64 = 10.0;
+const SHY: f64 = 5.0;
+/// How long a trader llama stays without its trader, in ticks.
+pub(super) const TRADER_LLAMA_STAYS: u32 = 47_999;
 /// How often a mob's position and viewers are sent, in ticks.
 const MOB_UPDATE_TICKS: u64 = 3;
 
@@ -1182,6 +1185,10 @@ pub struct Mob {
     pub age: i32,
     /// Ticks of love mode left.
     pub love: u32,
+    /// Ticks since a player was within 32 blocks (or it was hurt).
+    pub unseen: u32,
+    /// Steps sideways or back this tick, facing its prey.
+    pub strafing: bool,
     /// The spots still to walk through towards a goal, and ticks until the path is
     /// worked out again.
     pub path: Vec<BlockPos>,
@@ -1389,6 +1396,8 @@ impl Mob {
             converting: None,
             helped_by: None,
             despawn_timer: None,
+            unseen: 0,
+            strafing: false,
             leader: None,
             panic_ticks: 0,
             kept: None,
@@ -2246,6 +2255,15 @@ impl World {
             }
             // Peaceful leaves no monsters about.
             let peaceful = crate::rules::difficulty() == crate::rules::Difficulty::Peaceful;
+            let seen = self
+                .players
+                .values()
+                .any(|p| (0..3).map(|i| (p.pos[i] - mob.pos[i]).powi(2)).sum::<f64>() < 1024.0);
+            mob.unseen = if seen || mob.hurt_ticks > 0 {
+                0
+            } else {
+                mob.unseen.saturating_add(1)
+            };
             if self.despawns(&mob)
                 || (peaceful && (mob.kind.is_monster() || super::camels::wild_husk(&mob)))
             {
@@ -2328,9 +2346,7 @@ impl World {
             }
             if mob.kind == MobKind::TraderLlama {
                 self.tick_trader_llama(id, &mut mob);
-                let led = mob.leader.is_some_and(|l| self.mobs.contains_key(&l));
-                // One taken from its trader on a lead stays (`leads.rs`).
-                if !led && mob.name.is_none() && mob.leash.is_none() && !mob.persistent {
+                if mob.despawn_timer == Some(0) && mob.name.is_none() {
                     self.send_to_viewers(&mob, items::remove_entity(id));
                     super::kin::removed(self, &mut mob);
                     continue;
@@ -2556,11 +2572,16 @@ impl World {
         // Rabbits and wild cats bolt from players who come close.
         let shy = (mob.kind == MobKind::Rabbit && !super::rabbits::is_killer(mob))
             || (matches!(mob.kind, MobKind::Cat | MobKind::Fox) && mob.owner.is_none());
+        let near = if mob.kind == MobKind::Rabbit {
+            RABBIT_SHY
+        } else {
+            SHY
+        };
         let scared_of = (shy && !panicking)
             .then(|| {
                 self.players.values().find(|p| {
                     p.alive
-                        && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < RABBIT_SHY
+                        && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < near
                         // Foxes do not flee from players they trust, or who sneak up.
                         && !(mob.kind == MobKind::Fox
                             && (p.sneaking
@@ -2756,7 +2777,11 @@ impl World {
             // jumped, or up a wall a spider climbs).
             mob.vel[0] = dx / distance * speed;
             mob.vel[2] = dz / distance * speed;
-            mob.yaw = yaw_towards(mob.pos, [target[0], mob.pos[1], target[1]]);
+            mob.yaw = if std::mem::take(&mut mob.strafing) {
+                mob.head_yaw
+            } else {
+                yaw_towards(mob.pos, [target[0], mob.pos[1], target[1]])
+            };
             if mob.blocked && mob.kind.family() == MobKind::Spider {
                 mob.vel[1] = 0.2; // climbing
             } else if mob.blocked && (mob.on_ground || in_water) {
@@ -3640,6 +3665,25 @@ impl World {
     /// Handles trader llama behavior: follows wandering trader and defends from hostiles.
     pub(super) fn tick_trader_llama(&mut self, _id: i32, mob: &mut Mob) {
         mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
+        // It goes just before its trader does, or some time after losing it, unless
+        // someone tamed it, took it on a lead (`leads.rs`) or rides it.
+        let trader = mob.leader.and_then(|l| self.mobs.get(&l));
+        if trader.is_none() {
+            mob.leader = None;
+        }
+        let kept = mob.owner.is_some()
+            || mob.persistent
+            || mob.leash.is_some()
+            || mob.horse.as_ref().is_some_and(|h| h.rider.is_some());
+        mob.despawn_timer = match trader.and_then(|t| t.despawn_timer) {
+            Some(left) => Some(left.saturating_sub(1)),
+            None if kept => mob.despawn_timer,
+            None => Some(
+                mob.despawn_timer
+                    .unwrap_or(TRADER_LLAMA_STAYS)
+                    .saturating_sub(1),
+            ),
+        };
         if let Some(leader_id) = mob.leader {
             if let Some(leader_pos) = self.mobs.get(&leader_id).map(|m| m.pos) {
                 let d = (leader_pos[0] - mob.pos[0]).hypot(leader_pos[2] - mob.pos[2]);
@@ -4933,5 +4977,96 @@ mod path_tests {
             .iter()
             .any(|e| e.id == levitas_registry::mob_effect::INVISIBILITY));
         world.mobs.insert(tid, trader);
+    }
+
+    fn flat_world_with(at: [f64; 3]) -> (World, i32) {
+        let mut world = flat_world();
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                world.chunk(cx, cz);
+            }
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(100_000);
+        std::mem::forget(rx);
+        let profile = crate::connection::Profile {
+            uuid: 1,
+            name: "Alice".to_owned(),
+            properties: Vec::new(),
+        };
+        let id = next_entity_id();
+        world.players.insert(id, Player::new(profile, tx, at));
+        (world, id)
+    }
+
+    #[test]
+    fn trader_llamas_are_tamed_only_without_their_trader_and_then_stay() {
+        let (mut world, alice) = flat_world_with([0.5, -60.0, 0.5]);
+        let (tid, llamas) = world.spawn_wandering_trader([4.5, -60.0, 4.5]);
+        let lid = llamas[0];
+        assert!(world.mobs[&lid].horse.is_some());
+        assert!(!world.use_on_horse(alice, lid, 0, ""), "the trader has it");
+        assert_eq!(world.players[&alice].riding, None);
+
+        // It outlives a trader who is killed, for a while; then a player may ride it.
+        world.mobs.remove(&tid);
+        world.tick += 1;
+        world.tick_mobs();
+        assert!(world.mobs.contains_key(&lid));
+        let left = world.mobs[&lid].despawn_timer.unwrap();
+        assert!(left > 40_000, "{left}");
+        assert!(world.use_on_horse(alice, lid, 0, ""));
+        assert_eq!(world.players[&alice].riding, Some(lid));
+        world.players.get_mut(&alice).unwrap().riding = None;
+
+        // Untamed it leaves in the end; a tame one never does.
+        for (owner, stays) in [(Some(1), true), (None, false)] {
+            let m = world.mobs.get_mut(&lid).unwrap();
+            m.horse.as_mut().unwrap().rider = None;
+            m.owner = owner;
+            m.despawn_timer = Some(3);
+            for _ in 0..5 {
+                world.tick += 1;
+                world.tick_mobs();
+            }
+            assert_eq!(world.mobs.contains_key(&lid), stays);
+        }
+    }
+
+    #[test]
+    fn skeletons_circle_their_prey_and_back_off_from_it() {
+        let (mut world, _) = flat_world_with([0.5, -60.0, 0.5]);
+        world.day_time = 18_000;
+        let run = |world: &mut World, z: f64| {
+            let id = next_entity_id();
+            let mut m = Mob::new(MobKind::Skeleton, [0.5, -60.0, z], &mut world.rng);
+            m.age = 0;
+            world.mobs.insert(id, m);
+            // It may turn round halfway, so the farthest it got sideways counts.
+            let mut aside = 0.0_f64;
+            for _ in 0..30 {
+                world.tick += 1;
+                world.tick_mobs();
+                aside = aside.max((world.mobs[&id].pos[0] - 0.5).abs());
+            }
+            (world.mobs.remove(&id).unwrap(), aside)
+        };
+        let (near, _) = run(&mut world, 3.0);
+        let from = (near.pos[0] - 0.5).hypot(near.pos[2] - 0.5);
+        assert!(from > 3.5, "backs off: {from}");
+        let (far, aside) = run(&mut world, 8.5);
+        assert!(aside > 0.8, "circles: {aside}");
+        // Facing the player all the while, not where it walks.
+        let facing = yaw_towards(far.pos, [0.5, -60.0, 0.5]);
+        let off = (far.yaw - facing).rem_euclid(360.0);
+        assert!(off < 15.0 || off > 345.0, "{off}");
+    }
+
+    #[test]
+    fn monsters_wait_half_a_minute_unseen_before_leaving() {
+        let (mut world, _) = flat_world_with([0.5, -60.0, 0.5]);
+        let mut m = Mob::new(MobKind::Zombie, [60.5, -60.0, 0.5], &mut world.rng);
+        assert!((0..8000).all(|_| !world.despawns(&m)), "just lost sight of");
+        m.unseen = 601;
+        assert!((0..8000).any(|_| world.despawns(&m)));
     }
 }

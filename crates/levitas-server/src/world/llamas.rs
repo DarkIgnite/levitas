@@ -765,6 +765,7 @@ mod tests {
         let (mut w, _) = world_with_player();
         // A trader llama without its trader leaves on its next tick.
         let llama = add(&mut w, MobKind::TraderLlama, [2.5, -60.0, 2.5]);
+        w.mobs.get_mut(&llama).unwrap().despawn_timer = Some(1);
         let mut m = w.mobs.remove(&llama).unwrap();
         state(&mut m).spits.push(Spit {
             id: next_entity_id(),

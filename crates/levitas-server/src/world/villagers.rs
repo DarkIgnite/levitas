@@ -1732,6 +1732,7 @@ impl World {
             let lz = pos[2] + (i as f64 + 1.0) * 1.5;
             let mut llama = Mob::new(MobKind::TraderLlama, [lx, pos[1], lz], &mut self.rng);
             llama.leader = Some(tid);
+            llama.despawn_timer = Some(super::mobs::TRADER_LLAMA_STAYS);
             self.mobs.insert(lid, llama);
             llamas.push(lid);
         }

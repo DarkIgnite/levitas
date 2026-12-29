@@ -11,6 +11,7 @@
 
 use levitas_nbt::{Compound, Tag};
 
+use super::llamas::is_llama;
 use super::mobs::{Mob, MobKind};
 use super::*;
 
@@ -91,6 +92,7 @@ pub fn is_horse(kind: MobKind) -> bool {
             | MobKind::SkeletonHorse
             | MobKind::ZombieHorse
             | MobKind::Llama
+            | MobKind::TraderLlama
             | MobKind::Camel
             | MobKind::CamelHusk
     )
@@ -101,13 +103,18 @@ pub fn is_horse(kind: MobKind) -> bool {
 pub(super) fn needs_taming(kind: MobKind) -> bool {
     matches!(
         kind,
-        MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::ZombieHorse | MobKind::Llama
+        MobKind::Horse
+            | MobKind::Donkey
+            | MobKind::Mule
+            | MobKind::ZombieHorse
+            | MobKind::Llama
+            | MobKind::TraderLlama
     )
 }
 
 /// Whether it can wear a saddle (llamas wear carpets instead).
 pub(super) fn takes_saddle(kind: MobKind) -> bool {
-    is_horse(kind) && kind != MobKind::Llama
+    is_horse(kind) && !is_llama(kind)
 }
 
 /// A new horse's stats, rolled as vanilla rolls them.
@@ -119,7 +126,9 @@ pub fn roll(kind: MobKind, rng: &mut Rng) -> Horse {
             0.4 + rng.f64() * 0.2 + rng.f64() * 0.2 + rng.f64() * 0.2,
             health,
         ),
-        MobKind::Donkey | MobKind::Mule | MobKind::Llama => (0.175, 0.5, health),
+        MobKind::Donkey | MobKind::Mule | MobKind::Llama | MobKind::TraderLlama => {
+            (0.175, 0.5, health)
+        }
         MobKind::SkeletonHorse => (0.2, 0.4 + rng.f64() * 0.6, 15.0),
         MobKind::ZombieHorse => (0.2, 0.4 + rng.f64() * 0.6, 25.0),
         _ => (0.09, 0.42, 32.0), // camels
@@ -135,7 +144,7 @@ pub fn roll(kind: MobKind, rng: &mut Rng) -> Horse {
         markings: match kind {
             MobKind::Horse => rng.below(5) as u8,
             // A llama's strength: 1 to 5, mostly low.
-            MobKind::Llama => {
+            MobKind::Llama | MobKind::TraderLlama => {
                 let top = rng.below(5) + 1;
                 1 + rng.below(top) as u8
             }
@@ -151,7 +160,7 @@ pub fn roll(kind: MobKind, rng: &mut Rng) -> Horse {
 pub fn roll_variant(kind: MobKind, rng: &mut Rng) -> u8 {
     match kind {
         MobKind::Horse => rng.below(7) as u8,
-        MobKind::Llama => rng.below(4) as u8,
+        MobKind::Llama | MobKind::TraderLlama => rng.below(4) as u8,
         _ => 0,
     }
 }
@@ -159,7 +168,7 @@ pub fn roll_variant(kind: MobKind, rng: &mut Rng) -> u8 {
 /// How much a food heals a horse and raises its temper, and whether it can make a
 /// tamed adult breed.
 fn food_value(kind: MobKind, item: &str) -> Option<(f32, u32, bool)> {
-    if kind == MobKind::Llama {
+    if is_llama(kind) {
         return match item {
             "minecraft:wheat" => Some((2.0, 0, false)),
             "minecraft:hay_block" => Some((10.0, 0, true)),
@@ -208,7 +217,7 @@ pub fn horse_data(id: i32, mob: &Mob) -> Writer {
                 .varint(SERIALIZER_INT)
                 .varint(i32::from(mob.variant) | i32::from(markings) << 8);
         }
-        MobKind::Llama => {
+        MobKind::Llama | MobKind::TraderLlama => {
             packet = packet
                 .u8(DATA_LLAMA_STRENGTH)
                 .varint(SERIALIZER_INT)
@@ -283,7 +292,7 @@ pub fn write_nbt(mob: &Mob, kept: Option<&Compound>, nbt: &mut Compound) {
             "Variant",
             i32::from(mob.variant) | i32::from(horse.markings) << 8,
         ),
-        MobKind::Llama => {
+        MobKind::Llama | MobKind::TraderLlama => {
             nbt.insert("Variant", i32::from(mob.variant));
             nbt.insert("Strength", i32::from(horse.markings));
         }
@@ -340,7 +349,7 @@ pub fn read_nbt(mob: &mut Mob, nbt: &Compound) {
             horse.markings = ((variant >> 8) & 0xFF).min(4) as u8;
         }
     }
-    if mob.kind == MobKind::Llama {
+    if is_llama(mob.kind) {
         horse.markings = nbt.int("Strength").unwrap_or(1).clamp(1, 5) as u8;
         mob.variant = mob.variant.min(3);
     }
@@ -402,6 +411,10 @@ impl World {
         let Some(mob) = self.mobs.get(&target) else {
             return false;
         };
+        // A trader leading it lets nobody else have it.
+        if mob.kind == MobKind::TraderLlama && mob.leader.is_some() {
+            return false;
+        }
         let kind = mob.kind;
         let adult = mob.age >= 0;
         let tame = mob.owner.is_some() || !needs_taming(kind);
@@ -642,6 +655,8 @@ impl World {
             }
             (MobKind::Mule, _) | (_, MobKind::Mule) => None,
             (x, y) if x == y => Some(x),
+            // A trader llama's young with a plain llama is a plain one.
+            (x, y) if is_llama(x) && is_llama(y) => Some(MobKind::Llama),
             _ => None,
         }
     }

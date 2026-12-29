@@ -307,10 +307,11 @@ Known gaps are listed under each phase instead of being hidden.
 
 ## Phase 5: Mobs
 
-- [ ] Natural spawning by light level, biome and time; despawning rules. Animals spawn
+- [x] Natural spawning by light level, biome and time; despawning rules. Animals spawn
       once when a chunk is generated. Monsters spawn in groups from the biome's list
       where block light is 0 and the night-dimmed sky light is low, 24+ blocks from
-      players, up to 70 per player, and despawn beyond 128 blocks (sometimes beyond 32).
+      players, up to 70 per player, and despawn beyond 128 blocks (sometimes beyond 32, once
+      unseen for half a minute).
       Inside structures their own monsters spawn instead (`spawn_overrides` of the
       structure data): fortresses on their nether brick floors (blazes, wither
       skeletons, ...), swamp huts on their spruce floors (witches), and ocean
@@ -319,13 +320,13 @@ Known gaps are listed under each phase instead of being hidden.
       guardians, mansion illagers, hut witches, end city shulkers) never despawn.
       Guardians lock a beam on their prey for four seconds (elder three) and hurt it
       for 6 (8); elder guardians give Mining Fatigue III to players within 50 blocks
-      every minute. Missing: animals respawning later.
+      every minute. Animals, water mobs and bats come
+      back over time under their own caps (`world/natural_spawning.rs`).
       Shulkers (`world/shulkers.rs`) sit fixed to their face, open up at players in
       sight within 16 blocks and fire homing bullets every 1 to 5.5 seconds (4 damage
       and Levitation for 10 seconds; players can knock them down); a closed shell has
-      20 armour; hurt below half health one may teleport within 8 blocks. Missing:
-      shulkers duplicating, dye colours, attaching to walls and ceilings when they
-      teleport.
+      20 armour; hurt below half health one may teleport within 8 blocks. They
+      attach to any face, and duplicate when hit by a bullet with the lid open.
       Bees (`world/bees.rs`): nests and hives hold up to three bees (saved as
       vanilla's `bees` list); nests in generated trees get two or three. By day in
       fair weather bees go out to `bee_attractive` flowers within 5 blocks, gather
@@ -334,8 +335,8 @@ Known gaps are listed under each phase instead of being hidden.
       honeycombs to shears or a honey bottle to a glass bottle; without a campfire
       below, or when the hive is broken (not with silk touch), the bees come out
       angry; hitting a bee angers those near. A bee stings once (poison 10 s on
-      Normal, 18 s on Hard) and dies some time later. Missing: bees kept in a silk
-      touch hive item, pollen particles, dispensers harvesting.
+      Normal, 18 s on Hard) and dies some time later. Silk touch keeps
+      the bees in the hive's item, and dispensers harvest full hives.
       Foxes, parrots, turtles and axolotls (`world/critters.rs`): foxes are red or
       white (snowy biomes), sleep by day, keep away from players and hunt chickens,
       rabbits and fish at night. Parrots come in five colours; seeds tame one in ten
@@ -346,9 +347,10 @@ Known gaps are listed under each phase instead of being hidden.
       breeding), hunt fish, squid, drowned and guardians in water, dry out after five
       minutes on land, and breed on tropical fish buckets (the water bucket comes
       back). Water buckets catch cod, salmon, pufferfish, tropical fish, axolotls and
-      tadpoles; emptying the filled bucket lets them out. Missing: what a bucket
-      remembers of its mob (colour, health), foxes carrying items and eating berries,
-      parrots on shoulders, dancing and mimicking, axolotls playing dead.
+      tadpoles; emptying the filled bucket lets them out. Buckets keep
+      their mob's health, age and looks. Foxes carry items, eat berries, pounce and
+      defend those they trust (`world/foxes.rs`); parrots perch on shoulders, dance and
+      mimic monsters (`world/parrots.rs`); axolotls play dead (`world/axolotls.rs`).
       Goats, frogs, llamas, dolphins and pandas each live in a module of their own
       behind `world/kin.rs`. Goats: screaming goats (own sounds, inherited), horns,
       ramming at things standing still 4 to 16 blocks off (horns snap into goat horns on
@@ -359,9 +361,8 @@ Known gaps are listed under each phase instead of being hidden.
       carpets. Dolphins dry out on land, must surface for air, give Dolphin's Grace,
       lead players fed fish to structures and fight back as a group. Pandas have
       main and hidden genes and the seven personalities, sneeze, eat bamboo and
-      cake, and mate only near bamboo. Missing: llama spit removal when the llama
-      despawns, frogspawn breaking at once when its water goes, a mob index for
-      goats' target scans.
+      cake, and mate only near bamboo. Trader llamas can be tamed once their trader
+      no longer leads them.
       Breezes, wardens, withers and creakings run their own AI (`kin::own_ai`).
       Breezes leap about, keep their distance, shoot wind charges whose bursts throw
       entities and flip doors, levers and buttons, and deflect projectiles. Wardens
@@ -373,9 +374,7 @@ Known gaps are listed under each phase instead of being hidden.
       get armour against arrows below half health, break blocks when hurt and heal
       over time. Creaking hearts between pale oak logs wake at night, spawn a
       creaking bound to them that freezes while watched, cannot be hurt while its
-      heart lives, dies with it and vanishes at dawn. Missing: sonic boom and wither
-      skull death messages, warning levels saved with players, projectiles shown to
-      players who join mid-flight, natural hearts noticed when their chunk loads.
+      heart lives, dies with it and vanishes at dawn.
       Armadillos roll up at threats (undead, sprinting or riding players, attackers)
       and take less damage rolled, shed scutes and give them to brushes; spiders keep
       away from them. Camels dash when their rider jumps, sit down now and then and
@@ -387,18 +386,20 @@ Known gaps are listed under each phase instead of being hidden.
       Copper golems are built from copper blocks and a pumpkin, oxidize into
       statues, are scraped and waxed, and sort items from copper chests into chests.
       Dried ghasts hydrate in water into ghastlings that grow into happy ghasts;
-      harnessed ones carry four players, steered by the first. Missing: camel husk
-      jockeys, leads, the riding input beyond what Move Vehicle and riding jumps
-      carry, copper weathering of other blocks.
+      harnessed ones carry four players, steered by the first. Husks may come riding
+      camel husks (`world/camel_jockeys.rs`), and all copper weathers, waxes and is
+      scraped (`world/copper.rs`).
 - [x] Pathfinding and AI goals. A* over walkable blocks (`world/pathfinding.rs`):
       walking, one-block jumps, drops of up to three blocks, with the wiki's per-mob
       penalties (lava, fire, magma, cactus, berry bushes, powder snow, water, fences);
-      monsters (except climbing spiders) follow paths to their target. Wandering and
+      monsters  follow paths to their target. Wandering and
       panicking mobs (`world/ai.rs`) walk paths to reachable harmless spots, fleeing
       away from what hurt them; non-swimmers in water head for land. Villagers open
       and close wooden and copper doors; some zombies break them on Hard
-      (`CanBreakDoors`); closed doors are walls to everyone else. Missing: spiders
-      climbing, boat/door-aware long-range village navigation.
+      (`CanBreakDoors`); closed doors are walls to everyone else. Spiders climb walls in their way
+      (`world/spiders.rs`). Skeletons circle their prey, and archers back off from who
+      comes close. A mob is known as the attacker during its own turn too
+      (`World::acting`), so difficulty, shields, thorns and wolves answer its blows.
 - [x] Passive mobs: cow, pig, sheep (shearing, dye), chicken, rabbit, horse family,
       wolf, cat, fox, parrot, turtle, fish, squid, axolotl, frog, bee, goat, ...
       Every 26.3 mob now exists (`KINDS` in `world/mobs.rs`): base health, hitbox,
@@ -415,39 +416,43 @@ Known gaps are listed under each phase instead of being hidden.
       client steers them, as with boats; sneaking gets off. Golden carrots and apples
       make tamed ones breed; a horse and a donkey make a mule; foals take after their
       parents. Saved as vanilla saves them (saddle in `equipment`, `attributes`).
-      Missing: horse armour, donkey and llama chests, the horse inventory screen,
-      llama caravans.
+      Horse armour, donkey and
+      llama chests and the inventory screen are in `world/horse_gear.rs`, caravans in
+      `world/caravans.rs`.
       Piglins (`world/piglins.rs`): they leave players wearing gold armour alone
       unless angered (a hit on any piglin near, or opening or breaking blocks they
       guard within 16 blocks); half carry crossbows and shoot, the rest golden
       swords; brutes always attack. Gold ingots handed over or dropped near an adult
       are admired for six seconds and bartered from `gameplay/piglin_bartering`.
       Outside the Nether piglins and brutes turn into zombified piglins and hoglins
-      into zoglins after 15 seconds. Missing: baby piglins, hunting hoglins, fear of
-      soul fire, picking up other gold items.
+      into zoglins after 15 seconds. Baby piglins, hunts for
+      hoglins, fear of soul fire and picking up gold (inspected first, then worn or
+      kept) work too.
       Done: cows (milking), pigs, sheep (natural wool colours, shearing, regrowing wool
       by eating grass), chickens (eggs, slow falling). They wander, panic when hit,
-      swim, look at players and make their sounds. Missing: the warm and cold
-      variants of cows, pigs and chickens.
+      swim, look at players and make their sounds. Cows, pigs and
+      chickens have their warm and cold variants and sound variants
+      (`world/farm_animals.rs`).
       Wolves (`world/wolves.rs`): wild ones are neutral until hit, then the pack bites
       the player for 20 to 39 seconds; a bone tames one in three tries (sits, 40
       health, red collar, dye changes it, meat mends it); tamed wolves sit or stand on
       right-click, follow and teleport to their owner, and join the owner's fights.
-      Pups of tamed wolves are tamed. Missing: biome wolf variants and sound variants
-      (all pale and classic), wolves hunting sheep, skeletons and rabbits, armour,
-      shaking dry, wagging tails and health-based growls.
+      Pups of tamed wolves are tamed. Wild ones
+      hunt sheep, rabbits, foxes and skeletons; wolves shake dry, beg, and wear armour
+      (`world/wolf_armor.rs`).
       Wolves wear their biome's coat (26.3's wolf variants). Cats: tamed with raw cod or
       salmon, sit, collars, random coats, follow and teleport, bred with fish; wild ones keep
-      away from players; strays turn up next to villagers. Missing for cats: lying on beds
-      and chests, scaring creepers and phantoms, morning gifts, ocelots.
-      Rabbits: 3 health, bolt from players within 5 blocks, breed on carrots, golden
+      away from players; strays turn up next to villagers. Cats lie on
+      beds and chests, scare creepers and phantoms and bring morning gifts
+      (`world/cats.rs`); ocelots come to trust players (`world/ocelots.rs`).
+      Rabbits: 3 health, bolt from players within 10 blocks, breed on carrots, golden
       carrots and dandelions, spawn from the biomes' creature lists, drop by their loot
-      table. Missing: biome coat variants (all brown), hopping animation timing, the
-      killer bunny, eating carrot crops.
+      table. Coats go by biome; they raid carrot crops, and there is the killer bunny
+      (`world/rabbits.rs`).
       Squid, cod and salmon (`MobKind::swims`): they drift to goals inside the water, flee
       faster when hurt, dry out (1 damage a second) on land, and spawn in one freshly
-      generated water chunk in three from the biome's water lists. Missing: schooling,
-      ink clouds, pufferfish puffing up, and what a bucket keeps of its fish.
+      generated water chunk in three from the biome's water lists. Fish swim in schools,
+      squid squirt ink and pufferfish puff up and sting (`world/fish.rs`).
 - [x] Hostile mobs: zombie variants, skeleton variants, creeper, spider, enderman,
       slime, witch, phantom, drowned, pillager, silverfish, ...
       Variants share their base mob's behaviour (`MobKind::family`): husks (zombies
@@ -456,9 +461,9 @@ Known gaps are listed under each phase instead of being hidden.
       seconds; snowy biomes), cave spiders (12 health, small, poison 7 or 15 seconds on
       Normal and Hard; from mineshaft spawners) and slimes (three sizes by size squared
       health, size as damage and none for the smallest, split when they die, hop;
-      swamps). Husks and strays spawn only under open sky. Missing: slime chunks
-      underground (and moon phases in swamps), converting under water or in powder
-      snow. Mobs ride mobs (`world/jockeys.rs`): spider jockeys, baby zombies (5%)
+      swamps). Husks and strays spawn only under open sky. Slimes also
+      come in slime chunks and by the moon in swamps; zombies turn into drowned under
+      water and skeletons into strays in powder snow (`world/conversions.rs`). Mobs ride mobs (`world/jockeys.rs`): spider jockeys, baby zombies (5%)
       that may ride chickens, zombie reinforcements on Hard, drowned spawning with
       tridents they throw, fishing rods or nautilus shells, and skeleton trap horses
       from thunderstorm lightning that turn into four skeleton horsemen.
@@ -480,19 +485,21 @@ Known gaps are listed under each phase instead of being hidden.
       things and fireballs by teleporting, and teleport away from water and rain.
       Monster spawners (`world/spawners.rs`) in generated chunks spawn blazes in the
       Nether and zombies, skeletons or spiders in the overworld, with players near.
-- [ ] Mob drops, experience, equipment, babies, riding. Drops come from the vanilla
+- [x] Mob drops, experience, equipment, babies, riding. Drops come from the vanilla
       entity loot tables (sheep drop their colour's wool); experience by kind (the
       data generator's rewards, 1 to 3 for animals, none for creakings); armed mobs
       spawn with their weapons; babies grow up; players ride horses, camels and
-      happy ghasts, and mobs ride mobs. Missing: mobs picking up armour and weapons,
-      equipment drop chances.
+      happy ghasts, and mobs ride mobs. Monsters spawn in armour, pick up
+      better gear and drop it by its chances (`world/equipment.rs`).
 - [x] Breeding, taming, leashes, name tags. Breeding works (`world/breeding.rs`): food
       puts adults in love, partners meet and make a baby that grows up in 20 minutes
       (faster when fed), parents rest 5 minutes, breeding drops experience, and animals
       follow players holding their food. Wolves can be tamed; name tags work. Leads
       work (`world/leads.rs`): leashing, pulling and snapping, leash knots on fences,
-      saved as vanilla. Cats, parrots, horses and llamas are tamed too. Missing: leads
-      held by mobs, shears cutting leads.
+      saved as vanilla. Cats, parrots, horses and llamas are tamed too. Mobs hold leads too, and shears cut
+      them.
+- [ ] Last details: leads on boats and on a happy ghast's harness, mobs charging with
+      spears, hoglin jockeys, armour of magma cubes, wolves' anger saved with them.
 
 ## Phase 6: Farming, nature and time
 
