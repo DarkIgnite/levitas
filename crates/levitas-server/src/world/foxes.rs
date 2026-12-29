@@ -282,9 +282,11 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob, asleep: bool, night: b
     } else {
         fight(w, id, mob, &mut f)
             || flee(w, id, mob, &mut f)
-            || (night && hunt(w, mob, &mut f))
-            || forage(w, id, mob, &mut f)
+            || (mob.panic == 0 && ((night && hunt(w, mob, &mut f)) || forage(w, id, mob, &mut f)))
     };
+    if mob.panic > 0 {
+        f.pounce = Pounce::Ready;
+    }
     put(mob, f);
     if flags(mob) != before {
         w.send_to_viewers(mob, flags_data(id, mob));

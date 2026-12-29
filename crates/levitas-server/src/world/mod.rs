@@ -2460,6 +2460,11 @@ mod skin_tests {
         assert_eq!(r.varint().unwrap(), 0);
         assert_eq!((r.u8().unwrap(), r.varint().unwrap()), (16, 0));
         assert_eq!(r.u8().unwrap(), 0x7F);
+        // No parrot on either shoulder.
+        for index in [19, 20] {
+            assert_eq!((r.u8().unwrap(), r.varint().unwrap()), (index, 19));
+            assert_eq!(r.varint().unwrap(), 0);
+        }
         assert_eq!(r.u8().unwrap(), 0xFF);
     }
 }
