@@ -23,6 +23,7 @@ mod camel_jockeys;
 mod camels;
 mod campfire;
 mod caravans;
+mod cats;
 mod cauldron;
 mod clouds;
 mod combat;
@@ -76,6 +77,7 @@ mod mobs;
 mod monsters;
 mod natural_spawning;
 mod nature;
+mod ocelots;
 mod pandas;
 mod pathfinding;
 mod piglins;
@@ -107,6 +109,7 @@ mod villagers;
 mod wardens;
 mod weather;
 mod withers;
+mod wolf_armor;
 mod wolves;
 
 use std::collections::{HashMap, HashSet};
@@ -726,6 +729,9 @@ struct World {
     /// Mobs are saved apart from blocks, in `entities/` region files like vanilla.
     entity_storage: RegionStorage,
     mobs: HashMap<i32, mobs::Mob>,
+    /// The cats, ocelots and wolves other mobs keep away from, listed anew every tick
+    /// (`cats.rs`).
+    scarers: Vec<(i32, mobs::MobKind, [f64; 3])>,
     arrows: HashMap<i32, arrows::Arrow>,
     orbs: HashMap<i32, experience::XpOrb>,
     /// Loaded chunks that held mobs at the last save, so emptied ones are saved too.
@@ -881,6 +887,7 @@ impl World {
             storage: RegionStorage::new(folder.join("region")),
             entity_storage: RegionStorage::new(folder.join("entities")),
             mobs: HashMap::new(),
+            scarers: Vec::new(),
             arrows: HashMap::new(),
             orbs: HashMap::new(),
             mob_chunks: HashSet::new(),

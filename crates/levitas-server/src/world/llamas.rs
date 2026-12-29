@@ -555,6 +555,9 @@ impl World {
                 }
                 Hit::Mob(mid) => {
                     let landed = self.hit_mob(mid, SPIT_DAMAGE, None, away, "minecraft:spit");
+                    if landed {
+                        self.wolf_struck_by(mid, shooter);
+                    }
                     // A llama hit by another's spit spits back.
                     if let Some(m) = self.mobs.get_mut(&mid).filter(|m| landed && m.alive()) {
                         if is_llama(m.kind) {

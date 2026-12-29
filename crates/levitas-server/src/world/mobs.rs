@@ -1174,7 +1174,7 @@ pub struct Mob {
     pub fire_ticks: u32,
     pub fuse: Option<u32>,
     /// Whether a player dealt the last hit (some loot needs it).
-    killed_by_player: bool,
+    pub(super) killed_by_player: bool,
     /// The weapon enchantments of the player who last hit it, for looting.
     looting: Enchantments,
     /// Negative while a baby (it grows up at 0), positive while resting after breeding.
@@ -2180,6 +2180,7 @@ impl World {
     }
 
     pub(super) fn tick_mobs(&mut self) {
+        super::cats::list_scarers(self);
         let ids: Vec<i32> = self.mobs.keys().copied().collect();
         for id in ids {
             let Some(mut mob) = self.mobs.remove(&id) else {
@@ -2306,7 +2307,7 @@ impl World {
             } else if !mob.kind.is_monster() {
                 self.tick_breeding(id, &mut mob);
             }
-            if matches!(mob.kind, MobKind::Wolf | MobKind::Cat) {
+            if matches!(mob.kind, MobKind::Wolf | MobKind::Cat | MobKind::Ocelot) {
                 self.tick_wolf(id, &mut mob);
             }
             let admiring = super::piglins::is_piglin(mob.kind) && self.tick_piglin(id, &mut mob);
@@ -2738,10 +2739,16 @@ impl World {
                 && fallen > 3.0
                 && !matches!(
                     mob.kind,
-                    MobKind::Chicken | MobKind::MagmaCube | MobKind::Slime | MobKind::IronGolem
+                    MobKind::Chicken
+                        | MobKind::MagmaCube
+                        | MobKind::Slime
+                        | MobKind::IronGolem
+                        | MobKind::Cat
+                        | MobKind::Ocelot
                 )
             {
-                mob.health -= (fallen - 3.0).ceil() as f32;
+                let hurt = (fallen - 3.0).ceil() as f32;
+                mob.health -= self.wolf_armor_absorbs(mob, hurt, "minecraft:fall");
             }
             // Mobs big enough (width x width x height over 0.512) trample farmland, if
             // mob griefing allows.
@@ -3097,7 +3104,10 @@ impl World {
             mob.last_damage = damage;
         }
         mob.hurt_ticks = HURT_TICKS;
-        mob.health -= dealt;
+        // Wolf armour takes the hit for its wearer (`wolf_armor.rs`).
+        let past = self.wolf_armor_absorbs(&mut mob, dealt, damage_type);
+        let absorbed = past < dealt;
+        mob.health -= past;
         if mob.health > 0.0 {
             self.shulker_hurt(&mut mob);
         }
@@ -3154,7 +3164,7 @@ impl World {
         let killed = mob.health <= 0.0 && mob.dying.is_none();
         if mob.health <= 0.0 {
             self.kill_mob(target, &mut mob);
-        } else {
+        } else if !absorbed {
             let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(&mob));
             self.mob_sound(&mob, &sound);
         }
@@ -3257,6 +3267,7 @@ impl World {
         super::equipment::killed(self, mob, by_player, looting);
         // A horse's saddle, armour and chest (with what is in it), a llama's carpet.
         super::horse_gear::killed(self, mob);
+        self.wolf_armor_dropped(mob);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
         if mob.age < 0 && !(super::jockeys::zombie_kin(mob.kind) || mob.kind == MobKind::Zoglin) {
@@ -3320,7 +3331,7 @@ impl World {
             self.name_mob(id, target, slot);
             return;
         }
-        if matches!(mob.kind, MobKind::Wolf | MobKind::Cat) {
+        if matches!(mob.kind, MobKind::Wolf | MobKind::Cat | MobKind::Ocelot) {
             self.use_on_wolf(id, target, slot, held);
             return;
         }

@@ -615,6 +615,9 @@ impl World {
             "minecraft:loom" => (View::Loom(pos), menu::LOOM, "Loom"),
             "minecraft:brewing_stand" => (View::Brewing(pos), menu::BREWING_STAND, "Brewing Stand"),
             "minecraft:chest" | "minecraft:trapped_chest" => {
+                if self.cat_keeps_shut(pos, state) {
+                    return true; // a cat sits on it (`cats.rs`)
+                }
                 let partner = blocks::chest_partner(state, pos)
                     .filter(|&q| blocks::same_block(self.block(q), state));
                 match partner {

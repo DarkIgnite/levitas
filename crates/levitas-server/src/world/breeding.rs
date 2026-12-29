@@ -63,6 +63,7 @@ pub fn is_food(kind: MobKind, item: &str) -> bool {
         | MobKind::CamelHusk
         | MobKind::Sniffer
         | MobKind::Ocelot
+        | MobKind::Cat
         | MobKind::Strider
         | MobKind::Hoglin => {
             let short = kind.name().trim_start_matches("minecraft:");

@@ -152,7 +152,7 @@ pub fn bee_data(id: i32, mob: &Mob) -> Writer {
         flags |= FLAG_NECTAR;
     }
     let anger = if mob.anger > 0 {
-        i64::from(mob.anger)
+        super::wolves::ANGRY_UNTIL_TOLD
     } else {
         -1
     };
@@ -307,6 +307,8 @@ impl World {
         let Some(p) = self.players.get(&pid).filter(|p| p.alive && p.survival()) else {
             mob.anger = 0;
             mob.hunting = None;
+            let data = bee_data(id, mob_with(mob, bee));
+            self.send_to_viewers(mob, data);
             return;
         };
         let body = [p.pos[0], p.pos[1] + 0.9, p.pos[2]];

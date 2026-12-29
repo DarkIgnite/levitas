@@ -209,7 +209,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
 
 /// A baby takes the variant of one of its parents.
 pub(super) fn baby_made(rng: &mut Rng, a: &Mob, b: &Mob, baby: &mut Mob) {
-    if has_variants(baby.kind) || baby.kind == MobKind::Wolf {
+    if has_variants(baby.kind) {
         let parent = if rng.below(2) == 0 { a } else { b };
         baby.variant = parent.variant;
     }

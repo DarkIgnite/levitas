@@ -1,7 +1,8 @@
 //! Dispatch to mobs whose behaviour lives in a module of its own: goats, frogs (and
 //! tadpoles), llamas, dolphins, pandas, breezes, wardens, withers, creakings,
 //! armadillos, camels, sniffers, allays, bats, copper golems and happy ghasts; the
-//! variants of farm animals and wolves, rabbits, and fish and squid.
+//! variants of farm animals and wolves, rabbits, and fish and squid; and the parts of
+//! wolves, cats and ocelots kept outside `wolves.rs`'s shared code.
 //!
 //! Each module provides the same hooks, called from the shared mob code:
 //! - `spawned(w, mob, biome)`: a mob generated with a chunk, in `biome`;
@@ -104,6 +105,7 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
 
 pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>) {
     match mob.kind {
+        MobKind::Wolf | MobKind::Cat => super::wolves::hurt(w, id, mob, attacker),
         MobKind::Goat => super::goats::hurt(w, id, mob, attacker),
         MobKind::Frog | MobKind::Tadpole => super::frogs::hurt(w, id, mob, attacker),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::hurt(w, id, mob, attacker),
@@ -129,6 +131,12 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
 
 pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
     match mob.kind {
+        MobKind::Wolf => {
+            let mut out = super::wolves::spawn_extras(id, mob);
+            out.extend(super::farm_animals::spawn_extras(id, mob)); // its sound variant
+            out
+        }
+        MobKind::Cat | MobKind::Ocelot => super::wolves::spawn_extras(id, mob),
         MobKind::Goat => super::goats::spawn_extras(id, mob),
         MobKind::Frog | MobKind::Tadpole => super::frogs::spawn_extras(id, mob),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::spawn_extras(id, mob),
@@ -145,7 +153,7 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
         MobKind::Bat => super::bats::spawn_extras(id, mob),
         MobKind::CopperGolem => super::copper_golems::spawn_extras(id, mob),
         MobKind::HappyGhast => super::happy_ghasts::spawn_extras(id, mob),
-        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken => {
             super::farm_animals::spawn_extras(id, mob)
         }
         MobKind::Rabbit => super::rabbits::spawn_extras(id, mob),
@@ -156,6 +164,11 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
 
 pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
     match mob.kind {
+        MobKind::Wolf => {
+            super::wolves::write_nbt(mob, nbt);
+            super::farm_animals::write_nbt(mob, nbt); // its sound variant
+        }
+        MobKind::Ocelot => super::wolves::write_nbt(mob, nbt),
         MobKind::Goat => super::goats::write_nbt(mob, nbt),
         MobKind::Frog | MobKind::Tadpole => super::frogs::write_nbt(mob, nbt),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::write_nbt(mob, nbt),
@@ -172,9 +185,7 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
         MobKind::Bat => super::bats::write_nbt(mob, nbt),
         MobKind::CopperGolem => super::copper_golems::write_nbt(mob, nbt),
         MobKind::HappyGhast => super::happy_ghasts::write_nbt(mob, nbt),
-        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
-            super::farm_animals::write_nbt(mob, nbt)
-        }
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken => super::farm_animals::write_nbt(mob, nbt),
         MobKind::Rabbit => super::rabbits::write_nbt(mob, nbt),
         kind if super::fish::is_fish(kind) => super::fish::write_nbt(mob, nbt),
         _ => {}
@@ -183,6 +194,11 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
 
 pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     match mob.kind {
+        MobKind::Wolf => {
+            super::wolves::read_nbt(mob, nbt);
+            super::farm_animals::read_nbt(mob, nbt); // its sound variant
+        }
+        MobKind::Ocelot => super::wolves::read_nbt(mob, nbt),
         MobKind::Goat => super::goats::read_nbt(mob, nbt),
         MobKind::Frog | MobKind::Tadpole => super::frogs::read_nbt(mob, nbt),
         MobKind::Llama | MobKind::TraderLlama => super::llamas::read_nbt(mob, nbt),
@@ -199,9 +215,7 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         MobKind::Bat => super::bats::read_nbt(mob, nbt),
         MobKind::CopperGolem => super::copper_golems::read_nbt(mob, nbt),
         MobKind::HappyGhast => super::happy_ghasts::read_nbt(mob, nbt),
-        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
-            super::farm_animals::read_nbt(mob, nbt)
-        }
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken => super::farm_animals::read_nbt(mob, nbt),
         MobKind::Rabbit => super::rabbits::read_nbt(mob, nbt),
         kind if super::fish::is_fish(kind) => super::fish::read_nbt(mob, nbt),
         _ => {}
@@ -254,9 +268,10 @@ pub(super) fn baby_made(rng: &mut Rng, a: &Mob, b: &Mob, baby: &mut Mob) {
         super::goats::bred_baby(rng, a, b, baby);
     }
     match baby.kind {
-        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken => {
             super::farm_animals::baby_made(rng, a, b, baby)
         }
+        MobKind::Wolf | MobKind::Cat => super::wolves::bred_baby(rng, a, b, baby),
         MobKind::Rabbit => super::rabbits::baby_made(rng, a, b, baby),
         _ => {}
     }
