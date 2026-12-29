@@ -1,6 +1,7 @@
 //! Dispatch to mobs whose behaviour lives in a module of its own: goats, frogs (and
 //! tadpoles), llamas, dolphins, pandas, breezes, wardens, withers, creakings,
-//! armadillos, camels, sniffers, allays, bats, copper golems and happy ghasts.
+//! armadillos, camels, sniffers, allays, bats, copper golems and happy ghasts; the
+//! variants of farm animals and wolves, rabbits, and fish and squid.
 //!
 //! Each module provides the same hooks, called from the shared mob code:
 //! - `spawned(w, mob, biome)`: a mob generated with a chunk, in `biome`;
@@ -40,6 +41,11 @@ pub(super) fn spawned(w: &mut World, mob: &mut Mob, biome: &str) {
         MobKind::Bat => super::bats::spawned(w, mob, biome),
         MobKind::CopperGolem => super::copper_golems::spawned(w, mob, biome),
         MobKind::HappyGhast => super::happy_ghasts::spawned(w, mob, biome),
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken => {
+            super::farm_animals::spawned(w, mob, biome)
+        }
+        MobKind::Rabbit => super::rabbits::spawned(w, mob, biome),
+        kind if super::fish::is_fish(kind) => super::fish::spawned(w, mob, biome),
         _ => {}
     }
 }
@@ -62,6 +68,9 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         MobKind::Bat => super::bats::tick(w, id, mob),
         MobKind::CopperGolem => super::copper_golems::tick(w, id, mob),
         MobKind::HappyGhast => super::happy_ghasts::tick(w, id, mob),
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken => super::farm_animals::tick(w, id, mob),
+        MobKind::Rabbit => super::rabbits::tick(w, id, mob),
+        kind if super::fish::is_fish(kind) => super::fish::tick(w, id, mob),
         _ => false,
     }
 }
@@ -111,6 +120,7 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
         MobKind::Bat => super::bats::hurt(w, id, mob, attacker),
         MobKind::CopperGolem => super::copper_golems::hurt(w, id, mob, attacker),
         MobKind::HappyGhast => super::happy_ghasts::hurt(w, id, mob, attacker),
+        kind if super::fish::is_fish(kind) => super::fish::hurt(w, id, mob, attacker),
         // The zombies call for help (`jockeys.rs`).
         other if super::jockeys::zombie_kin(other) => super::jockeys::hurt(w, id, mob, attacker),
         _ => {}
@@ -135,6 +145,11 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
         MobKind::Bat => super::bats::spawn_extras(id, mob),
         MobKind::CopperGolem => super::copper_golems::spawn_extras(id, mob),
         MobKind::HappyGhast => super::happy_ghasts::spawn_extras(id, mob),
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
+            super::farm_animals::spawn_extras(id, mob)
+        }
+        MobKind::Rabbit => super::rabbits::spawn_extras(id, mob),
+        kind if super::fish::is_fish(kind) => super::fish::spawn_extras(id, mob),
         _ => Vec::new(),
     }
 }
@@ -157,6 +172,11 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
         MobKind::Bat => super::bats::write_nbt(mob, nbt),
         MobKind::CopperGolem => super::copper_golems::write_nbt(mob, nbt),
         MobKind::HappyGhast => super::happy_ghasts::write_nbt(mob, nbt),
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
+            super::farm_animals::write_nbt(mob, nbt)
+        }
+        MobKind::Rabbit => super::rabbits::write_nbt(mob, nbt),
+        kind if super::fish::is_fish(kind) => super::fish::write_nbt(mob, nbt),
         _ => {}
     }
 }
@@ -179,6 +199,11 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         MobKind::Bat => super::bats::read_nbt(mob, nbt),
         MobKind::CopperGolem => super::copper_golems::read_nbt(mob, nbt),
         MobKind::HappyGhast => super::happy_ghasts::read_nbt(mob, nbt),
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
+            super::farm_animals::read_nbt(mob, nbt)
+        }
+        MobKind::Rabbit => super::rabbits::read_nbt(mob, nbt),
+        kind if super::fish::is_fish(kind) => super::fish::read_nbt(mob, nbt),
         _ => {}
     }
 }
@@ -228,6 +253,13 @@ pub(super) fn baby_made(rng: &mut Rng, a: &Mob, b: &Mob, baby: &mut Mob) {
     if baby.kind == MobKind::Goat {
         super::goats::bred_baby(rng, a, b, baby);
     }
+    match baby.kind {
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
+            super::farm_animals::baby_made(rng, a, b, baby)
+        }
+        MobKind::Rabbit => super::rabbits::baby_made(rng, a, b, baby),
+        _ => {}
+    }
 }
 
 /// The sound family to use in place of `MobKind::sound()` (screaming goats).
@@ -235,6 +267,9 @@ pub(super) fn sound_name(mob: &Mob) -> &'static str {
     match mob.kind {
         MobKind::Goat => super::goats::sound_name(mob).unwrap_or(mob.kind.sound()),
         MobKind::CopperGolem => super::copper_golems::sound_name(mob),
+        MobKind::Cow | MobKind::Pig | MobKind::Chicken | MobKind::Wolf => {
+            super::farm_animals::sound_family(mob)
+        }
         _ => mob.kind.sound(),
     }
 }
@@ -386,6 +421,7 @@ pub(super) fn damage_taken(
         MobKind::Horse | MobKind::ZombieHorse => {
             super::horse_gear::damage_taken(w, id, mob, damage, damage_type, attacker)
         }
+        MobKind::Rabbit => super::rabbits::damage_taken(w, id, mob, damage, damage_type, attacker),
         _ => damage,
     }
 }

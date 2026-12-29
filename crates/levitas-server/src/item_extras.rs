@@ -35,6 +35,12 @@ pub const KNOWN: &[&str] = &[
     "minecraft:base_color",
     "minecraft:firework_explosion",
     "minecraft:fireworks",
+    crate::buckets::ENTITY_DATA,
+    crate::buckets::AXOLOTL_VARIANT,
+    crate::buckets::SALMON_SIZE,
+    crate::buckets::TROPICAL_PATTERN,
+    crate::buckets::TROPICAL_BASE_COLOR,
+    crate::buckets::TROPICAL_PATTERN_COLOR,
 ];
 
 struct Store {

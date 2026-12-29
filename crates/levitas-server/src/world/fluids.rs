@@ -531,6 +531,8 @@ impl World {
                 if fluid == Fluid::Water && self.dimension.ultrawarm() {
                     let pos = offset(hit, face);
                     self.play_sound("minecraft:block.fire.extinguish", pos, None);
+                    // A mob in the bucket comes out all the same.
+                    self.release_from_bucket(stack, pos);
                     self.exchange_held(id, slot, "minecraft:bucket");
                     return true;
                 }
@@ -553,7 +555,7 @@ impl World {
                     (pos, FluidState::source(fluid).block())
                 };
                 self.set_block_updating(pos, target);
-                self.release_from_bucket(item_name, pos);
+                self.release_from_bucket(stack, pos);
                 let sound = match fluid {
                     Fluid::Water => "empty",
                     Fluid::Lava => "empty_lava",

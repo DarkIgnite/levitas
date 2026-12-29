@@ -1236,6 +1236,9 @@ pub struct Mob {
     pub owner: Option<u128>,
     /// Cats: their coat, an ID in the `cat_variant` registry.
     pub variant: u8,
+    /// Cows, pigs, chickens and wolves: the sounds they make, an ID in their
+    /// `*_sound_variant` registry (`farm_animals.rs`).
+    pub sound_variant: u8,
     pub sitting: bool,
     pub collar: u8,
     /// Wandering trader despawn countdown in ticks.
@@ -1246,7 +1249,7 @@ pub struct Mob {
     pub panic_ticks: u32,
     /// What it was loaded from, so that tags Levitas does not handle (a horse's saddle,
     /// a fox's trusted players) are saved back.
-    kept: Option<Box<Compound>>,
+    pub(super) kept: Option<Box<Compound>>,
     /// Horses and their kin: saddle, temper, rider and the stats they were born with.
     pub horse: Option<Box<super::horses::Horse>>,
     /// Piglins: the gold they admire, and for how many more ticks.
@@ -1376,9 +1379,15 @@ impl Mob {
                 MobKind::Cat => rng.below(cat_variants().max(1)) as u8,
                 MobKind::Wolf => wolf_variant_id("minecraft:pale").unwrap_or(0),
                 MobKind::Piglin => rng.below(2) as u8,
+                // These take their biome's on their first turn.
+                MobKind::Rabbit => super::farm_animals::UNSETTLED,
+                other if super::farm_animals::new_variant(other).is_some() => {
+                    super::farm_animals::UNSETTLED
+                }
                 other => super::critters::roll_variant(other, rng)
                     .unwrap_or_else(|| super::horses::roll_variant(other, rng)),
             },
+            sound_variant: super::farm_animals::roll_sound(kind, rng),
             sitting: false,
             collar: super::wolves::DEFAULT_COLLAR,
             gear: None,
@@ -1412,7 +1421,7 @@ impl Mob {
 
     /// Hitbox width and height: babies are half size, magma cubes grow with theirs.
     pub fn size(&self) -> (f64, f64) {
-        let (width, height) = self.kind.size();
+        let (width, height) = super::fish::size(self).unwrap_or_else(|| self.kind.size());
         if self.kind.family() == MobKind::MagmaCube {
             let s = f64::from(self.slime_size);
             return (width * s, height * s);
@@ -1828,7 +1837,8 @@ impl Mob {
                 .and_then(Tag::as_f64)
                 .map_or(mob.max_health(), |h| h as f32);
         }
-        mob.persistent = nbt.int("PersistenceRequired").unwrap_or(0) != 0;
+        // Besides what a module read (`FromBucket`).
+        mob.persistent |= nbt.int("PersistenceRequired").unwrap_or(0) != 0;
         mob.kept = Some(Box::new(nbt.clone()));
         Some(mob)
     }
@@ -2471,7 +2481,7 @@ impl World {
             return;
         }
         // Rabbits and wild cats bolt from players who come close.
-        let shy = mob.kind == MobKind::Rabbit
+        let shy = (mob.kind == MobKind::Rabbit && !super::rabbits::is_killer(mob))
             || (matches!(mob.kind, MobKind::Cat | MobKind::Fox) && mob.owner.is_none());
         let scared_of = (shy && !panicking)
             .then(|| {
@@ -2651,7 +2661,9 @@ impl World {
             let (dx, dz) = (target[0] - mob.pos[0], target[1] - mob.pos[2]);
             let distance = dx.hypot(dz).max(1e-6);
             let mut speed = mob.kind.speed() * if mob.panic > 0 { 2.0 } else { 1.0 };
-            speed *= super::jockeys::speed_factor(mob) * super::caravans::speed_factor(mob);
+            speed *= super::jockeys::speed_factor(mob)
+                * super::caravans::speed_factor(mob)
+                * super::rabbits::speed_factor(mob);
             let speed_boost = mob.effect_level(levitas_registry::mob_effect::SPEED);
             let slowness = mob.effect_level(levitas_registry::mob_effect::SLOWNESS);
             if speed_boost > 0 || slowness > 0 {
@@ -2886,7 +2898,7 @@ impl World {
                 mob.egg_ticks = mob.egg_ticks.saturating_sub(1);
                 if mob.egg_ticks == 0 {
                     mob.egg_ticks = 6000 + self.rng.below(6000);
-                    if let Some(egg) = ItemInfo::id_of("minecraft:egg") {
+                    if let Some(egg) = ItemInfo::id_of(super::farm_animals::egg_of(mob)) {
                         self.scatter_item(mob.pos, Stack::new(egg, 1));
                     }
                     self.mob_sound(mob, "minecraft:entity.chicken.egg");
