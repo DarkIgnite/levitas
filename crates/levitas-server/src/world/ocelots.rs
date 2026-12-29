@@ -82,9 +82,36 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     }
 }
 
+/// Ocelots appear on grass in jungles at any light, two tries in three, away from
+/// players; one in twenty is a kitten.
+pub(super) fn spawn_group(w: &mut World, at: BlockPos, size: u32) {
+    let (mut x, mut z) = (at.x, at.z);
+    for _ in 0..size {
+        x += w.rng.below(11) as i32 - 5;
+        z += w.rng.below(11) as i32 - 5;
+        let pos = [f64::from(x) + 0.5, f64::from(at.y), f64::from(z) + 0.5];
+        let grass = w
+            .loaded_state(BlockPos::new(x, at.y - 1, z))
+            .is_some_and(|s| crate::blocks::name(s) == "minecraft:grass_block");
+        let near_player = w.players.values().any(|p| {
+            let d: f64 = (0..3).map(|i| (p.pos[i] - pos[i]).powi(2)).sum();
+            d.sqrt() < super::monsters::SPAWN_DISTANCE
+        });
+        if !grass || near_player || w.rng.below(3) == 0 || !w.mob_fits(MobKind::Ocelot, pos) {
+            continue;
+        }
+        let mut mob = Mob::new(MobKind::Ocelot, pos, &mut w.rng);
+        if w.rng.below(20) == 0 {
+            mob.age = super::breeding::BABY_AGE;
+        }
+        w.mobs.insert(next_entity_id(), mob);
+    }
+}
+
 /// An ocelot's turn: wary of players unless it trusts them, and hunting.
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
     mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
+    super::wolves::lived_on(mob);
     if !trusting(mob) {
         super::cats::wary(w, mob);
         // Running from players who come close, unless they hold fish.
@@ -172,6 +199,29 @@ mod tests {
         // Trusting, it falls in love with more fish.
         w.use_on_wolf(PLAYER, id, SLOT, "minecraft:cod");
         assert!(w.mobs[&id].love > 0);
+    }
+
+    #[test]
+    fn ocelots_spawn_on_grass_and_wary_ones_leave_when_far() {
+        let mut w = world();
+        w.players.get_mut(&PLAYER).unwrap().pos = [300.5, -60.0, 8.5];
+        for _ in 0..40 {
+            spawn_group(&mut w, BlockPos::new(8, -60, 8), 3);
+        }
+        assert!(!w.mobs.is_empty());
+        assert!(w.mobs.values().all(|m| m.kind == MobKind::Ocelot));
+        // Not on air.
+        w.mobs.clear();
+        spawn_group(&mut w, BlockPos::new(8, -50, 8), 30);
+        assert!(w.mobs.is_empty());
+        let mut mob = Mob::new(MobKind::Ocelot, [8.5, -60.0, 8.5], &mut w.rng);
+        assert!(!w.despawns(&mob), "too new to leave");
+        for _ in 0..2400 {
+            super::super::wolves::lived_on(&mut mob);
+        }
+        assert!(w.despawns(&mob));
+        pet_mut(&mut mob).trusting = true;
+        assert!(!w.despawns(&mob), "a trusting one stays");
     }
 
     #[test]

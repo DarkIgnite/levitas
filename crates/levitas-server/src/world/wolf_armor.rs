@@ -127,16 +127,14 @@ impl World {
                 }
                 true
             }
-            "minecraft:shears" if !armor.is_empty() => {
+            // Curse of Binding holds it on, but not against creative mode.
+            "minecraft:shears"
+                if !armor.is_empty()
+                    && (!survival || armor.enchants.level_of("minecraft:binding_curse") == 0) =>
+            {
                 pet_mut(mob).armor = Stack::EMPTY;
                 self.send_to_viewers(mob, armor_packet(id, Stack::EMPTY));
-                self.play_sound_at(
-                    "minecraft:item.armor.unequip_wolf",
-                    mob.pos,
-                    1.0,
-                    1.0,
-                    None,
-                );
+                self.play_sound_at("minecraft:item.armor.unequip_wolf", mob.pos, 1.0, 1.0, None);
                 self.scatter_item(mob.pos, armor);
                 if survival {
                     self.damage_item(player, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
@@ -154,22 +152,31 @@ impl World {
         self.send(player, update);
     }
 
-    /// What of `damage` gets past the armour: none of it, unless the armour is not
-    /// worn or the damage type goes through it.
+    /// What of `damage` gets past a wolf's armour: none of it, unless the armour is
+    /// not worn or the damage type goes through it. Viewers see the wear on the wolf's
+    /// next turn (`wolves.rs`).
     pub(super) fn wolf_armor_absorbs(
         &mut self,
-        id: i32,
         mob: &mut Mob,
         damage: f32,
         damage_type: &str,
     ) -> f32 {
+        if mob.kind != MobKind::Wolf {
+            return damage;
+        }
         let armor = worn(mob);
         if armor.is_empty() || bypasses(damage_type) || damage <= 0.0 {
             return damage;
         }
         let max = max_durability(armor);
         let before = max - armor.damage;
-        let after = before - damage.ceil() as i32;
+        // Unbreaking spares wear as it does on tools.
+        let unbreaking = armor.enchants.level_of("minecraft:unbreaking");
+        let points = (damage.ceil() as i32).min(max * 8);
+        let wear = (0..points)
+            .filter(|_| unbreaking == 0 || self.rng.below(unbreaking + 1) == 0)
+            .count() as i32;
+        let after = before - wear;
         let st = pet_mut(mob);
         if after <= 0 {
             st.armor = Stack::EMPTY;
@@ -184,21 +191,6 @@ impl World {
             };
             self.play_sound_at(sound, mob.pos, 1.0, 1.0, None);
         }
-        let shown = pet_mut(mob).armor;
-        self.send_to_viewers(mob, armor_packet(id, shown));
-        // It still flashes red.
-        let kind = SyncedRegistry::get("minecraft:damage_type")
-            .and_then(|r| r.id_of(damage_type))
-            .unwrap_or(0);
-        self.send_to_viewers(
-            mob,
-            Writer::packet(clientbound::DAMAGE_EVENT)
-                .varint(id)
-                .varint(kind)
-                .varint(0)
-                .varint(0)
-                .bool(false),
-        );
         0.0
     }
 
@@ -284,10 +276,17 @@ mod tests {
         w.hit_mob(id, 6.0, None, [0.0, 0.0], "minecraft:mob_attack");
         assert_eq!(w.mobs[&id].health, 40.0);
         assert_eq!(worn(&w.mobs[&id]).damage, 6);
+        // Fire is taken too, and a second blow right after the first does nothing.
+        w.hit_mob(id, 6.0, None, [0.0, 0.0], "minecraft:mob_attack");
+        assert_eq!(worn(&w.mobs[&id]).damage, 6);
+        let mut mob = w.mobs.remove(&id).unwrap();
+        w.hurt_mob(id, &mut mob, 1.0, "minecraft:on_fire");
+        assert_eq!((mob.health, worn(&mob).damage), (40.0, 7));
+        w.mobs.insert(id, mob);
         // Magic goes through.
         w.hit_mob(id, 2.0, None, [0.0, 0.0], "minecraft:magic");
         assert_eq!(w.mobs[&id].health, 38.0);
-        assert_eq!(worn(&w.mobs[&id]).damage, 6);
+        assert_eq!(worn(&w.mobs[&id]).damage, 7);
         // A scute mends 8 points.
         give(&mut w, "minecraft:armadillo_scute", 2);
         w.use_on_wolf(OWNER, id, SLOT, "minecraft:armadillo_scute");
@@ -313,7 +312,7 @@ mod tests {
         let id = tamed_wolf(&mut w);
         give(&mut w, ARMOR, 1);
         w.use_on_wolf(OWNER, id, SLOT, ARMOR);
-        w.mobs.get_mut(&id).map(|m| pet_mut(m).armor.damage = 50);
+        pet_mut(w.mobs.get_mut(&id).unwrap()).armor.damage = 50;
         w.hit_mob(id, 30.0, None, [0.0, 0.0], "minecraft:mob_attack");
         assert_eq!(w.mobs[&id].health, 40.0, "the whole hit was absorbed");
         assert!(worn(&w.mobs[&id]).is_empty(), "and the armour broke");

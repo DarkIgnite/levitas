@@ -23,7 +23,7 @@ const MONSTER_CAP: usize = 70;
 /// Monsters spawn this many chunks around players, whatever the view distance.
 const MOB_SPAWN_CHUNKS: i32 = 8;
 /// Monsters never spawn this close to a player.
-const SPAWN_DISTANCE: f64 = 24.0;
+pub(super) const SPAWN_DISTANCE: f64 = 24.0;
 /// Spawn attempts per player per tick.
 const SPAWN_ATTEMPTS: usize = 3;
 /// Ticks between two melee attacks.
@@ -96,7 +96,7 @@ impl World {
     /// the monster is gone (a creeper that exploded).
     pub(super) fn hunt(&mut self, id: i32, mob: &mut Mob) -> bool {
         mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
-        // Creepers and phantoms keep away from cats (`cats.rs`).
+        // Creepers and phantoms keep away from cats, skeletons from wolves (`cats.rs`).
         if super::cats::keeps_away(self, mob) {
             return false;
         }
@@ -781,7 +781,10 @@ impl World {
         if amount <= 0.0 {
             return;
         }
-        mob.health -= amount;
+        // Wolf armour takes the hit for its wearer (`wolf_armor.rs`).
+        let past = self.wolf_armor_absorbs(mob, amount, damage_type);
+        let absorbed = past < amount;
+        mob.health -= past;
         let kind = SyncedRegistry::get("minecraft:damage_type")
             .and_then(|r| r.id_of(damage_type))
             .unwrap_or(0);
@@ -797,8 +800,10 @@ impl World {
         if mob.health <= 0.0 {
             self.kill_mob(id, mob);
         } else {
-            let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(mob));
-            self.play_sound_at(&sound, mob.pos, 1.0, 1.0, None);
+            if !absorbed {
+                let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(mob));
+                self.play_sound_at(&sound, mob.pos, 1.0, 1.0, None);
+            }
             super::kin::hurt(self, id, mob, None);
         }
     }
@@ -811,7 +816,10 @@ impl World {
         // Structure mobs (elder guardians, mansion illagers, witches in huts) and
         // shulkers stay put.
         // Wardens leave only by digging back down.
-        if !(mob.kind.is_monster() || super::jockeys::chicken_jockey(mob))
+        // Stray cats and wary ocelots leave as monsters do.
+        if !(mob.kind.is_monster()
+            || super::jockeys::chicken_jockey(mob)
+            || super::wolves::may_leave(mob))
             || mob.persistent
             || mob.kind == MobKind::Shulker
             || mob.kind == MobKind::Warden
@@ -969,6 +977,11 @@ impl World {
             matches!(kind, MobKind::Pillager | MobKind::Guardian) && structure.is_some();
         // Ghasts turn up only one time in twenty.
         if kind == MobKind::Ghast && self.rng.below(20) != 0 {
+            return;
+        }
+        // Jungles list ocelots among their monsters.
+        if kind == MobKind::Ocelot {
+            super::ocelots::spawn_group(self, BlockPos::new(x, y, z), size);
             return;
         }
         let (mut gx, mut gz) = (x, z);

@@ -1173,7 +1173,7 @@ pub struct Mob {
     pub fire_ticks: u32,
     pub fuse: Option<u32>,
     /// Whether a player dealt the last hit (some loot needs it).
-    killed_by_player: bool,
+    pub(super) killed_by_player: bool,
     /// The weapon enchantments of the player who last hit it, for looting.
     looting: Enchantments,
     /// Negative while a baby (it grows up at 0), positive while resting after breeding.
@@ -2783,10 +2783,16 @@ impl World {
                 && fallen > 3.0
                 && !matches!(
                     mob.kind,
-                    MobKind::Chicken | MobKind::MagmaCube | MobKind::Slime | MobKind::IronGolem
+                    MobKind::Chicken
+                        | MobKind::MagmaCube
+                        | MobKind::Slime
+                        | MobKind::IronGolem
+                        | MobKind::Cat
+                        | MobKind::Ocelot
                 )
             {
-                mob.health -= (fallen - 3.0).ceil() as f32;
+                let hurt = (fallen - 3.0).ceil() as f32;
+                mob.health -= self.wolf_armor_absorbs(mob, hurt, "minecraft:fall");
             }
             // Mobs big enough (width x width x height over 0.512) trample farmland, if
             // mob griefing allows.
@@ -3133,7 +3139,10 @@ impl World {
             mob.last_damage = damage;
         }
         mob.hurt_ticks = HURT_TICKS;
-        mob.health -= dealt;
+        // Wolf armour takes the hit for its wearer (`wolf_armor.rs`).
+        let past = self.wolf_armor_absorbs(&mut mob, dealt, damage_type);
+        let absorbed = past < dealt;
+        mob.health -= past;
         if mob.health > 0.0 {
             self.shulker_hurt(&mut mob);
         }
@@ -3190,7 +3199,7 @@ impl World {
         let killed = mob.health <= 0.0 && mob.dying.is_none();
         if mob.health <= 0.0 {
             self.kill_mob(target, &mut mob);
-        } else {
+        } else if !absorbed {
             let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(&mob));
             self.mob_sound(&mob, &sound);
         }

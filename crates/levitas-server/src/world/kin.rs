@@ -232,6 +232,9 @@ pub(super) fn baby_made(rng: &mut Rng, a: &Mob, b: &Mob, baby: &mut Mob) {
     if baby.kind == MobKind::Goat {
         super::goats::bred_baby(rng, a, b, baby);
     }
+    if matches!(baby.kind, MobKind::Wolf | MobKind::Cat) {
+        super::wolves::bred_baby(rng, a, b, baby);
+    }
 }
 
 /// The sound family to use in place of `MobKind::sound()` (screaming goats).
@@ -364,7 +367,6 @@ pub(super) fn damage_taken(
     attacker: Option<i32>,
 ) -> f32 {
     match mob.kind {
-        MobKind::Wolf => super::wolves::damage_taken(w, id, mob, damage, damage_type),
         MobKind::Breeze => super::breezes::damage_taken(w, id, mob, damage, damage_type, attacker),
         MobKind::Warden => super::wardens::damage_taken(w, id, mob, damage, damage_type, attacker),
         MobKind::Wither => super::withers::damage_taken(w, id, mob, damage, damage_type, attacker),

@@ -32,6 +32,7 @@ pub(super) struct Pet {
     pub armor: Stack,
     /// Wolves: the health, begging and angry look viewers were last told.
     sent_health: Option<f32>,
+    sent_armor: Option<Stack>,
     begging: bool,
     shown_prey: bool,
     /// Wolves: wet from water or rain, and ticks into shaking it off.
@@ -51,8 +52,10 @@ pub(super) struct Pet {
     /// Ocelots: whether they trust players.
     pub trusting: bool,
     /// Stray cats and wary ocelots: the player holding fish near them, where they
-    /// stood and which way they faced last tick.
-    pub watched: Option<(i32, [f64; 3], f32)>,
+    /// stood and which way they looked (yaw and pitch) last tick.
+    pub watched: Option<(i32, [f64; 3], [f32; 2])>,
+    /// Stray cats and ocelots: ticks lived since loaded, before which they never leave.
+    lived: u32,
 }
 
 pub(super) fn pet(mob: &Mob) -> Option<&Pet> {
@@ -107,6 +110,12 @@ const CAT_BITE: f32 = 3.0;
 const PREY_CHANCE: u32 = 10;
 /// An angry or hurt wolf growls or whines one tick in this many.
 const MOOD_SOUND_CHANCE: u32 = 120;
+/// Rabbits and foxes this close to a wolf run for this long; looked for this often.
+const SCATTER_RANGE: f64 = 8.0;
+const SCATTER_TICKS: u32 = 20;
+const SCATTER_EVERY: u64 = 10;
+/// Ticks before a stray cat or ocelot may leave.
+const STAY_TICKS: u32 = 2400;
 const REACH: f64 = 2.0;
 const ATTACK_TICKS: u32 = 20;
 /// Ticks of anger at a player who hit a wild wolf: 20 to 39 seconds.
@@ -128,9 +137,7 @@ pub fn meat_health(item: &str) -> Option<f32> {
         "minecraft:porkchop" | "minecraft:beef" | "minecraft:rabbit" => 6.0,
         "minecraft:rotten_flesh" => 8.0,
         "minecraft:cooked_cod" | "minecraft:cooked_rabbit" => 10.0,
-        "minecraft:cooked_chicken" | "minecraft:cooked_mutton" | "minecraft:cooked_salmon" => {
-            12.0
-        }
+        "minecraft:cooked_chicken" | "minecraft:cooked_mutton" | "minecraft:cooked_salmon" => 12.0,
         "minecraft:cooked_porkchop" | "minecraft:cooked_beef" => 16.0,
         "minecraft:rabbit_stew" => 20.0,
         _ => return None,
@@ -245,7 +252,7 @@ fn health_data(id: i32, health: f32) -> Writer {
 
 /// The skeletons wolves hunt: the `minecraft:skeletons` entity tag but for skeleton
 /// horses, which the wiki says they leave alone.
-fn skeleton(kind: MobKind) -> bool {
+pub(super) fn skeleton(kind: MobKind) -> bool {
     matches!(
         kind,
         MobKind::Skeleton
@@ -307,18 +314,52 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &levitas_nbt::Compound) {
     }
 }
 
-pub(super) fn damage_taken(
-    w: &mut World,
-    id: i32,
-    mob: &mut Mob,
-    damage: f32,
-    damage_type: &str,
-) -> f32 {
-    if mob.kind == MobKind::Wolf {
-        w.wolf_armor_absorbs(id, mob, damage, damage_type)
-    } else {
-        damage
+/// One more tick of a stray cat's or ocelot's life.
+pub(super) fn lived_on(mob: &mut Mob) {
+    let st = pet_mut(mob);
+    st.lived = st.lived.saturating_add(1);
+}
+
+/// Whether a mob is a stray cat or wary ocelot that may despawn like a monster when
+/// players are far.
+pub(super) fn may_leave(mob: &Mob) -> bool {
+    let wild = match mob.kind {
+        MobKind::Cat => mob.owner.is_none(),
+        MobKind::Ocelot => !super::ocelots::trusting(mob),
+        _ => false,
+    };
+    wild && pet(mob).is_some_and(|p| p.lived >= STAY_TICKS)
+}
+
+/// The collar of a pup or kitten: the parents' colours mixed as dyes are, or else one
+/// of the two.
+fn mixed_collar(rng: &mut Rng, a: u8, b: u8) -> u8 {
+    let pair = (a.min(b), a.max(b));
+    // White 0, orange 1, magenta 2, light blue 3, yellow 4, lime 5, pink 6, gray 7,
+    // light gray 8, cyan 9, purple 10, blue 11, green 13, red 14, black 15.
+    match pair {
+        (4, 14) => 1,
+        (6, 10) => 2,
+        (0, 11) => 3,
+        (0, 13) => 5,
+        (0, 14) => 6,
+        (0, 15) => 7,
+        (0, 7) => 8,
+        (11, 13) => 9,
+        (11, 14) => 10,
+        _ if rng.below(2) == 0 => a,
+        _ => b,
     }
+}
+
+/// A pup or kitten has the coat of one of its parents and their collars mixed.
+pub(super) fn bred_baby(rng: &mut Rng, a: &Mob, b: &Mob, baby: &mut Mob) {
+    baby.variant = if rng.below(2) == 0 {
+        a.variant
+    } else {
+        b.variant
+    };
+    baby.collar = mixed_collar(rng, a.collar, b.collar);
 }
 
 /// Hurt while sitting, a wolf or cat gets up (a cat off its perch or bed too); a tamed
@@ -327,11 +368,11 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
     if !matches!(mob.kind, MobKind::Wolf | MobKind::Cat) {
         return;
     }
-    let st = pet_mut(mob);
-    let perched = st.perch.take().is_some();
-    if st.lying.take().is_some() {
+    let perched = pet_mut(mob).perch.take().is_some();
+    if pet_mut(mob).lying.take().is_some() {
         w.send_to_viewers(mob, bool_data(id, super::cats::DATA_LYING, false));
     }
+    let st = pet_mut(mob);
     st.perch_goal = None;
     st.lie_goal = None;
     if mob.sitting || perched {
@@ -341,7 +382,8 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
     let Some(owner) = mob.owner.filter(|_| mob.kind == MobKind::Wolf) else {
         return;
     };
-    let Some(attacker) = attacker.filter(|a| w.players.get(a).is_some_and(|p| p.profile.uuid != owner))
+    let Some(attacker) =
+        attacker.filter(|a| w.players.get(a).is_some_and(|p| p.profile.uuid != owner))
     else {
         return;
     };
@@ -375,7 +417,11 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
 impl World {
     /// A player right-clicks a wolf; an item that gets used up is taken here.
     pub(super) fn use_on_wolf(&mut self, id: i32, target: i32, slot: usize, held: &str) {
-        if self.mobs.get(&target).is_some_and(|m| m.kind == MobKind::Ocelot) {
+        if self
+            .mobs
+            .get(&target)
+            .is_some_and(|m| m.kind == MobKind::Ocelot)
+        {
             super::ocelots::use_on(self, id, target, slot, held);
             return;
         }
@@ -476,6 +522,9 @@ impl World {
         if mob.kind == MobKind::Wolf {
             self.wolf_moods(id, mob);
         }
+        if mob.kind == MobKind::Cat {
+            lived_on(mob);
+        }
         if mob.kind == MobKind::Cat && super::cats::tick(self, id, mob) {
             // On its way to, or on, a bed or a chest of its own accord.
             return;
@@ -554,9 +603,95 @@ impl World {
                 let d = [target[0] - mob.pos[0], target[2] - mob.pos[2]];
                 let length = d[0].hypot(d[1]).max(1e-6);
                 let away = [d[0] / length, d[1] / length];
-                self.hit_mob(prey, damage, None, away, "minecraft:mob_attack");
+                self.bite_prey(mob, prey, damage, away);
             }
             (None, None) => {}
+        }
+    }
+
+    /// Bites its prey. A tamed wolf's kill counts as its owner's: it gives experience
+    /// and the drops kept for players, statistics and advancements.
+    fn bite_prey(&mut self, mob: &Mob, prey: i32, damage: f32, away: [f64; 2]) {
+        let owner = mob.owner.filter(|_| mob.kind == MobKind::Wolf);
+        if owner.is_some() {
+            if let Some(m) = self.mobs.get_mut(&prey) {
+                m.killed_by_player = true;
+            }
+        }
+        self.hit_mob(prey, damage, None, away, "minecraft:mob_attack");
+        let Some(kind) = self
+            .mobs
+            .get(&prey)
+            .filter(|m| !m.alive())
+            .map(|m| m.kind.entity_type())
+        else {
+            return;
+        };
+        let killer = owner.and_then(|uuid| {
+            self.players
+                .iter()
+                .find(|(_, p)| p.profile.uuid == uuid)
+                .map(|(&pid, _)| pid)
+        });
+        if let Some(pid) = killer {
+            use levitas_registry::{custom_stat, stat_type};
+            self.stat(pid, stat_type::KILLED, kind, 1);
+            self.stat(pid, stat_type::CUSTOM, custom_stat::MOB_KILLS, 1);
+            self.advance(pid, super::advancements::Trigger::KilledEntity(kind));
+        }
+    }
+
+    /// A mob hit a wolf (a skeleton's arrow, a llama's spit): it turns on that mob, and
+    /// so do the wild wolves around a wild one, or the owner's other standing wolves
+    /// around a tamed one.
+    pub(super) fn wolf_struck_by(&mut self, wolf: i32, foe: i32) {
+        let Some((owner, at)) = self
+            .mobs
+            .get(&wolf)
+            .filter(|m| m.kind == MobKind::Wolf && m.alive())
+            .map(|m| (m.owner, m.pos))
+        else {
+            return;
+        };
+        let spared = self.mobs.get(&foe).is_none_or(|f| {
+            !f.alive()
+                || (owner.is_some()
+                    && (f.owner == owner || matches!(f.kind, MobKind::Creeper | MobKind::Ghast)))
+        });
+        if spared || foe == wolf {
+            return;
+        }
+        for (&id, m) in &mut self.mobs {
+            if m.kind == MobKind::Wolf
+                && id != foe
+                && m.owner == owner
+                && !m.sitting
+                && m.hunting.is_none()
+                && distance(m.pos, at) <= PACK_RANGE
+            {
+                m.prey = Some(foe);
+            }
+        }
+    }
+
+    /// Rabbits and foxes near a wolf run from it (a fox that trusts a player does not
+    /// mind tamed ones).
+    fn scatter_prey(&mut self, id: i32, mob: &Mob) {
+        if !(self.tick + u64::from(id.unsigned_abs())).is_multiple_of(SCATTER_EVERY) {
+            return;
+        }
+        for m in self.mobs.values_mut() {
+            let runs = m.kind == MobKind::Rabbit
+                || (m.kind == MobKind::Fox && (m.owner.is_none() || mob.owner.is_none()));
+            if runs && m.alive() && m.panic == 0 && distance(m.pos, mob.pos) <= SCATTER_RANGE {
+                if (m.pos[1] - mob.pos[1]).abs() > 4.0 {
+                    continue;
+                }
+                m.panic = SCATTER_TICKS;
+                m.target = None;
+                let away = [m.pos[0] - mob.pos[0], m.pos[2] - mob.pos[2]];
+                m.ai.scared(away, true);
+            }
         }
     }
 
@@ -588,9 +723,7 @@ impl World {
         }
         if mob.kind == MobKind::Wolf {
             let shown = mob.prey.is_some();
-            let st = pet_mut(mob);
-            if st.shown_prey != shown {
-                st.shown_prey = shown;
+            if std::mem::replace(&mut pet_mut(mob).shown_prey, shown) != shown {
                 self.send_to_viewers(mob, wolf_data(mob, id));
             }
         }
@@ -599,6 +732,7 @@ impl World {
     /// A wolf's own doings: standing up in water, getting wet and shaking dry, begging,
     /// showing its health, and growling or whining.
     fn wolf_moods(&mut self, id: i32, mob: &mut Mob) {
+        self.scatter_prey(id, mob);
         let in_water = self.in_water(mob.pos);
         let above = BlockPos::new(
             mob.pos[0].floor() as i32,
@@ -654,11 +788,16 @@ impl World {
         st.begging = begging;
         let health_changed = st.sent_health != Some(health);
         st.sent_health = Some(health);
+        let armor = st.armor;
+        let armor_changed = st.sent_armor.replace(armor).is_some_and(|a| a != armor);
         if begging_changed {
             self.send_to_viewers(mob, bool_data(id, DATA_BEGGING, begging));
         }
         if health_changed {
             self.send_to_viewers(mob, health_data(id, health));
+        }
+        if armor_changed {
+            self.send_to_viewers(mob, super::wolf_armor::armor_packet(id, armor));
         }
         // Angry wolves growl, hurt tamed ones whine, now and then.
         let sound = if mob.anger > 0 || mob.hunting.is_some() || mob.prey.is_some() {
@@ -913,7 +1052,7 @@ mod tests {
         assert_eq!(dye_colour("minecraft:red_dye"), Some(DEFAULT_COLLAR));
         assert_eq!(dye_colour("minecraft:white_dye"), Some(0));
         assert_eq!(dye_colour("minecraft:bone"), None);
-        assert_eq!(meat_health("minecraft:cooked_beef"), Some(8.0));
+        assert_eq!(meat_health("minecraft:cooked_beef"), Some(16.0));
         assert_eq!(meat_health("minecraft:wheat"), None);
     }
 
@@ -952,7 +1091,7 @@ mod tests {
         w.mobs.get_mut(&id).unwrap().health = 10.0;
         give(&mut w, "minecraft:cooked_beef", 2);
         w.use_on_wolf(OWNER, id, SLOT, "minecraft:cooked_beef");
-        assert_eq!(w.mobs[&id].health, 18.0);
+        assert_eq!(w.mobs[&id].health, 26.0);
         // Somebody else's wolf stays as it is.
         w.mobs.get_mut(&id).unwrap().owner = Some(0xDEAD);
         w.use_on_wolf(OWNER, id, SLOT, "");
@@ -1091,5 +1230,123 @@ mod tests {
             .find(|m| m.kind == MobKind::Wolf && m.age < 0)
             .expect("a pup");
         assert_eq!(pup.owner, Some(0xB0B));
+    }
+    fn add(w: &mut World, kind: MobKind, pos: [f64; 3]) -> i32 {
+        let id = next_entity_id();
+        let mob = Mob::new(kind, pos, &mut w.rng);
+        w.mobs.insert(id, mob);
+        id
+    }
+
+    fn turns(w: &mut World, id: i32, n: usize) {
+        for _ in 0..n {
+            let mut mob = w.mobs.remove(&id).unwrap();
+            w.tick_wolf(id, &mut mob);
+            w.mobs.insert(id, mob);
+        }
+    }
+
+    #[test]
+    fn wild_wolves_hunt_sheep_but_tamed_ones_only_skeletons() {
+        let mut w = world();
+        let wild = wolf(&mut w, [10.5, -60.0, 8.5]);
+        let sheep = add(&mut w, MobKind::Sheep, [13.5, -60.0, 8.5]);
+        turns(&mut w, wild, 200);
+        assert_eq!(w.mobs[&wild].prey, Some(sheep));
+        w.mobs.remove(&wild);
+        let id = wolf(&mut w, [10.5, -60.0, 8.5]);
+        tame(&mut w, id);
+        w.mobs.get_mut(&id).unwrap().sitting = false;
+        turns(&mut w, id, 200);
+        assert_eq!(w.mobs[&id].prey, None);
+        let stray = add(&mut w, MobKind::Stray, [14.5, -60.0, 8.5]);
+        turns(&mut w, id, 200);
+        assert_eq!(w.mobs[&id].prey, Some(stray));
+        // The stray runs from it.
+        let mut s = w.mobs.remove(&stray).unwrap();
+        assert!(super::super::cats::keeps_away(&w, &mut s));
+        assert!(s.target.unwrap().0[0] > 14.5);
+    }
+
+    #[test]
+    fn a_tamed_wolfs_kill_is_its_owners() {
+        let mut w = world();
+        let id = wolf(&mut w, [10.5, -60.0, 8.5]);
+        tame(&mut w, id);
+        let zombie = add(&mut w, MobKind::Zombie, [11.5, -60.0, 8.5]);
+        w.mobs.get_mut(&zombie).unwrap().health = 1.0;
+        let mob = w.mobs.get_mut(&id).unwrap();
+        mob.sitting = false;
+        mob.prey = Some(zombie);
+        turns(&mut w, id, 1);
+        assert!(!w.mobs[&zombie].alive());
+        assert!(w.mobs[&zombie].killed_by_player);
+        let kills = w.players[&OWNER].stats.get(
+            levitas_registry::stat_type::CUSTOM,
+            levitas_registry::custom_stat::MOB_KILLS,
+        );
+        assert_eq!(kills, 1);
+    }
+
+    #[test]
+    fn a_wolf_shot_by_a_skeleton_turns_on_it_with_its_pack() {
+        let mut w = world();
+        let hit = wolf(&mut w, [10.5, -60.0, 8.5]);
+        let mate = wolf(&mut w, [12.5, -60.0, 8.5]);
+        let pillager = add(&mut w, MobKind::Pillager, [20.5, -60.0, 8.5]);
+        w.wolf_struck_by(hit, pillager);
+        assert_eq!(w.mobs[&hit].prey, Some(pillager));
+        assert_eq!(w.mobs[&mate].prey, Some(pillager));
+    }
+
+    #[test]
+    fn a_wet_wolf_shakes_dry_and_a_sitting_one_gets_up_in_water() {
+        let mut w = world();
+        let id = wolf(&mut w, [10.5, -60.0, 8.5]);
+        tame(&mut w, id);
+        let water = BlockInfo::by_name("minecraft:water").unwrap().default_state;
+        let pool = BlockPos::new(10, -60, 8);
+        w.set_block(pool, water);
+        turns(&mut w, id, 1);
+        assert!(!w.mobs[&id].sitting);
+        assert!(pet(&w.mobs[&id]).unwrap().wet);
+        w.set_block(pool, block::AIR);
+        let mob = w.mobs.get_mut(&id).unwrap();
+        mob.pos = [10.5, -60.0, 8.5];
+        for _ in 0..5 {
+            let mut mob = w.mobs.remove(&id).unwrap();
+            w.step(&mut mob);
+            w.mobs.insert(id, mob);
+        }
+        turns(&mut w, id, 1);
+        assert!(pet(&w.mobs[&id]).unwrap().shake.is_some());
+        turns(&mut w, id, SHAKE_TICKS as usize);
+        let st = pet(&w.mobs[&id]).unwrap();
+        assert!(!st.wet && st.shake.is_none());
+    }
+
+    #[test]
+    fn wolves_beg_for_bones_and_scatter_rabbits() {
+        let mut w = world();
+        let id = wolf(&mut w, [10.5, -60.0, 8.5]);
+        turns(&mut w, id, 1);
+        assert!(!pet(&w.mobs[&id]).unwrap().begging);
+        give(&mut w, "minecraft:bone", 1);
+        turns(&mut w, id, 1);
+        assert!(pet(&w.mobs[&id]).unwrap().begging);
+        let rabbit = add(&mut w, MobKind::Rabbit, [13.5, -60.0, 8.5]);
+        w.tick = 10 - u64::from(id.unsigned_abs() % 10);
+        turns(&mut w, id, 1);
+        assert!(w.mobs[&rabbit].panic > 0);
+    }
+
+    #[test]
+    fn pups_mix_their_parents_collars() {
+        let mut rng = Rng::new(1);
+        assert_eq!(mixed_collar(&mut rng, 14, 4), 1);
+        assert_eq!(mixed_collar(&mut rng, 0, 11), 3);
+        for _ in 0..20 {
+            assert!([12, 15].contains(&mixed_collar(&mut rng, 12, 15)));
+        }
     }
 }

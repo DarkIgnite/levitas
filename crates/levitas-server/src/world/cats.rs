@@ -16,7 +16,7 @@
 //!   fish, they bolt and keep away for a few seconds.
 
 use super::mobs::{Mob, MobKind};
-use super::wolves::{bool_data, pet, pet_mut, wolf_data};
+use super::wolves::{bool_data, pet, pet_mut, skeleton, wolf_data};
 use super::*;
 use crate::blocks::{self, prop};
 
@@ -46,6 +46,8 @@ const NIGHT: std::ops::RangeInclusive<i64> = 12_542..=23_459;
 /// How far creepers and phantoms keep from cats.
 const CREEPER_KEEPS: f64 = 6.0;
 const PHANTOM_KEEPS: f64 = 16.0;
+/// How far skeletons keep from wolves.
+const SKELETON_KEEPS: f64 = 6.0;
 /// Wariness: how close a fish holder is watched, how far they may move and turn in a
 /// tick (blocks, degrees), and how long the cat keeps away after bolting.
 const WATCH_RANGE: f64 = 6.0;
@@ -125,13 +127,16 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
 
 /// Cats near a phantom that is after a player hiss at it now and then.
 fn hiss_at_phantoms(w: &mut World, mob: &Mob) {
+    if w.rng.below(HISS_CHANCE) != 0 {
+        return;
+    }
     let near = w.mobs.values().any(|m| {
         m.kind == MobKind::Phantom
             && m.hunting.is_some()
             && m.alive()
             && distance3(m.pos, mob.pos) <= PHANTOM_KEEPS
     });
-    if near && w.rng.below(HISS_CHANCE) == 0 {
+    if near {
         w.play_sound_at("minecraft:entity.cat.hiss", mob.pos, 1.0, 1.0, None);
     }
 }
@@ -146,26 +151,28 @@ pub(super) fn wary(w: &mut World, mob: &mut Mob) {
         .map(|(&pid, p)| (pid, p, horizontal(p.pos, mob.pos)))
         .filter(|&(_, p, d)| d <= WATCH_RANGE && (p.pos[1] - mob.pos[1]).abs() <= WATCH_RANGE)
         .min_by(|a, b| a.2.total_cmp(&b.2))
-        .map(|(pid, p, _)| (pid, p.pos, p.yaw, holds_fish(p)));
-    let st = pet_mut(mob);
-    let last = st.watched.take();
-    let Some((pid, pos, yaw, fish)) = near else {
+        .map(|(pid, p, _)| (pid, p.pos, [p.yaw, p.pitch], holds_fish(p)));
+    let last = pet_mut(mob).watched.take();
+    let Some((pid, pos, look, fish)) = near else {
         return;
     };
     let startled = match last {
         Some((was, at, facing)) if was == pid => {
             let moved = distance3(at, pos) > STILL_MOVE;
-            let turn = (yaw - facing).rem_euclid(360.0);
-            !fish || moved || turn.min(360.0 - turn) > STILL_TURN
+            let turn = (look[0] - facing[0]).rem_euclid(360.0);
+            let turned =
+                turn.min(360.0 - turn) > STILL_TURN || (look[1] - facing[1]).abs() > STILL_TURN;
+            !fish || moved || turned
         }
         _ => false,
     };
     if startled {
         mob.panic = mob.panic.max(BOLT_TICKS);
         mob.target = None;
-        mob.ai.scared([mob.pos[0] - pos[0], mob.pos[2] - pos[2]], true);
+        mob.ai
+            .scared([mob.pos[0] - pos[0], mob.pos[2] - pos[2]], true);
     } else if fish && mob.panic == 0 {
-        st.watched = Some((pid, pos, yaw));
+        pet_mut(mob).watched = Some((pid, pos, look));
     }
 }
 
@@ -183,13 +190,15 @@ pub(super) fn on_chest(w: &World, pos: BlockPos) -> bool {
     })
 }
 
-/// A creeper or phantom near a cat (or, for creepers, an ocelot) keeps away from it.
+/// A creeper or phantom near a cat (or, for creepers, an ocelot) keeps away from it,
+/// and so does a skeleton of any kind near a wolf.
 /// Returns whether it did, which takes the place of its hunting this tick.
 pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
     let range = match mob.kind {
         // One already hissing goes on.
         MobKind::Creeper if mob.fuse.is_none() => CREEPER_KEEPS,
         MobKind::Phantom => PHANTOM_KEEPS,
+        kind if skeleton(kind) => SKELETON_KEEPS,
         _ => return false,
     };
     let scarer = w
@@ -197,8 +206,12 @@ pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
         .values()
         .filter(|m| {
             m.alive()
-                && (m.kind == MobKind::Cat
-                    || (m.kind == MobKind::Ocelot && mob.kind == MobKind::Creeper))
+                && match m.kind {
+                    MobKind::Cat => !skeleton(mob.kind),
+                    MobKind::Ocelot => mob.kind == MobKind::Creeper,
+                    MobKind::Wolf => skeleton(mob.kind),
+                    _ => false,
+                }
         })
         .map(|m| (m.pos, distance3(m.pos, mob.pos)))
         .filter(|&(_, d)| d <= range)
@@ -222,10 +235,7 @@ pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
         ]);
     } else {
         mob.path.clear();
-        mob.target = Some((
-            [mob.pos[0] + away[0] * 8.0, mob.pos[2] + away[1] * 8.0],
-            20,
-        ));
+        mob.target = Some(([mob.pos[0] + away[0] * 8.0, mob.pos[2] + away[1] * 8.0], 20));
     }
     true
 }
@@ -233,9 +243,9 @@ pub(super) fn keeps_away(w: &World, mob: &mut Mob) -> bool {
 impl World {
     /// Whether a cat sits on the chest at `pos` (either half of a double chest), so
     /// that it will not open.
-    pub(super) fn cat_keeps_shut(&self, pos: BlockPos, state: u16) -> bool {
-        let partner = blocks::chest_partner(state, pos)
-            .filter(|&q| blocks::same_block(self.block(q), state));
+    pub(super) fn cat_keeps_shut(&mut self, pos: BlockPos, state: u16) -> bool {
+        let partner =
+            blocks::chest_partner(state, pos).filter(|&q| blocks::same_block(self.block(q), state));
         on_chest(self, pos) || partner.is_some_and(|q| on_chest(self, q))
     }
 
@@ -248,14 +258,14 @@ impl World {
         owner: Option<(i32, [f64; 3], Option<BlockPos>)>,
     ) -> bool {
         let bed = owner.and_then(|o| o.2);
-        let st = pet_mut(mob);
-        if let Some(head) = st.lying {
+        if let Some(head) = pet_mut(mob).lying {
             if bed == Some(head) {
                 mob.target = None;
                 mob.path.clear();
                 return true;
             }
             // The owner got up.
+            let st = pet_mut(mob);
             st.lying = None;
             let night = std::mem::take(&mut st.lying_at_night);
             self.send_to_viewers(mob, bool_data(id, DATA_LYING, false));
@@ -266,14 +276,15 @@ impl World {
             return false;
         }
         let Some(head) = bed else {
-            st.lie_goal = None;
+            pet_mut(mob).lie_goal = None;
             return false;
         };
         let foot = blocks::other_part(self.block(head), head).unwrap_or(head);
         if horizontal(centre(foot), mob.pos) > BED_RANGE {
-            st.lie_goal = None;
+            pet_mut(mob).lie_goal = None;
             return false;
         }
+        let at = mob.pos;
         // One cat to a bed.
         let taken = self.mobs.values().any(|m| {
             pet(m).is_some_and(|p| p.lying == Some(head) || p.lie_goal.is_some_and(|g| g.0 == head))
@@ -290,7 +301,7 @@ impl World {
         st.perch = None;
         st.perch_goal = None;
         let spot = centre(foot);
-        if horizontal(spot, mob.pos) <= HOP {
+        if horizontal(spot, at) <= HOP {
             st.lie_goal = None;
             st.lying = Some(head);
             let time = self.day_time.rem_euclid(super::time::DAY_TICKS);
@@ -325,10 +336,12 @@ impl World {
     /// Sitting on a chest, bed or furnace of its own accord. Returns whether it is busy
     /// with that.
     fn perch(&mut self, id: i32, mob: &mut Mob, owner: Option<[f64; 3]>) -> bool {
-        let fish_near = self.players.values().any(|p| {
-            p.alive && horizontal(p.pos, mob.pos) <= WATCH_RANGE && holds_fish(p)
-        });
-        let owner_far = owner.is_none_or(|o| horizontal(o, mob.pos) > OWNER_FAR);
+        let fish_near = self
+            .players
+            .values()
+            .any(|p| p.alive && horizontal(p.pos, mob.pos) <= WATCH_RANGE && holds_fish(p));
+        let at = mob.pos;
+        let owner_far = owner.is_none_or(|o| horizontal(o, at) > OWNER_FAR);
         let st = pet_mut(mob);
         st.perch_cooldown = st.perch_cooldown.saturating_sub(1);
         if let Some(pos) = st.perch {
@@ -352,7 +365,7 @@ impl World {
                 return false;
             };
             let spot = centre(pos);
-            if horizontal(spot, mob.pos) <= HOP {
+            if horizontal(spot, at) <= HOP {
                 st.perch_goal = None;
                 st.perch = Some(pos);
                 st.perch_ticks = PERCH_SIT + self.rng.below(PERCH_SIT);
@@ -501,7 +514,8 @@ mod tests {
         assert!((mob.pos[1] - (-59.125)).abs() < 1e-6);
         assert!(on_chest(&w, chest));
         // The chest does not open.
-        assert!(w.cat_keeps_shut(chest, w.block(chest)));
+        let state = w.block(chest);
+        assert!(w.cat_keeps_shut(chest, state));
         // Its owner tells it to sit, then to stand: it comes down.
         w.use_on_wolf(OWNER, id, 36, "");
         assert!(w.mobs[&id].sitting);
