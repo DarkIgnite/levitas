@@ -151,7 +151,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
         c.soaking = -1;
         return;
     }
-    c.soaking += 1;
+    c.soaking = c.soaking.max(0) + 1;
     if c.soaking >= needed {
         c.soaking = -1;
         c.shaking = SHAKE_TICKS;

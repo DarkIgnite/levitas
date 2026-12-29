@@ -553,7 +553,7 @@ pub(super) fn slime_fits(w: &World, at: [f64; 3]) -> bool {
 /// The size a slime or magma cube spawns with: each a third of the time, one bigger the
 /// more often the higher the clamped regional difficulty (up to half the time).
 pub(super) fn roll_slime_size(w: &mut World, mob: &mut Mob) {
-    let clamped = super::equipment::clamped_regional(w, crate::rules::difficulty());
+    let clamped = super::equipment::clamped_regional(w, mob.chunk());
     let mut size = w.rng.below(3);
     if size < 2 && w.rng.f64() < 0.5 * clamped {
         size += 1;
@@ -881,17 +881,16 @@ mod tests {
             }
             [n[1], n[2], n[4]]
         };
-        // The clamped difficulty depends on the days gone by and the difficulty.
         crate::rules::set_difficulty(Difficulty::Easy);
         for n in sizes(&mut w) {
             assert!((2_700..3_300).contains(&n), "a third each: {n}");
         }
         crate::rules::set_difficulty(Difficulty::Hard);
-        w.day_time = 64 * 24_000;
+        w.day_time = 64 * 24_000; // clamped to 0.875 where nobody lived
         let [small, medium, big] = sizes(&mut w);
         crate::rules::set_difficulty(Difficulty::Normal);
-        assert!((1_300..1_700).contains(&small), "{small}");
+        assert!((1_500..1_880).contains(&small), "{small}");
         assert!((2_700..3_300).contains(&medium), "{medium}");
-        assert!((4_200..4_800).contains(&big), "{big}");
+        assert!((4_000..4_620).contains(&big), "{big}");
     }
 }

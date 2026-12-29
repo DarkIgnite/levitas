@@ -242,10 +242,15 @@ pub(super) fn picks_up_loot(mob: &Mob) -> bool {
     mob.gear.as_ref().is_some_and(|g| g.can_pick_up_loot)
 }
 
-/// The regional difficulty scaled into 0 to 1: 0 below 2, 1 above 4.
-pub(super) fn clamped_regional(w: &World, difficulty: Difficulty) -> f64 {
-    let regional = super::jockeys::regional_difficulty(w, difficulty);
-    ((regional - 2.0) / 2.0).clamp(0.0, 1.0)
+/// The clamped regional difficulty (0 to 1) of a chunk, now.
+pub(super) fn clamped_regional(w: &World, chunk: (i32, i32)) -> f64 {
+    let inhabited = w.kept.get(&chunk).map_or(0, |k| k.inhabited_time());
+    super::ai::clamped(super::ai::regional_difficulty(
+        crate::rules::difficulty(),
+        w.day_time,
+        inhabited,
+        w.day_time.div_euclid(24_000),
+    ))
 }
 
 /// An enchanting level for spawned equipment: 5 to 22, growing with the clamped
@@ -276,7 +281,7 @@ fn armor_piece(tier: usize, slot: usize) -> Option<Stack> {
 /// its armour, weapons and whether it picks up loot are rolled.
 pub(super) fn finalize_spawn(w: &mut World, mob: &mut Mob) {
     let difficulty = crate::rules::difficulty();
-    let clamped = clamped_regional(w, difficulty);
+    let clamped = clamped_regional(w, mob.chunk());
     let kind = mob.kind;
     let adult = mob.age >= 0;
     let hard = difficulty == Difficulty::Hard;
@@ -830,7 +835,8 @@ mod tests {
         ItemInfo::get(stack.item).map_or("", |i| i.name)
     }
 
-    /// Late in a long world on Hard, where the clamped regional difficulty is 1.
+    /// Late in a long world on Hard, where the clamped regional difficulty is 0.875
+    /// in a chunk nobody lived in.
     fn hardest(w: &mut World) {
         crate::rules::set_difficulty(Difficulty::Hard);
         w.day_time = 64 * 24_000;
@@ -895,7 +901,7 @@ mod tests {
         }
         let share = |n: i32, of: i32| f64::from(n) / f64::from(of);
         assert!(
-            (0.13..0.17).contains(&share(armoured, tries)),
+            (0.115..0.148).contains(&share(armoured, tries)),
             "armour {armoured}"
         );
         assert!(
@@ -903,7 +909,7 @@ mod tests {
             "full sets {full}"
         );
         assert!(
-            (0.52..0.58).contains(&share(looters, tries)),
+            (0.455..0.507).contains(&share(looters, tries)),
             "loot {looters}"
         );
         assert!(
@@ -980,12 +986,12 @@ mod tests {
         let leather = *w.items.keys().next().unwrap();
         w.items.remove(&leather);
         w.spawn_item_moving(
-            item("minecraft:iron_helmet").unwrap(),
+            item("minecraft:diamond_helmet").unwrap(),
             [1.0, -60.0, 0.5],
             [0.0; 3],
         );
         tick(&mut w, id, &mut z);
-        assert_eq!(name(get(&z, HEAD)), "minecraft:iron_helmet");
+        assert_eq!(name(get(&z, HEAD)), "minecraft:diamond_helmet");
         assert!(
             w.items
                 .values()
@@ -1010,7 +1016,7 @@ mod tests {
         killed(&mut w, &mut z, false, 0);
         let dropped: Vec<&str> = w.items.values().map(|i| name(i.stack())).collect();
         assert!(dropped.contains(&"minecraft:iron_sword"), "{dropped:?}");
-        assert!(dropped.contains(&"minecraft:iron_helmet"), "{dropped:?}");
+        assert!(dropped.contains(&"minecraft:diamond_helmet"), "{dropped:?}");
         assert!(w.items.values().all(|i| i.stack().damage == 0));
     }
 
