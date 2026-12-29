@@ -1235,6 +1235,9 @@ pub struct Mob {
     pub owner: Option<u128>,
     /// Cats: their coat, an ID in the `cat_variant` registry.
     pub variant: u8,
+    /// Cows, pigs, chickens and wolves: the sounds they make, an ID in their
+    /// `*_sound_variant` registry (`farm_animals.rs`).
+    pub sound_variant: u8,
     pub sitting: bool,
     pub collar: u8,
     /// Wandering trader despawn countdown in ticks.
@@ -1368,9 +1371,15 @@ impl Mob {
                 MobKind::Cat => rng.below(cat_variants().max(1)) as u8,
                 MobKind::Wolf => wolf_variant_id("minecraft:pale").unwrap_or(0),
                 MobKind::Piglin => rng.below(2) as u8,
+                // These take their biome's on their first turn.
+                MobKind::Rabbit => super::farm_animals::UNSETTLED,
+                other if super::farm_animals::new_variant(other).is_some() => {
+                    super::farm_animals::UNSETTLED
+                }
                 other => super::critters::roll_variant(other, rng)
                     .unwrap_or_else(|| super::horses::roll_variant(other, rng)),
             },
+            sound_variant: super::farm_animals::roll_sound(kind, rng),
             sitting: false,
             collar: super::wolves::DEFAULT_COLLAR,
         }
@@ -2129,7 +2138,8 @@ impl World {
             pos[0] += f64::from(self.rng.below(5)) - 2.0;
             pos[2] += f64::from(self.rng.below(5)) - 2.0;
             if self.in_water(pos) && self.mob_fits(kind, pos) {
-                let mob = Mob::new(kind, pos, &mut self.rng);
+                let mut mob = Mob::new(kind, pos, &mut self.rng);
+                super::kin::spawned(self, &mut mob, &biome);
                 self.mobs.insert(next_entity_id(), mob);
             }
         }
@@ -2530,7 +2540,7 @@ impl World {
             return;
         }
         // Rabbits and wild cats bolt from players who come close.
-        let shy = mob.kind == MobKind::Rabbit
+        let shy = (mob.kind == MobKind::Rabbit && !super::rabbits::is_killer(mob))
             || (matches!(mob.kind, MobKind::Cat | MobKind::Fox) && mob.owner.is_none());
         let scared_of = (shy && !panicking)
             .then(|| {
@@ -2938,7 +2948,7 @@ impl World {
                 mob.egg_ticks = mob.egg_ticks.saturating_sub(1);
                 if mob.egg_ticks == 0 {
                     mob.egg_ticks = 6000 + self.rng.below(6000);
-                    if let Some(egg) = ItemInfo::id_of("minecraft:egg") {
+                    if let Some(egg) = ItemInfo::id_of(super::farm_animals::egg_of(mob)) {
                         self.scatter_item(mob.pos, Stack::new(egg, 1));
                     }
                     self.mob_sound(mob, "minecraft:entity.chicken.egg");

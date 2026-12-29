@@ -3,6 +3,7 @@ mod auth;
 mod banners;
 mod blocks;
 mod books;
+mod buckets;
 mod click;
 mod config;
 mod connection;

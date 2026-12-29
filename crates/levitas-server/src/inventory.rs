@@ -73,6 +73,9 @@ pub struct Stack {
     /// A firework star's explosion or a rocket's flight and explosions, by handle in
     /// `crate::fireworks`.
     pub firework: Option<u32>,
+    /// A bucket of aquatic mob's mob: its `minecraft:bucket_entity_data` and looks, by
+    /// handle in `crate::buckets`.
+    pub bucket: Option<u32>,
     /// Components Levitas does not handle, kept to be saved back (`crate::item_extras`).
     pub extra: Option<u32>,
 }
@@ -322,6 +325,7 @@ impl Stack {
         patterns: None,
         base_color: None,
         firework: None,
+        bucket: None,
         extra: None,
     };
 
@@ -375,6 +379,7 @@ impl Stack {
             && self.patterns == other.patterns
             && self.base_color == other.base_color
             && self.firework == other.firework
+            && self.bucket == other.bucket
             && self.extra == other.extra
     }
 
@@ -525,6 +530,9 @@ impl Stack {
         {
             components.insert("minecraft:instrument", name);
         }
+        if let Some(bucket) = self.bucket {
+            crate::buckets::merge_into(bucket, &mut components);
+        }
         if let Some(extra) = self.extra {
             crate::item_extras::merge_into(extra, &mut components);
         }
@@ -641,6 +649,7 @@ impl Stack {
                     Some((id as u8, e.int("duration").unwrap_or(160) as i32))
                 }),
             extra: components.and_then(crate::item_extras::unknown_of),
+            bucket: components.and_then(crate::buckets::from_components),
             firework: components.and_then(|c| {
                 c.compound("minecraft:firework_explosion")
                     .and_then(crate::fireworks::star_from)
@@ -774,7 +783,8 @@ fn write_components(packet: Writer, stack: &Stack) -> Writer {
         + i32::from(booked)
         + i32::from(patterned)
         + i32::from(fired)
-        + i32::from(based);
+        + i32::from(based)
+        + crate::buckets::count(stack.bucket);
     let mut packet = packet.varint(added).varint(0);
     if damaged {
         packet = packet.varint(component::DAMAGE).varint(stack.damage);
@@ -897,7 +907,7 @@ fn write_components(packet: Writer, stack: &Stack) -> Writer {
             .varint(component::INSTRUMENT)
             .varint(i32::from(i) + 1);
     }
-    packet
+    crate::buckets::write(packet, stack.bucket)
 }
 
 pub struct Inventory {

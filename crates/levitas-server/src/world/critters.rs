@@ -74,8 +74,6 @@ pub fn roll_variant(kind: MobKind, rng: &mut Rng) -> Option<u8> {
     Some(match kind {
         MobKind::Parrot => rng.below(5) as u8,
         MobKind::Axolotl => rng.below(4) as u8,
-        // Tropical fish: one of the 22 common patterns and colours, packed as vanilla.
-        MobKind::TropicalFish => rng.below(255) as u8,
         _ => return None,
     })
 }
@@ -128,7 +126,8 @@ pub fn write_nbt(mob: &Mob, nbt: &mut levitas_nbt::Compound) {
             nbt.insert("Type", if mob.variant == 1 { "snow" } else { "red" });
             nbt.insert("Sleeping", mob.sitting);
         }
-        MobKind::Parrot | MobKind::Axolotl | MobKind::TropicalFish => {
+        // A tropical fish's packed `Variant` is `fish.rs`'s.
+        MobKind::Parrot | MobKind::Axolotl => {
             nbt.insert("Variant", i32::from(mob.variant));
         }
         MobKind::Turtle => nbt.insert("HasEgg", mob.egg),
@@ -149,7 +148,7 @@ pub fn read_nbt(mob: &mut Mob, nbt: &levitas_nbt::Compound) {
             mob.variant = u8::from(nbt.str("Type") == Some("snow"));
             mob.sitting = nbt.int("Sleeping").unwrap_or(0) != 0;
         }
-        MobKind::Parrot | MobKind::Axolotl | MobKind::TropicalFish => {
+        MobKind::Parrot | MobKind::Axolotl => {
             if let Some(v) = nbt.int("Variant") {
                 mob.variant = (v & 0xFF) as u8;
             }
@@ -186,12 +185,26 @@ impl World {
         self.send_to_viewers(&mob, items::remove_entity(target));
         self.play_sound_at("minecraft:item.bucket.fill_fish", mob.pos, 1.0, 1.0, None);
         self.exchange_held(id, slot, bucket);
+        // The bucket keeps the mob's health, age, looks and name.
+        let kept = crate::buckets::intern(super::fish::bucket_components(&mob));
+        if let Some(p) = self.players.get_mut(&id) {
+            let s = &mut p.inventory.slots[slot];
+            if ItemInfo::get(s.item).is_some_and(|i| i.name == bucket) {
+                s.bucket = kept;
+                if mob.name.is_some() {
+                    s.name = mob.name;
+                }
+                let packet = p.inventory.set_slot_packet(slot);
+                self.send(id, packet);
+            }
+        }
         true
     }
 
-    /// The mob a filled bucket held comes out where its water was poured.
-    pub(super) fn release_from_bucket(&mut self, item: &str, pos: BlockPos) {
-        let Some(kind) = mob_in_bucket(item) else {
+    /// The mob a filled bucket held comes out where its water was poured, as the bucket
+    /// kept it.
+    pub(super) fn release_from_bucket(&mut self, bucket: Stack, pos: BlockPos) {
+        let Some(kind) = ItemInfo::get(bucket.item).and_then(|i| mob_in_bucket(i.name)) else {
             return;
         };
         let at = [
@@ -203,6 +216,10 @@ impl World {
         mob.persistent = true;
         if kind == MobKind::Tadpole {
             mob.age = -24_000;
+        }
+        super::fish::from_bucket(&mut mob, &crate::buckets::get(bucket.bucket));
+        if bucket.name.is_some() {
+            mob.name = bucket.name;
         }
         self.play_sound_at("minecraft:item.bucket.empty_fish", at, 1.0, 1.0, None);
         self.mobs.insert(next_entity_id(), mob);
@@ -549,17 +566,28 @@ mod tests {
         let (mut w, alice) = world_with_player();
         hold(&mut w, alice, "minecraft:water_bucket");
         let cod = next_entity_id();
-        w.mobs
-            .insert(cod, Mob::new(MobKind::Cod, [3.5, -60.0, 3.5], &mut w.rng));
+        let mut fish = Mob::new(MobKind::Cod, [3.5, -60.0, 3.5], &mut w.rng);
+        fish.health = 1.5;
+        fish.name = crate::names::intern("Wanda");
+        w.mobs.insert(cod, fish);
         assert!(w.scoop_mob(alice, cod, 36));
         assert!(!w.mobs.contains_key(&cod));
-        let held = w.players[&alice].inventory.slots[36].item;
-        assert_eq!(ItemInfo::get(held).unwrap().name, "minecraft:cod_bucket");
-        w.release_from_bucket("minecraft:cod_bucket", BlockPos::new(5, -60, 5));
-        assert!(w
-            .mobs
-            .values()
-            .any(|m| m.kind == MobKind::Cod && m.persistent));
+        let held = w.players[&alice].inventory.slots[36];
+        assert_eq!(ItemInfo::get(held.item).unwrap().name, "minecraft:cod_bucket");
+        assert_eq!(held.name, Some("Wanda"));
+        let data = crate::buckets::get(held.bucket);
+        let data = data.compound(crate::buckets::ENTITY_DATA).unwrap();
+        assert_eq!(data.float("Health"), Some(1.5));
+        // Saved and loaded with the item, as vanilla saves it.
+        let saved = held.to_nbt();
+        assert!(saved
+            .compound("components")
+            .is_some_and(|c| c.get(crate::buckets::ENTITY_DATA).is_some()));
+        w.release_from_bucket(held, BlockPos::new(5, -60, 5));
+        assert!(w.mobs.values().any(|m| m.kind == MobKind::Cod
+            && m.persistent
+            && m.health == 1.5
+            && m.name == Some("Wanda")));
         assert_eq!(
             mob_in_bucket("minecraft:axolotl_bucket"),
             Some(MobKind::Axolotl)

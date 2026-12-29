@@ -553,7 +553,7 @@ impl World {
                     (pos, FluidState::source(fluid).block())
                 };
                 self.set_block_updating(pos, target);
-                self.release_from_bucket(item_name, pos);
+                self.release_from_bucket(stack, pos);
                 let sound = match fluid {
                     Fluid::Water => "empty",
                     Fluid::Lava => "empty_lava",
