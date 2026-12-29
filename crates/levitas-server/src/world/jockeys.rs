@@ -314,6 +314,7 @@ pub(super) fn spawn_natural(w: &mut World, mut mob: Mob) -> i32 {
     if kind == MobKind::Drowned {
         arm_drowned(w, &mut mob);
     }
+    super::piglins::spawned(w, &mut mob);
     let baby = mob.age < 0;
     let pos = mob.pos;
     let id = next_entity_id();

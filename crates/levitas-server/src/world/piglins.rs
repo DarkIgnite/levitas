@@ -8,9 +8,32 @@
 //! `gameplay/piglin_bartering`. Half of them carry crossbows. Outside the Nether
 //! piglins and brutes turn into zombified piglins, and hoglins into zoglins, after 15
 //! seconds.
+//!
+//! Piglin (wiki): one in five spawns a baby, which never grows up, carries no weapon
+//! or armour and never attacks; babies admire gold ingots too but keep them instead of
+//! bartering. Adults spawn with each piece of golden armour one time in ten. Piglins
+//! walk over to items in the `minecraft:piglin_loved` tag, pick them up and admire them;
+//! golden armour is then worn (gold is preferred to any other armour), a golden sword
+//! held when the piglin had a crossbow or nothing, and the rest kept in an inventory of
+//! eight stacks (a full inventory stops all but gold ingots being picked up). Gold
+//! nuggets are pocketed without admiring. On death everything picked up drops except
+//! gold ingots and porkchops. With `mob_griefing` off nothing is picked up.
+//!
+//! Each adult piglin that sees an adult hoglin within 16 blocks has a 10% chance (rolled
+//! once a second) of starting a hunt, unless it hunted lately or cannot hunt
+//! (`CannotHunt`). The piglins around join in, and the hoglins around fight back. When
+//! the hoglin dies its hunters celebrate, and one in ten dances.
+//!
+//! Idle piglins run from soul fire, soul torches, soul lanterns and lit soul campfires
+//! (`minecraft:piglin_repellents`), and always from adult zombified piglins and from
+//! zoglins; babies also from wither skeletons and withers. Hoglins keep away from
+//! warped fungi, nether portals and respawn anchors (`minecraft:hoglin_repellents`)
+//! within 7 blocks unless already attacking, and baby hoglins run when hurt.
 
 use super::mobs::{Mob, MobKind};
+use super::monsters::{horizontal_distance, yaw_towards};
 use super::*;
+use levitas_nbt::{Compound, Tag};
 
 /// How long a piglin admires gold before it barters.
 const ADMIRE_TICKS: u32 = 120;
@@ -23,15 +46,110 @@ const ANGER_MIN: u32 = 400;
 const ANGER_SPREAD: u32 = 380;
 /// Variant of a piglin that carries a crossbow (others carry a golden sword).
 pub const CROSSBOW: u8 = 1;
+/// Chance a piglin spawns a baby, and an adult each piece of golden armour.
+const BABY_CHANCE: f64 = 0.2;
+const ARMOR_CHANCE: f64 = 0.1;
+/// Stacks a piglin can keep.
+const INVENTORY_SIZE: usize = 8;
+/// How far a piglin goes for loved items, and how close it must be to take one.
+const SEEK_RANGE: f64 = 8.0;
+const PICK_RANGE: f64 = 1.5;
+/// Hunting hoglins: how far piglins see them and join in, the chance a piglin seeing one
+/// starts a hunt (rolled once a second), and how long before it may start another.
+const HUNT_RANGE: f64 = 16.0;
+const HUNT_CHANCE: f64 = 0.1;
+const HUNT_COOLDOWN_MIN: u32 = 600;
+const HUNT_COOLDOWN_SPREAD: u32 = 1800;
+/// Ticks between melee blows and crossbow shots.
+const ATTACK_TICKS: u32 = 20;
+const SHOT_TICKS: u32 = 40;
+/// Celebrating a hunt: how long, and the chance of dancing.
+const CELEBRATE_TICKS: u32 = 300;
+const DANCE_CHANCE: f64 = 0.1;
+/// Repellent blocks: how far piglins and hoglins notice them (vertically half that).
+const PIGLIN_REPELLENT_RANGE: i32 = 8;
+const HOGLIN_REPELLENT_RANGE: i32 = 7;
+/// How close a zombified piglin or zoglin makes a piglin run.
+const AVOID_RANGE: f64 = 6.0;
+/// How far a fleeing piglin or hoglin runs, and for how long it keeps running.
+const FLEE_DISTANCE: f64 = 8.0;
+const FLEE_TICKS: u32 = 60;
+/// Entity data: a piglin's baby and dancing flags.
+const DATA_BABY: u8 = 17;
+const DATA_DANCING: u8 = 19;
+const SERIALIZER_BOOLEAN: i32 = 8;
+/// Equipment slots, as the equipment packet numbers them and `equipment` names them.
+const MAIN_HAND: usize = 0;
+const SLOT_NAMES: [&str; 6] = ["mainhand", "offhand", "feet", "legs", "chest", "head"];
+/// Golden armour by equipment slot (feet to head).
+const GOLDEN_ARMOR: [&str; 4] = [
+    "minecraft:golden_boots",
+    "minecraft:golden_leggings",
+    "minecraft:golden_chestplate",
+    "minecraft:golden_helmet",
+];
+
+/// What a piglin or hoglin keeps of its own (`Mob::kin`).
+#[derive(Default)]
+struct Nether {
+    /// Items picked up and kept (up to eight stacks).
+    inventory: Vec<Stack>,
+    /// Armour worn, feet to head.
+    armor: [Stack; 4],
+    /// A weapon picked up, in place of the one it spawned with.
+    weapon: Stack,
+    /// The item it is admiring.
+    admired: Stack,
+    /// Never hunts hoglins.
+    cannot_hunt: bool,
+    /// Ticks before it may start another hunt.
+    hunt_cooldown: u32,
+    /// Ticks left celebrating a hunt, and whether it dances.
+    celebrating: u32,
+    dancing: bool,
+    /// What it is running from, and for how many more ticks.
+    flee: Option<([f64; 3], u32)>,
+}
+
+fn get(mob: &Mob) -> Option<&Nether> {
+    mob.kin.as_ref().and_then(|k| k.downcast_ref::<Nether>())
+}
+
+fn state(mob: &mut Mob) -> &mut Nether {
+    if get(mob).is_none() {
+        mob.kin = Some(Box::new(Nether::default()));
+    }
+    mob.kin
+        .as_mut()
+        .and_then(|k| k.downcast_mut::<Nether>())
+        .expect("made above")
+}
 
 /// Whether it is one of the piglins.
 pub fn is_piglin(kind: MobKind) -> bool {
     matches!(kind, MobKind::Piglin | MobKind::PiglinBrute)
 }
 
-/// What a piglin holds: a crossbow or a golden sword; a brute's golden axe.
+/// Whether it is a piglin, brute or hoglin: the mobs this module runs.
+pub fn nether_kin(kind: MobKind) -> bool {
+    is_piglin(kind) || kind == MobKind::Hoglin
+}
+
+fn item(name: &str) -> Stack {
+    ItemInfo::id_of(name).map_or(Stack::EMPTY, |i| Stack::new(i, 1))
+}
+
+fn name_of(stack: Stack) -> &'static str {
+    ItemInfo::get(stack.item).map_or("", |i| i.name)
+}
+
+/// What a piglin holds: a crossbow or a golden sword, or what it picked up (babies
+/// hold nothing else); a brute's golden axe.
 pub fn weapon(mob: &Mob) -> Option<&'static str> {
+    let picked = get(mob).map(|s| s.weapon).filter(|s| !s.is_empty());
     match mob.kind {
+        MobKind::Piglin if picked.is_some() => picked.map(name_of),
+        MobKind::Piglin if mob.age < 0 => None,
         MobKind::Piglin if mob.variant == CROSSBOW => Some("minecraft:crossbow"),
         MobKind::Piglin => Some("minecraft:golden_sword"),
         MobKind::PiglinBrute => Some("minecraft:golden_axe"),
@@ -55,6 +173,256 @@ fn offhand_packet(id: i32, item: Option<i32>) -> Writer {
     crate::inventory::write_stack(packet, item.map_or(Stack::EMPTY, |i| Stack::new(i, 1)))
 }
 
+fn equipment_packet(id: i32, slot: usize, stack: Stack) -> Writer {
+    let packet = Writer::packet(clientbound::SET_EQUIPMENT)
+        .varint(id)
+        .u8(slot as u8);
+    crate::inventory::write_stack(packet, stack)
+}
+
+fn flag_data(id: i32, index: u8, on: bool) -> Writer {
+    Writer::packet(clientbound::SET_ENTITY_DATA)
+        .varint(id)
+        .u8(index)
+        .varint(SERIALIZER_BOOLEAN)
+        .bool(on)
+        .u8(0xFF)
+}
+
+/// The packets showing a piglin as it is, after it spawned for someone: baby, dancing,
+/// armour.
+pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
+    let mut out = Vec::new();
+    if mob.kind == MobKind::Piglin && mob.age < 0 {
+        out.push(flag_data(id, DATA_BABY, true));
+    }
+    let Some(s) = get(mob) else {
+        return out;
+    };
+    if mob.kind == MobKind::Piglin && s.dancing && s.celebrating > 0 {
+        out.push(flag_data(id, DATA_DANCING, true));
+    }
+    for (i, &stack) in s.armor.iter().enumerate() {
+        if !stack.is_empty() {
+            out.push(equipment_packet(id, i + 2, stack));
+        }
+    }
+    out
+}
+
+/// A piglin spawned by the world: one in five is a baby; adults may wear golden armour.
+pub(super) fn spawned(w: &mut World, mob: &mut Mob) {
+    if mob.kind != MobKind::Piglin {
+        return;
+    }
+    if w.rng.f64() < BABY_CHANCE {
+        mob.age = -1;
+        return;
+    }
+    for (slot, name) in GOLDEN_ARMOR.iter().enumerate() {
+        if w.rng.f64() < ARMOR_CHANCE {
+            state(mob).armor[slot] = item(name);
+        }
+    }
+}
+
+/// Saved tags: a piglin's `IsBaby`, `CannotHunt`, `Inventory`, and its weapon and
+/// armour in `equipment`.
+pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
+    if mob.kind != MobKind::Piglin {
+        return;
+    }
+    nbt.insert("IsBaby", mob.age < 0);
+    let s = get(mob);
+    nbt.insert("CannotHunt", s.is_some_and(|s| s.cannot_hunt));
+    let inventory: Vec<Tag> = s
+        .map_or(&[][..], |s| &s.inventory[..])
+        .iter()
+        .map(|stack| Tag::Compound(stack.to_nbt()))
+        .collect();
+    nbt.insert("Inventory", inventory);
+    let mut equipment = nbt.compound("equipment").cloned().unwrap_or_default();
+    if let Some(held) = weapon(mob).map(item).filter(|s| !s.is_empty()) {
+        let held = s
+            .map(|s| s.weapon)
+            .filter(|w| !w.is_empty())
+            .unwrap_or(held);
+        equipment.insert(SLOT_NAMES[MAIN_HAND], held.to_nbt());
+    }
+    for (i, stack) in s.map_or([Stack::EMPTY; 4], |s| s.armor).iter().enumerate() {
+        if !stack.is_empty() {
+            equipment.insert(SLOT_NAMES[i + 2], stack.to_nbt());
+        }
+    }
+    if !equipment.is_empty() {
+        nbt.insert("equipment", equipment);
+    }
+}
+
+pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
+    if mob.kind != MobKind::Piglin {
+        return;
+    }
+    if let Some(baby) = nbt.int("IsBaby") {
+        mob.age = if baby != 0 { -1 } else { 0 };
+    }
+    if nbt.int("CannotHunt").unwrap_or(0) != 0 {
+        state(mob).cannot_hunt = true;
+    }
+    let inventory: Vec<Stack> = nbt
+        .list("Inventory")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|t| t.as_compound())
+        .map(Stack::from_nbt)
+        .filter(|s| !s.is_empty())
+        .take(INVENTORY_SIZE)
+        .collect();
+    if !inventory.is_empty() {
+        state(mob).inventory = inventory;
+    }
+    let Some(e) = nbt.compound("equipment") else {
+        return;
+    };
+    for i in 0..4 {
+        if let Some(c) = e.compound(SLOT_NAMES[i + 2]) {
+            let stack = Stack::from_nbt(c);
+            if !stack.is_empty() {
+                state(mob).armor[i] = stack;
+            }
+        }
+    }
+    let held = e
+        .compound(SLOT_NAMES[MAIN_HAND])
+        .map_or(Stack::EMPTY, Stack::from_nbt);
+    match name_of(held) {
+        "" => {}
+        "minecraft:crossbow" if mob.age >= 0 => mob.variant = CROSSBOW,
+        "minecraft:golden_sword" if mob.age >= 0 => mob.variant = 0,
+        _ => state(mob).weapon = held,
+    }
+}
+
+/// A mob died: a piglin drops what it picked up (but gold ingots and porkchops), a baby
+/// piglin killed by a player gives experience, and the hunters of a hoglin celebrate.
+pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool) {
+    if mob.kind == MobKind::Hoglin {
+        celebrate(w, id);
+        return;
+    }
+    if mob.kind != MobKind::Piglin {
+        return;
+    }
+    if mob.age < 0 && by_player && crate::rules::bool("mob_drops") {
+        w.mob_xp(mob.pos, mob.kind);
+    }
+    let Some(s) = mob.kin.as_mut().and_then(|k| k.downcast_mut::<Nether>()) else {
+        return;
+    };
+    let mut drops: Vec<Stack> = std::mem::take(&mut s.inventory);
+    drops.extend(s.armor.iter_mut().map(std::mem::take));
+    drops.push(std::mem::take(&mut s.weapon));
+    drops.push(std::mem::take(&mut s.admired));
+    if !crate::rules::bool("mob_drops") {
+        return;
+    }
+    for stack in drops {
+        let kept = matches!(
+            name_of(stack),
+            "minecraft:gold_ingot" | "minecraft:porkchop" | "minecraft:cooked_porkchop"
+        );
+        if !stack.is_empty() && !kept {
+            w.scatter_item(mob.pos, stack);
+        }
+    }
+}
+
+/// The piglins that hunted hoglin `id` celebrate its death; one in ten dances.
+fn celebrate(w: &mut World, id: i32) {
+    let hunters: Vec<i32> = w
+        .mobs
+        .iter()
+        .filter(|(_, m)| m.kind == MobKind::Piglin && m.prey == Some(id))
+        .map(|(&pid, _)| pid)
+        .collect();
+    for pid in hunters {
+        let Some(mut m) = w.mobs.remove(&pid) else {
+            continue;
+        };
+        m.prey = None;
+        m.target = None;
+        m.path.clear();
+        let dance = w.rng.f64() < DANCE_CHANCE;
+        let s = state(&mut m);
+        s.celebrating = CELEBRATE_TICKS;
+        s.dancing = dance;
+        if dance {
+            w.send_to_viewers(&m, flag_data(pid, DATA_DANCING, true));
+        }
+        w.play_sound_at("minecraft:entity.piglin.celebrate", m.pos, 1.0, 1.0, None);
+        w.mobs.insert(pid, m);
+    }
+}
+
+fn is_loved(name: &str) -> bool {
+    levitas_registry::item_has_tag(name, "minecraft:piglin_loved")
+}
+
+/// The armour slot (0 for feet to 3 for head) of a golden armour piece.
+fn golden_armor_slot(name: &str) -> Option<usize> {
+    GOLDEN_ARMOR.iter().position(|&n| n == name)
+}
+
+/// Whether a piglin wants an item lying around: gold ingots always, other loved items
+/// and gold nuggets while it has room for them.
+fn wants(mob: &Mob, name: &str) -> bool {
+    if name == "minecraft:gold_ingot" {
+        return true;
+    }
+    let full = get(mob).is_some_and(|s| s.inventory.len() >= INVENTORY_SIZE);
+    !full && (is_loved(name) || name == "minecraft:gold_nugget")
+}
+
+/// Puts a stack into a piglin's inventory, on a stack of the same item if it fits.
+/// Returns what did not fit.
+fn keep(mob: &mut Mob, stack: Stack) -> Option<Stack> {
+    let max = ItemInfo::get(stack.item).map_or(64, |i| i32::from(i.max_stack));
+    let s = state(mob);
+    let same = |a: &Stack| Stack { count: 1, ..*a } == Stack { count: 1, ..stack };
+    if let Some(slot) = s
+        .inventory
+        .iter_mut()
+        .find(|slot| same(slot) && slot.count + stack.count <= max)
+    {
+        slot.count += stack.count;
+        return None;
+    }
+    if s.inventory.len() < INVENTORY_SIZE {
+        s.inventory.push(stack);
+        return None;
+    }
+    Some(stack)
+}
+
+/// A unit vector, flat, from `from` to `to` (zero when they are on top of each other).
+fn flat_dir(from: [f64; 3], to: [f64; 3]) -> [f64; 2] {
+    let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
+    let len = dx.hypot(dz);
+    if len < 1e-6 {
+        [0.0, 0.0]
+    } else {
+        [dx / len, dz / len]
+    }
+}
+
+fn block_at(pos: [f64; 3]) -> BlockPos {
+    BlockPos::new(
+        pos[0].floor() as i32,
+        pos[1].floor() as i32,
+        pos[2].floor() as i32,
+    )
+}
+
 impl World {
     /// Whether a piglin leaves player `pid` alone: one wearing gold, unless it is angry.
     pub(super) fn piglin_spares(&self, mob: &Mob, pid: i32) -> bool {
@@ -68,31 +436,34 @@ impl World {
         let Some(mob) = self.mobs.get(&target) else {
             return false;
         };
-        if mob.kind != MobKind::Piglin || mob.age < 0 || mob.admiring.is_some() || mob.anger > 0 {
+        if mob.kind != MobKind::Piglin || mob.admiring.is_some() || mob.anger > 0 {
             return false;
         }
-        let Some(gold) = ItemInfo::id_of("minecraft:gold_ingot") else {
+        let gold = item("minecraft:gold_ingot");
+        if gold.is_empty() {
             return false;
-        };
+        }
         if self.players.get(&id).is_some_and(|p| p.survival()) {
             let p = self.players.get_mut(&id).expect("checked");
             p.inventory.take(slot, 1);
             let update = p.inventory.set_slot_packet(slot);
             self.send(id, update);
         }
-        self.start_admiring(target, gold);
+        let Some(mut mob) = self.mobs.remove(&target) else {
+            return false;
+        };
+        self.start_admiring(target, &mut mob, gold);
+        self.mobs.insert(target, mob);
         true
     }
 
-    fn start_admiring(&mut self, target: i32, item: i32) {
-        let Some(mut mob) = self.mobs.remove(&target) else {
-            return;
-        };
-        mob.admiring = Some((ADMIRE_TICKS, item));
+    fn start_admiring(&mut self, id: i32, mob: &mut Mob, stack: Stack) {
+        mob.admiring = Some((ADMIRE_TICKS, stack.item));
+        state(mob).admired = stack;
         mob.hunting = None;
         mob.target = None;
         mob.path.clear();
-        self.send_to_viewers(&mob, offhand_packet(target, Some(item)));
+        self.send_to_viewers(mob, offhand_packet(id, Some(stack.item)));
         self.play_sound_at(
             "minecraft:entity.piglin.admiring_item",
             mob.pos,
@@ -100,49 +471,95 @@ impl World {
             1.0,
             None,
         );
-        self.mobs.insert(target, mob);
     }
 
-    /// A piglin's own turn, before it hunts: admiring and bartering, picking up gold,
-    /// cooling down. Returns whether it is busy admiring (and so neither moves nor
-    /// fights).
+    /// A piglin's or hoglin's own turn, before it hunts: admiring and bartering,
+    /// picking up gold, running from what it fears, hunting hoglins (or piglins),
+    /// celebrating. Returns whether it is busy (and so does not hunt players).
     pub(super) fn tick_piglin(&mut self, id: i32, mob: &mut Mob) -> bool {
-        if let Some((ticks, item)) = mob.admiring.as_mut() {
-            *ticks = ticks.saturating_sub(1);
-            mob.target = None;
-            if *ticks > 0 {
-                return true;
+        if let Some(s) = mob.kin.as_mut().and_then(|k| k.downcast_mut::<Nether>()) {
+            s.hunt_cooldown = s.hunt_cooldown.saturating_sub(1);
+            if let Some((_, ticks)) = s.flee.as_mut() {
+                *ticks = ticks.saturating_sub(1);
+                if *ticks == 0 {
+                    s.flee = None;
+                }
             }
-            let item = *item;
-            mob.admiring = None;
-            self.send_to_viewers(mob, offhand_packet(id, None));
-            if ItemInfo::get(item).is_some_and(|i| i.name == "minecraft:gold_ingot") {
-                self.barter(mob);
-            }
-            return false;
         }
-        if mob.kind != MobKind::Piglin || mob.age < 0 || mob.anger > 0 {
-            return false;
+        match mob.kind {
+            MobKind::Hoglin => return self.tick_hoglin(id, mob),
+            MobKind::Piglin => {}
+            _ => return false,
         }
-        // Gold on the ground nearby is picked up and admired.
-        let gold = ItemInfo::id_of("minecraft:gold_ingot");
-        let found = self.items.iter().find_map(|(&iid, item)| {
-            let close = (0..3).all(|i| (item.pos()[i] - mob.pos[i]).abs() <= 1.5);
-            (close && Some(item.stack_ref().item) == gold).then_some(iid)
-        });
-        if let (Some(iid), Some(gold)) = (found, gold) {
-            self.take_one_item(iid, id);
-            mob.admiring = Some((ADMIRE_TICKS, gold));
-            mob.hunting = None;
-            self.send_to_viewers(mob, offhand_packet(id, Some(gold)));
-            self.play_sound_at(
-                "minecraft:entity.piglin.admiring_item",
-                mob.pos,
-                1.0,
-                1.0,
-                None,
-            );
+        if mob.admiring.is_some() {
+            return self.admire(id, mob);
+        }
+        if self.piglin_flees(id, mob) {
             return true;
+        }
+        if self.piglin_celebrates(id, mob) {
+            return true;
+        }
+        if mob.anger == 0 && self.pick_up_loved(id, mob) {
+            return true;
+        }
+        let baby = mob.age < 0;
+        if !baby && mob.hunting.is_none() && self.hunt_hoglins(id, mob) {
+            return true;
+        }
+        // Babies never attack.
+        baby
+    }
+
+    /// A piglin admiring an item; when done it barters a gold ingot (a baby keeps it),
+    /// puts on golden armour, takes up a golden sword or keeps the item.
+    fn admire(&mut self, id: i32, mob: &mut Mob) -> bool {
+        let Some((ticks, item_id)) = mob.admiring.as_mut() else {
+            return false;
+        };
+        *ticks = ticks.saturating_sub(1);
+        mob.target = None;
+        if *ticks > 0 {
+            return true;
+        }
+        let item_id = *item_id;
+        mob.admiring = None;
+        self.send_to_viewers(mob, offhand_packet(id, None));
+        let mut stack = std::mem::take(&mut state(mob).admired);
+        if stack.is_empty() {
+            stack = Stack::new(item_id, 1);
+        }
+        let name = name_of(stack);
+        if name == "minecraft:gold_ingot" && mob.age >= 0 {
+            self.barter(mob);
+            return false;
+        }
+        let leftover = if let Some(slot) = golden_armor_slot(name) {
+            let old = std::mem::replace(&mut state(mob).armor[slot], stack);
+            self.send_to_viewers(mob, equipment_packet(id, slot + 2, stack));
+            // What it wore before is kept if it was gold, dropped otherwise.
+            (!old.is_empty())
+                .then(|| {
+                    if name_of(old).starts_with("minecraft:golden_") {
+                        keep(mob, old)
+                    } else {
+                        Some(old)
+                    }
+                })
+                .flatten()
+        } else if name == "minecraft:golden_sword"
+            && matches!(weapon(mob), None | Some("minecraft:crossbow"))
+        {
+            let had_crossbow = weapon(mob) == Some("minecraft:crossbow");
+            state(mob).weapon = stack;
+            mob.variant = 0;
+            self.send_to_viewers(mob, equipment_packet(id, MAIN_HAND, stack));
+            had_crossbow.then(|| item("minecraft:crossbow"))
+        } else {
+            keep(mob, stack)
+        };
+        if let Some(drop) = leftover.filter(|s| !s.is_empty()) {
+            self.scatter_item(mob.pos, drop);
         }
         false
     }
@@ -180,6 +597,305 @@ impl World {
         }
     }
 
+    /// A piglin goes for loved items lying near it and picks one up when close: gold
+    /// nuggets go into its pockets, the rest is admired. Returns whether it is busy.
+    fn pick_up_loved(&mut self, id: i32, mob: &mut Mob) -> bool {
+        if !crate::rules::bool("mob_griefing") {
+            return false;
+        }
+        let found = self
+            .items
+            .iter()
+            .filter(|(_, item)| wants(mob, name_of(item.stack_ref())))
+            .map(|(&iid, item)| {
+                let d = (0..3)
+                    .map(|i| (item.pos()[i] - mob.pos[i]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                (iid, item.pos(), item.stack_ref(), d)
+            })
+            .filter(|&(.., d)| d <= SEEK_RANGE)
+            .min_by(|a, b| a.3.total_cmp(&b.3));
+        let Some((iid, at, mut stack, _)) = found else {
+            return false;
+        };
+        let close = (0..3).all(|i| (at[i] - mob.pos[i]).abs() <= PICK_RANGE);
+        if !close {
+            mob.head_yaw = yaw_towards(mob.pos, at);
+            self.follow_path(mob, block_at([at[0], at[1] + 0.01, at[2]]));
+            return true;
+        }
+        self.take_one_item(iid, id);
+        stack.count = 1;
+        if name_of(stack) == "minecraft:gold_nugget" {
+            if let Some(back) = keep(mob, stack) {
+                self.scatter_item(mob.pos, back);
+            }
+            return false;
+        }
+        self.start_admiring(id, mob, stack);
+        true
+    }
+
+    /// A piglin runs from zombified piglins and zoglins (babies also from wither
+    /// skeletons and withers), and while idle from repellent blocks. Returns whether it
+    /// is running.
+    fn piglin_flees(&mut self, id: i32, mob: &mut Mob) -> bool {
+        let baby = mob.age < 0;
+        let feared = self
+            .mobs
+            .values()
+            .filter(|m| {
+                m.alive()
+                    && match m.kind {
+                        MobKind::ZombifiedPiglin => m.age >= 0,
+                        MobKind::Zoglin => true,
+                        MobKind::WitherSkeleton | MobKind::Wither => baby,
+                        _ => false,
+                    }
+            })
+            .map(|m| m.pos)
+            .filter(|&p| (0..3).all(|i| (p[i] - mob.pos[i]).abs() <= AVOID_RANGE))
+            .min_by(|a, b| {
+                horizontal_distance(*a, mob.pos).total_cmp(&horizontal_distance(*b, mob.pos))
+            });
+        let idle = mob.hunting.is_none() && mob.prey.is_none();
+        let scan = (self.tick + id as u64).is_multiple_of(20);
+        let threat = feared.or_else(|| {
+            (idle && scan)
+                .then(|| {
+                    self.repellent_near(
+                        mob.pos,
+                        "minecraft:piglin_repellents",
+                        PIGLIN_REPELLENT_RANGE,
+                    )
+                })
+                .flatten()
+        });
+        self.flee_from(id, mob, threat)
+    }
+
+    /// The nearest block of `tag` around `pos` (soul campfires only when lit).
+    fn repellent_near(&self, pos: [f64; 3], tag: &str, range: i32) -> Option<[f64; 3]> {
+        let at = block_at(pos);
+        let mut best: Option<(i32, BlockPos)> = None;
+        for dy in -range / 2..=range / 2 {
+            for dx in -range..=range {
+                for dz in -range..=range {
+                    let p = BlockPos::new(at.x + dx, at.y + dy, at.z + dz);
+                    let Some(s) = self.loaded_block(p) else {
+                        continue;
+                    };
+                    if is_air(s) || !levitas_registry::block_has_tag(s, tag) {
+                        continue;
+                    }
+                    if crate::blocks::prop(s, "lit") == Some("false") {
+                        continue;
+                    }
+                    let d = dx * dx + dy * dy + dz * dz;
+                    if best.is_none_or(|(b, _)| d < b) {
+                        best = Some((d, p));
+                    }
+                }
+            }
+        }
+        best.map(|(_, p)| [f64::from(p.x) + 0.5, f64::from(p.y), f64::from(p.z) + 0.5])
+    }
+
+    /// A mob starts running from `threat`, or keeps running from what it ran from.
+    /// Returns whether it is running.
+    fn flee_from(&mut self, _id: i32, mob: &mut Mob, threat: Option<[f64; 3]>) -> bool {
+        if let Some(t) = threat {
+            state(mob).flee = Some((t, FLEE_TICKS));
+        }
+        let Some((from, _)) = get(mob).and_then(|s| s.flee) else {
+            return false;
+        };
+        let mut away = flat_dir(from, mob.pos);
+        if away == [0.0, 0.0] {
+            away = [1.0, 0.0];
+        }
+        let goal = [
+            mob.pos[0] + away[0] * FLEE_DISTANCE,
+            mob.pos[1],
+            mob.pos[2] + away[1] * FLEE_DISTANCE,
+        ];
+        mob.hunting = None;
+        mob.head_yaw = yaw_towards(mob.pos, goal);
+        self.follow_path(mob, block_at(goal));
+        true
+    }
+
+    /// A piglin celebrating a hunt stands where it is (dancing, one in ten).
+    fn piglin_celebrates(&mut self, id: i32, mob: &mut Mob) -> bool {
+        let Some(s) = mob.kin.as_mut().and_then(|k| k.downcast_mut::<Nether>()) else {
+            return false;
+        };
+        if s.celebrating == 0 {
+            return false;
+        }
+        s.celebrating -= 1;
+        if s.celebrating == 0 && std::mem::take(&mut s.dancing) {
+            self.send_to_viewers(mob, flag_data(id, DATA_DANCING, false));
+        }
+        mob.target = None;
+        true
+    }
+
+    /// An adult piglin hunts its hoglin, or may start a hunt on one it sees. Returns
+    /// whether it is hunting.
+    fn hunt_hoglins(&mut self, id: i32, mob: &mut Mob) -> bool {
+        if mob.prey.is_some() {
+            return self.charge(id, mob);
+        }
+        let s = get(mob);
+        if s.is_some_and(|s| s.cannot_hunt || s.hunt_cooldown > 0)
+            || !(self.tick + id as u64).is_multiple_of(20)
+        {
+            return false;
+        }
+        let eye = [mob.pos[0], mob.pos[1] + 1.7, mob.pos[2]];
+        let seen = self
+            .mobs
+            .iter()
+            .filter(|(_, m)| m.kind == MobKind::Hoglin && m.alive() && m.age >= 0)
+            .map(|(&hid, m)| (hid, m.pos, horizontal_distance(m.pos, mob.pos)))
+            .filter(|&(_, p, d)| {
+                d <= HUNT_RANGE && self.line_of_sight(eye, [p[0], p[1] + 0.7, p[2]])
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let Some((hoglin, at, _)) = seen else {
+            return false;
+        };
+        if self.rng.f64() >= HUNT_CHANCE {
+            return false;
+        }
+        self.start_hunt(id, mob, hoglin, at);
+        self.charge(id, mob)
+    }
+
+    /// Piglin `id` starts a hunt on `hoglin`: the adult piglins around join in, and the
+    /// hoglins around turn on it.
+    fn start_hunt(&mut self, id: i32, mob: &mut Mob, hoglin: i32, at: [f64; 3]) {
+        mob.prey = Some(hoglin);
+        let cooldown = HUNT_COOLDOWN_MIN + self.rng.below(HUNT_COOLDOWN_SPREAD);
+        state(mob).hunt_cooldown = cooldown;
+        let pos = mob.pos;
+        for (&mid, m) in self.mobs.iter_mut() {
+            if !m.alive() || m.age < 0 || m.prey.is_some() {
+                continue;
+            }
+            let joins = m.kind == MobKind::Piglin
+                && m.hunting.is_none()
+                && m.admiring.is_none()
+                && horizontal_distance(m.pos, pos) <= HUNT_RANGE;
+            let fights = m.kind == MobKind::Hoglin && horizontal_distance(m.pos, at) <= HUNT_RANGE;
+            if joins && mid != hoglin {
+                m.prey = Some(hoglin);
+            } else if fights {
+                m.prey = Some(id);
+            }
+        }
+    }
+
+    /// A piglin or hoglin goes for its prey (a mob) and attacks it: a blow when close,
+    /// or a crossbow shot. Returns false once the prey is gone or out of reach.
+    fn charge(&mut self, id: i32, mob: &mut Mob) -> bool {
+        mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
+        let prey = mob.prey.and_then(|p| {
+            self.mobs
+                .get(&p)
+                .filter(|m| m.alive())
+                .map(|m| (p, m.pos, m.size().0))
+        });
+        let Some((pid, target, width)) =
+            prey.filter(|&(_, at, _)| horizontal_distance(at, mob.pos) <= HUNT_RANGE * 1.5)
+        else {
+            mob.prey = None;
+            return false;
+        };
+        let distance = horizontal_distance(target, mob.pos);
+        let dy = target[1] - mob.pos[1];
+        mob.head_yaw = yaw_towards(mob.pos, target);
+        if mob.kind == MobKind::Piglin && weapon(mob) == Some("minecraft:crossbow") {
+            if distance > 8.0 {
+                self.follow_path(mob, block_at([target[0], target[1] + 0.01, target[2]]));
+            } else {
+                mob.target = None;
+            }
+            if mob.attack_cooldown == 0 && distance <= 16.0 {
+                self.shoot_at(id, mob, target, distance);
+                self.play_sound_at("minecraft:item.crossbow.shoot", mob.pos, 1.0, 1.0, None);
+                mob.attack_cooldown = SHOT_TICKS;
+            }
+            return true;
+        }
+        self.follow_path(mob, block_at([target[0], target[1] + 0.01, target[2]]));
+        let (own, _) = mob.size();
+        let reach = ((own * 2.0).powi(2) + 0.6).sqrt() + width / 2.0;
+        if distance <= reach && dy.abs() < 1.5 && mob.attack_cooldown == 0 {
+            mob.attack_cooldown = ATTACK_TICKS;
+            self.send_to_viewers(mob, super::swing(id, 0));
+            let away = flat_dir(mob.pos, target);
+            let damage = mob.attack_damage();
+            self.hit_mob(pid, damage, None, away, "minecraft:mob_attack");
+            // The hit one's kin turn on the attacker.
+            if let Some(m) = self.mobs.get_mut(&pid) {
+                if m.kind == MobKind::Hoglin && m.age >= 0 && m.prey.is_none() {
+                    m.prey = Some(id);
+                }
+            }
+        }
+        true
+    }
+
+    /// A hoglin's own turn: running from repellent blocks (unless attacking) or, as a
+    /// baby, after being hurt; fighting the piglins that hunt it. Returns whether it is
+    /// busy.
+    fn tick_hoglin(&mut self, id: i32, mob: &mut Mob) -> bool {
+        let attacking = mob.hunting.is_some() || mob.prey.is_some();
+        let scan = (self.tick + id as u64).is_multiple_of(20);
+        let threat = (!attacking && scan)
+            .then(|| {
+                self.repellent_near(
+                    mob.pos,
+                    "minecraft:hoglin_repellents",
+                    HOGLIN_REPELLENT_RANGE,
+                )
+            })
+            .flatten();
+        if self.flee_from(id, mob, threat) {
+            return true;
+        }
+        if mob.prey.is_some() && mob.hunting.is_none() {
+            if mob.age < 0 {
+                mob.prey = None;
+                return false;
+            }
+            return self.charge(id, mob);
+        }
+        false
+    }
+
+    /// A piglin or hoglin took damage and lived: a baby hoglin or baby piglin runs from
+    /// where the hit came from.
+    pub(super) fn piglin_hurt(&mut self, _id: i32, mob: &mut Mob) {
+        if !matches!(mob.kind, MobKind::Hoglin | MobKind::Piglin) || mob.age >= 0 {
+            return;
+        }
+        let from = self
+            .players
+            .values()
+            .filter(|p| p.alive)
+            .map(|p| p.pos)
+            .min_by(|a, b| {
+                horizontal_distance(*a, mob.pos).total_cmp(&horizontal_distance(*b, mob.pos))
+            })
+            .unwrap_or([mob.pos[0] + 1.0, mob.pos[1], mob.pos[2]]);
+        state(mob).flee = Some((from, FLEE_TICKS));
+        mob.hunting = None;
+    }
+
     /// A player hit a piglin: every piglin and brute within 16 blocks turns on them.
     pub(super) fn piglins_angered_at(&mut self, at: [f64; 3], attacker: i32) {
         let ids: Vec<i32> = self
@@ -188,6 +904,7 @@ impl World {
             .filter(|(_, m)| {
                 is_piglin(m.kind)
                     && m.alive()
+                    && m.age >= 0
                     && (m.pos[0] - at[0]).hypot(m.pos[2] - at[2]) <= GUARD_RANGE
             })
             .map(|(&id, _)| id)
@@ -199,6 +916,10 @@ impl World {
                 m.hunting = Some(attacker);
                 if m.admiring.take().is_some() {
                     self.send_to_viewers(&m, offhand_packet(id, None));
+                    let admired = std::mem::take(&mut state(&mut m).admired);
+                    if !admired.is_empty() {
+                        self.scatter_item(m.pos, admired);
+                    }
                 }
                 self.mobs.insert(id, m);
             }

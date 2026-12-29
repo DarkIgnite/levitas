@@ -83,6 +83,7 @@ mod shulkers;
 mod signs;
 mod sniffers;
 mod spawners;
+mod spiders;
 mod stats;
 mod storage;
 mod sulfur;
