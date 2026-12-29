@@ -194,6 +194,7 @@ pub(super) fn may_love(w: &World, mob: &Mob) -> bool {
         MobKind::Bat => super::bats::may_love(w, mob),
         MobKind::CopperGolem => super::copper_golems::may_love(w, mob),
         MobKind::HappyGhast => super::happy_ghasts::may_love(w, mob),
+        MobKind::Llama | MobKind::TraderLlama => super::caravans::may_love(w, mob),
         _ => true,
     }
 }

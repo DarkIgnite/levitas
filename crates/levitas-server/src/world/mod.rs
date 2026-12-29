@@ -19,8 +19,10 @@ mod breeding;
 mod breezes;
 mod brewing;
 mod building;
+mod camel_jockeys;
 mod camels;
 mod campfire;
+mod caravans;
 mod cauldron;
 mod clouds;
 mod combat;
@@ -80,6 +82,7 @@ mod portal;
 mod raids;
 mod ranged;
 mod redstone;
+mod riding_input;
 mod rockets;
 mod saved_entities;
 mod shields;
@@ -369,6 +372,8 @@ pub enum Event {
         id: i32,
         sneaking: bool,
         forward: bool,
+        /// All the keys, as the Player Input packet's flags (`riding_input.rs`).
+        input: u8,
     },
     /// Where a player's client moved the boat they ride.
     MoveVehicle {
@@ -540,6 +545,8 @@ struct Player {
     riding: Option<i32>,
     /// Whether the player holds the forward key (to push a minecart).
     forward: bool,
+    /// The movement keys held, as the Player Input packet's flags (`riding_input.rs`).
+    input: u8,
     /// Hand and start tick of a raised shield.
     blocking: Option<(i32, u64)>,
     /// Tick from which the shield can be raised again, after an axe knocked it down.
@@ -634,6 +641,7 @@ impl Player {
             pearl_ready: 0,
             riding: None,
             forward: false,
+            input: 0,
             blocking: None,
             shield_ready: 0,
             hurt_ticks: 0,
@@ -1106,10 +1114,12 @@ impl World {
                 id,
                 sneaking,
                 forward,
+                input,
             } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.sneaking = sneaking;
                     p.forward = forward;
+                    p.input = input;
                 }
                 self.sync_player_pose(id);
                 // Sneaking gets a rider out of their boat.

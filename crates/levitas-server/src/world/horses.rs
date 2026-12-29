@@ -411,12 +411,13 @@ impl World {
         // A mob on its back (a skeleton horseman's skeleton) keeps the seat too.
         let ridden = horse.rider.is_some() || super::jockeys::has_riders(mob);
         let saddled = horse.saddled;
+        let may_love = super::kin::may_love(self, mob);
         let survival = self.players.get(&id).is_some_and(|p| p.survival());
         if let Some((heal, temper, breeds)) = food_value(kind, held) {
             let mob = self.mobs.get_mut(&target).expect("checked");
             let max = mob.max_health();
             let hurt = mob.health < max;
-            let wants_love = breeds && tame && adult && mob.love == 0 && mob.age == 0;
+            let wants_love = breeds && may_love && tame && adult && mob.love == 0 && mob.age == 0;
             let horse = mob.horse.as_mut().expect("checked");
             let calmer = !tame && horse.temper < MAX_TEMPER && temper > 0;
             if !hurt && !wants_love && !calmer && adult {

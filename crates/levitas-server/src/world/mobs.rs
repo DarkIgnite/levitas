@@ -1265,6 +1265,8 @@ pub struct Mob {
     pub leash: Option<super::leads::Leash>,
     /// Set while its lead is stretched: the lead steers it, and its own pathing waits.
     pub leash_pull: bool,
+    /// Whether it holds the leads of other mobs, as its viewers were told (`leads.rs`).
+    pub leash_holder: bool,
     /// Its own walking goals: wandering, fleeing, doors (`ai.rs`).
     pub(super) ai: super::ai::Ai,
     /// Riders, mounts and traps (see `jockeys.rs`).
@@ -1366,6 +1368,7 @@ impl Mob {
             kin: None,
             leash: None,
             leash_pull: false,
+            leash_holder: false,
             ai: Default::default(),
             jockey: None,
             owner: None,
@@ -2194,7 +2197,9 @@ impl World {
             }
             // Peaceful leaves no monsters about.
             let peaceful = crate::rules::difficulty() == crate::rules::Difficulty::Peaceful;
-            if self.despawns(&mob) || (peaceful && mob.kind.is_monster()) {
+            if self.despawns(&mob)
+                || (peaceful && (mob.kind.is_monster() || super::camels::wild_husk(&mob)))
+            {
                 self.stop_breaking(id, &mut mob);
                 self.send_to_viewers(&mob, items::remove_entity(id));
                 continue;
@@ -2244,6 +2249,9 @@ impl World {
                         }
                         self.send_to_viewers(&mob, items::remove_entity(id));
                         for p in mob.spawn_packets(id) {
+                            self.send_to_viewers(&mob, p);
+                        }
+                        if let Some(p) = super::jockeys::seated_packet(self, &mob) {
                             self.send_to_viewers(&mob, p);
                         }
                         self.play_sound_at(
@@ -2332,7 +2340,7 @@ impl World {
             }
             super::equipment::tick(self, id, &mut mob);
             super::conversions::tick(self, id, &mut mob);
-            if self.ride_along(&mut mob) {
+            if self.ride_along(id, &mut mob) {
                 // Sitting in a boat or minecart: carried, not walking.
             } else if Self::horse_steered(&mob) {
                 // Its rider's client moves it.
@@ -2355,7 +2363,7 @@ impl World {
     }
 
     /// A mob in a vehicle goes where it goes. Returns whether it is riding.
-    fn ride_along(&self, mob: &mut Mob) -> bool {
+    fn ride_along(&self, id: i32, mob: &mut Mob) -> bool {
         let Some(v) = mob.vehicle else {
             return false;
         };
@@ -2364,7 +2372,7 @@ impl World {
             .get(&v)
             .map(|b| b.pos)
             .or_else(|| self.carts.get(&v).map(|c| c.pos))
-            .or_else(|| super::jockeys::seat(self, v));
+            .or_else(|| super::jockeys::seat(self, v, id));
         match at {
             Some(pos) => {
                 mob.pos = pos;
@@ -2643,7 +2651,7 @@ impl World {
             let (dx, dz) = (target[0] - mob.pos[0], target[1] - mob.pos[2]);
             let distance = dx.hypot(dz).max(1e-6);
             let mut speed = mob.kind.speed() * if mob.panic > 0 { 2.0 } else { 1.0 };
-            speed *= super::jockeys::speed_factor(mob);
+            speed *= super::jockeys::speed_factor(mob) * super::caravans::speed_factor(mob);
             let speed_boost = mob.effect_level(levitas_registry::mob_effect::SPEED);
             let slowness = mob.effect_level(levitas_registry::mob_effect::SLOWNESS);
             if speed_boost > 0 || slowness > 0 {
@@ -2939,6 +2947,9 @@ impl World {
                 .collect();
             for &pid in watching.difference(&mob.viewers) {
                 for packet in mob.spawn_packets(id) {
+                    self.send(pid, packet);
+                }
+                if let Some(packet) = super::jockeys::seated_packet(self, &mob) {
                     self.send(pid, packet);
                 }
             }
@@ -3286,6 +3297,7 @@ impl World {
         let slot = p.hand_slot(hand);
         let held = ItemInfo::get(p.inventory.slots[slot].item).map_or("", |i| i.name);
         super::natural_spawning::player_used(self, target);
+        super::camels::touched(self, target);
         if self.use_lead_on_mob(id, target, slot) {
             return;
         }

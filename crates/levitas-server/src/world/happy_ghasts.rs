@@ -22,8 +22,9 @@
 //! - Any harness (`#minecraft:harnesses`) used on an adult is worn in the body slot
 //!   and saved in `equipment.body` with all its components; shears take it off again
 //!   when nobody rides it. A harnessed adult carries up to four players: the first one
-//!   steers, flying where they look at about 3.6 blocks a second. Getting off puts a
-//!   player on top of it.
+//!   steers, flying where they look at about 3.6 blocks a second (backward the other
+//!   way, strafing sideways, jump straight up). Getting off puts a player on top of it.
+//!   While it holds the leads of mobs (`leads.rs`) its "is leash holder" flag is set.
 //! - While a player stands on top of an adult (or less than 2 blocks above it) and is
 //!   not riding it, it stays still, facing the nearest cardinal direction: the
 //!   `still_timeout` is set to 10 and counts down once nobody is there.
@@ -50,8 +51,8 @@ const FOLLOWABLE: &str = "minecraft:followable_friendly_mobs";
 /// Entity data: Ageable Mob's age lock, then the happy ghast's own two booleans (Ageable
 /// Mob takes 16 and 17, Animal adds nothing).
 const DATA_AGE_LOCKED: u8 = 17;
-#[allow(dead_code)] // Leads are not handled yet; the default (false) is what clients assume.
-const DATA_LEASH_HOLDER: u8 = 18;
+/// Set while it holds the leads of mobs (`leads.rs`).
+pub(super) const DATA_LEASH_HOLDER: u8 = 18;
 const DATA_STAYS_STILL: u8 = 19;
 const SERIALIZER_BOOL: i32 = 8;
 /// Equipment slot of the body (where a harness is worn).
@@ -240,7 +241,7 @@ fn size(mob: &Mob) -> (f64, f64) {
     }
 }
 
-fn bool_data(id: i32, index: u8, value: bool) -> Writer {
+pub(super) fn bool_data(id: i32, index: u8, value: bool) -> Writer {
     Writer::packet(clientbound::SET_ENTITY_DATA)
         .varint(id)
         .u8(index)
@@ -282,15 +283,6 @@ fn seat(mob: &Mob, seat: usize) -> [f64; 3] {
 }
 
 /// The way a player looks, as a unit vector.
-fn look(yaw: f32, pitch: f32) -> [f64; 3] {
-    let (yaw, pitch) = (f64::from(yaw).to_radians(), f64::from(pitch).to_radians());
-    [
-        -yaw.sin() * pitch.cos(),
-        -pitch.sin(),
-        yaw.cos() * pitch.cos(),
-    ]
-}
-
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
@@ -465,8 +457,8 @@ fn stay_still(w: &mut World, id: i32, mob: &mut Mob) {
     }
 }
 
-/// Ridden: the pilot steers (their client, or the server from their look and forward
-/// key), and the riders go along.
+/// Ridden: the pilot steers (their client, or the server from their look and movement
+/// keys, `riding_input.rs`), and the riders go along.
 fn ridden(w: &mut World, mob: &mut Mob) {
     let st = ghast(mob);
     let Some(pilot) = st.riders.first() else {
@@ -476,11 +468,12 @@ fn ridden(w: &mut World, mob: &mut Mob) {
         st.client_moved != 0 && w.tick.saturating_sub(st.client_moved) <= CLIENT_STEER_TICKS;
     if !client {
         if let Some(p) = w.players.get(&pilot) {
-            let (yaw, pitch, forward) = (p.yaw, p.pitch, p.forward);
+            let (yaw, pitch) = (p.yaw, p.pitch);
+            let keys = super::riding_input::keys(p);
             mob.yaw = yaw;
             mob.head_yaw = yaw;
-            if forward {
-                let by = look(yaw, pitch).map(|v| v * RIDE_SPEED);
+            let by = super::riding_input::flight(keys, yaw, pitch).map(|v| v * RIDE_SPEED);
+            if by != [0.0; 3] {
                 move_by(w, mob, by);
             }
         }

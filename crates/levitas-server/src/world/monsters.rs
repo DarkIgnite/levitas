@@ -277,9 +277,16 @@ impl World {
         }
 
         let (width, _) = mob.size();
-        let reach = ((width * 2.0).powi(2) + 0.6).sqrt();
+        let mut reach = ((width * 2.0).powi(2) + 0.6).sqrt();
+        // A rider strikes down at what stands beside its mount, past its flank.
+        let mut above_ground = 0.0;
+        if let Some(mount) = super::jockeys::mount_of(mob).and_then(|m| self.mobs.get(&m)) {
+            reach += mount.size().0 / 2.0;
+            above_ground = (mob.pos[1] - mount.pos[1]).max(0.0);
+        }
         if distance <= reach
-            && dy.abs() < 1.5
+            && dy < 1.5
+            && dy > -1.5 - above_ground
             && mob.attack_cooldown == 0
             && mob.attack_damage() > 0.0
         {
@@ -817,7 +824,10 @@ impl World {
         // Wardens leave only by digging back down.
         // Water mobs and bats go like monsters, fish sooner.
         let limit = super::natural_spawning::despawn_distance(mob);
-        if !(mob.kind.is_monster() || limit.is_some() || super::jockeys::chicken_jockey(mob))
+        if !(mob.kind.is_monster()
+            || limit.is_some()
+            || super::jockeys::chicken_jockey(mob)
+            || super::camels::wild_husk(mob))
             || mob.persistent
             || mob.kind == MobKind::Shulker
             || mob.kind == MobKind::Warden
@@ -937,7 +947,7 @@ impl World {
                 .values()
                 .filter(|m| {
                     // Those that stay for good do not count, as in vanilla.
-                    m.kind.is_monster()
+                    (m.kind.is_monster() || super::camels::wild_husk(m))
                         && !m.persistent
                         && m.name.is_none()
                         && horizontal_distance(m.pos, pos) <= 128.0
@@ -986,6 +996,8 @@ impl World {
             return;
         }
         let (mut gx, mut gz) = (x, z);
+        // Only one husk of a pack may come riding a camel husk.
+        let mut camel_jockey = false;
         for _ in 0..size {
             gx += self.rng.below(11) as i32 - 5;
             gz += self.rng.below(11) as i32 - 5;
@@ -1021,7 +1033,10 @@ impl World {
                 if matches!(kind, MobKind::Slime | MobKind::MagmaCube) {
                     super::natural_spawning::roll_slime_size(self, &mut mob);
                 }
-                super::jockeys::spawn_natural(self, mob);
+                let id = super::jockeys::spawn_natural(self, mob);
+                if actual_kind == MobKind::Husk && !camel_jockey {
+                    camel_jockey = super::camel_jockeys::roll(self, id);
+                }
             }
         }
     }

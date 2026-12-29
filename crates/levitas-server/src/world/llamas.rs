@@ -71,14 +71,22 @@ pub struct Llama {
     pub cooldown: u32,
     /// Its spits still in flight.
     pub spits: Vec<Spit>,
+    /// The llama it follows in a caravan (`caravans.rs`).
+    pub caravan: Option<i32>,
+    /// How far behind that llama it is, while it walks after it.
+    pub caravan_gap: f64,
+    /// The block it last looked for a path to in a caravan.
+    pub caravan_goal: Option<BlockPos>,
+    /// The tick another llama last followed it.
+    pub followed_at: Option<u64>,
 }
 
-fn is_llama(kind: MobKind) -> bool {
+pub(super) fn is_llama(kind: MobKind) -> bool {
     matches!(kind, MobKind::Llama | MobKind::TraderLlama)
 }
 
 /// The llama state of a mob, made on first use.
-fn state(mob: &mut Mob) -> &mut Llama {
+pub(super) fn state(mob: &mut Mob) -> &mut Llama {
     if !mob.kin.as_ref().is_some_and(|k| k.is::<Llama>()) {
         mob.kin = Some(Box::new(Llama::default()));
     }
@@ -88,7 +96,7 @@ fn state(mob: &mut Mob) -> &mut Llama {
         .expect("just made")
 }
 
-fn peek(mob: &Mob) -> Option<&Llama> {
+pub(super) fn peek(mob: &Mob) -> Option<&Llama> {
     mob.kin.as_ref().and_then(|k| k.downcast_ref::<Llama>())
 }
 
@@ -212,6 +220,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     if !is_llama(mob.kind) {
         return false;
     }
+    super::caravans::tick(w, id, mob);
     let mut llama = std::mem::take(state(mob));
     let hits = w.fly_spits(id, &mut llama);
     if !hits.is_empty() {

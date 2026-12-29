@@ -316,7 +316,7 @@ impl World {
                 return Some(Hit::Player(id));
             }
         }
-        // A rider never hits the mob it rides.
+        // A rider never hits the mob it rides, nor (early on) whoever rides with it.
         let mount = self
             .mobs
             .get(&arrow.shooter)
@@ -326,6 +326,7 @@ impl World {
             if m.alive()
                 && !(skip_shooter && id == arrow.shooter)
                 && mount != Some(id)
+                && !(skip_shooter && mount.is_some() && super::jockeys::mount_of(m) == mount)
                 && !arrow.pierced.contains(&id)
                 && inside(m.pos, width, height)
             {
