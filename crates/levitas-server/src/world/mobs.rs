@@ -1870,7 +1870,8 @@ impl Mob {
                 .and_then(Tag::as_f64)
                 .map_or(mob.max_health(), |h| h as f32);
         }
-        mob.persistent = nbt.int("PersistenceRequired").unwrap_or(0) != 0;
+        // Besides what a module read (`FromBucket`).
+        mob.persistent |= nbt.int("PersistenceRequired").unwrap_or(0) != 0;
         mob.kept = Some(Box::new(nbt.clone()));
         Some(mob)
     }

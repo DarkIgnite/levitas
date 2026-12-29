@@ -9,11 +9,13 @@
 //! - A tropical fish's look is packed in its `Variant`: shape in the lowest byte, the
 //!   shape's pattern in the next, then base colour and pattern colour. Nine schools in
 //!   ten are one of the 22 common kinds, the rest any shape, pattern and colours; fish
-//!   of one school look alike.
+//!   of one wild school look alike, while those from spawn eggs, commands and creative
+//!   buckets each roll their own.
 //! - Salmon come small, medium or large (weights 30, 50 and 15), half, one and one and a
 //!   half times the medium size; saved as vanilla's `type`.
-//! - A pufferfish puffs up when a survival player, an axolotl, a drowned or a mob that
-//!   does not swim comes within 2 blocks: half puffed first, fully puffed if the threat
+//! - A pufferfish puffs up when a survival player or a mob outside the entity type tag
+//!   `#minecraft:not_scary_for_pufferfish` comes within 2 blocks: half puffed first,
+//!   fully puffed if the threat
 //!   stays, and it lets the air out slowly once it is gone. Touching a puffed one stings:
 //!   2 damage and 3 seconds of Poison half puffed, 3 damage and 6 seconds fully puffed
 //!   (on Normal; players take none on Peaceful). Saved as vanilla's `PuffState`.
@@ -67,6 +69,8 @@ const BUCKET_FLAGS: [&str; 6] = [
 const PUFF_RANGE: f64 = 2.0;
 /// Ticks a threat stays before a half puffed pufferfish puffs up fully.
 const FULL_PUFF_AFTER: u32 = 40;
+/// How often a pufferfish looks for mobs close by (each on its own ticks).
+const LOOK_EVERY: u64 = 5;
 /// Ticks without a threat before a pufferfish lets out some air.
 const DEFLATE_AFTER: u32 = 60;
 /// Ticks between two stings of one pufferfish.
@@ -95,9 +99,12 @@ struct Water {
     pattern: i32,
     /// A salmon's size, in `buckets::SALMON_SIZES` (medium until it is rolled).
     salmon: Option<u8>,
-    /// A pufferfish's puff state (0 to 2), how long the threat has been there or gone,
-    /// and ticks until it can sting again.
+    /// A pufferfish's puff state (0 to 2), whether a threat is there (and whether one
+    /// is a mob, as of the last look), ticks since that or its puff state changed, and
+    /// ticks until it can sting again.
     puff: u8,
+    threat: bool,
+    mob_near: bool,
     puff_ticks: u32,
     sting_cooldown: u32,
     /// A glow squid's dark ticks left.
@@ -218,15 +225,18 @@ fn data(id: i32, index: u8, value: i32) -> Writer {
         .u8(0xFF)
 }
 
-fn settle(w: &mut World, mob: &mut Mob) {
+/// Gives a new fish its look; one of a wild `school` takes its neighbours'.
+fn settle(w: &mut World, mob: &mut Mob, school: bool) {
     if mob.kind == MobKind::TropicalFish {
-        // Fish of one school look alike.
-        let near = w
-            .mobs
-            .values()
-            .filter(|m| m.kind == MobKind::TropicalFish && distance(m.pos, mob.pos) < 6.0)
-            .map(read_state)
-            .find(|s| s.settled);
+        let near = school
+            .then(|| {
+                w.mobs
+                    .values()
+                    .filter(|m| m.kind == MobKind::TropicalFish && distance(m.pos, mob.pos) < 6.0)
+                    .map(read_state)
+                    .find(|s| s.settled)
+            })
+            .flatten();
         let pattern = match near {
             Some(s) => s.pattern,
             None => roll_pattern(&mut w.rng),
@@ -240,12 +250,12 @@ fn settle(w: &mut World, mob: &mut Mob) {
 }
 
 pub(super) fn spawned(w: &mut World, mob: &mut Mob, _biome: &str) {
-    settle(w, mob);
+    settle(w, mob, true);
 }
 
 pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     if !read_state(mob).settled {
-        settle(w, mob);
+        settle(w, mob, false);
         for packet in spawn_extras(id, mob) {
             w.send_to_viewers(mob, packet);
         }
@@ -266,10 +276,14 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     false
 }
 
-/// Who a pufferfish puffs up at: survival players, axolotls, drowned and mobs that do not
-/// swim.
+/// Whether a pufferfish puffs up at (and stings) this kind of mob.
 fn threatens(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Axolotl | MobKind::Drowned) || !kind.swims()
+    static CALM: std::sync::OnceLock<&'static [i64]> = std::sync::OnceLock::new();
+    let calm = CALM.get_or_init(|| {
+        levitas_registry::TagRegistry::get("minecraft:entity_type")
+            .map_or(&[], |t| t.members("minecraft:not_scary_for_pufferfish"))
+    });
+    !calm.contains(&i64::from(kind.entity_type()))
 }
 
 fn puff(w: &mut World, id: i32, mob: &mut Mob) {
@@ -278,29 +292,34 @@ fn puff(w: &mut World, id: i32, mob: &mut Mob) {
         .players
         .values()
         .any(|p| p.alive && p.survival() && distance(p.pos, mob.pos) <= reach);
-    let threat = player_near
-        || w.mobs
+    let look = (w.tick + id as u64).is_multiple_of(LOOK_EVERY);
+    let mob_near = if look {
+        w.mobs
             .values()
-            .any(|m| m.alive() && threatens(m.kind) && distance(m.pos, mob.pos) <= reach);
+            .any(|m| distance(m.pos, mob.pos) <= reach && m.alive() && threatens(m.kind))
+    } else {
+        read_state(mob).mob_near
+    };
+    let threat = player_near || mob_near;
     let s = state(mob);
+    s.mob_near = mob_near;
     s.sting_cooldown = s.sting_cooldown.saturating_sub(1);
+    if s.threat != threat {
+        s.threat = threat;
+        s.puff_ticks = 0;
+    }
     let before = s.puff;
     if threat {
         if s.puff == 0 {
             s.puff = 1;
             s.puff_ticks = 0;
-        } else {
+        } else if s.puff == 1 {
             s.puff_ticks += 1;
-            if s.puff == 1 && s.puff_ticks >= FULL_PUFF_AFTER {
+            if s.puff_ticks >= FULL_PUFF_AFTER {
                 s.puff = 2;
             }
         }
     } else if s.puff > 0 {
-        s.puff_ticks = if before == 2 && s.puff_ticks > DEFLATE_AFTER {
-            0
-        } else {
-            s.puff_ticks
-        };
         s.puff_ticks += 1;
         if s.puff_ticks >= DEFLATE_AFTER {
             s.puff -= 1;
@@ -317,13 +336,14 @@ fn puff(w: &mut World, id: i32, mob: &mut Mob) {
         w.play_sound_at(sound, mob.pos, 1.0, 1.0, None);
         w.send_to_viewers(mob, data(id, DATA_PUFF_STATE, i32::from(now)));
     }
-    if now > 0 && state(mob).sting_cooldown == 0 && sting(w, mob, now) {
+    if now > 0 && threat && state(mob).sting_cooldown == 0 && sting(w, mob, now, mob_near) {
         state(mob).sting_cooldown = STING_COOLDOWN;
     }
 }
 
-/// A puffed pufferfish stings what touches it. Returns whether it stung anything.
-fn sting(w: &mut World, mob: &Mob, puff: u8) -> bool {
+/// A puffed pufferfish stings what touches it, mobs only if some are near. Returns
+/// whether it stung anything.
+fn sting(w: &mut World, mob: &Mob, puff: u8, mob_near: bool) -> bool {
     let half = mob.size().0 / 2.0;
     let touches = |pos: [f64; 3], width: f64, height: f64| {
         (pos[0] - mob.pos[0]).abs() < half + width / 2.0
@@ -361,9 +381,10 @@ fn sting(w: &mut World, mob: &Mob, puff: u8) -> bool {
             stung = true;
         }
     }
-    let mobs: Vec<i32> = w
-        .mobs
-        .iter()
+    let mobs: Vec<i32> = mob_near
+        .then(|| w.mobs.iter())
+        .into_iter()
+        .flatten()
         .filter(|(_, m)| {
             let (width, height) = m.size();
             m.alive() && threatens(m.kind) && touches(m.pos, width, height)
@@ -742,6 +763,97 @@ mod tests {
         let mut nbt = Compound::new();
         write_nbt(&fish, &mut nbt);
         assert_eq!(nbt.int("PuffState"), Some(0));
+    }
+
+    #[test]
+    fn pufferfish_stay_puffed_after_the_threat_leaves() {
+        let (mut w, alice) = world_with_player();
+        let near = w.players[&alice].pos;
+        let far = [60.5, -60.0, 60.5];
+        let mut fish = Mob::new(MobKind::Pufferfish, [40.5, -60.0, 42.0], &mut w.rng);
+        let wait = |w: &mut World, fish: &mut Mob, at: [f64; 3], ticks: u32| {
+            w.players.get_mut(&alice).unwrap().pos = at;
+            for _ in 0..ticks {
+                tick(w, 1, fish);
+            }
+            read_state(fish).puff
+        };
+        assert_eq!(wait(&mut w, &mut fish, near, 45), 2);
+        assert_eq!(wait(&mut w, &mut fish, far, DEFLATE_AFTER - 1), 2);
+        assert_eq!(wait(&mut w, &mut fish, far, 1), 1);
+        // A threat that comes back has to stay the whole time again.
+        assert_eq!(wait(&mut w, &mut fish, far, DEFLATE_AFTER - 1), 1);
+        assert_eq!(wait(&mut w, &mut fish, near, FULL_PUFF_AFTER - 1), 1);
+        assert_eq!(wait(&mut w, &mut fish, near, 1), 2);
+    }
+
+    #[test]
+    fn pufferfish_fear_what_the_tag_does_not_list() {
+        for kind in [
+            MobKind::Turtle,
+            MobKind::SulfurCube,
+            MobKind::Cod,
+            MobKind::Pufferfish,
+            MobKind::Squid,
+            MobKind::Tadpole,
+            MobKind::Guardian,
+        ] {
+            assert!(!threatens(kind), "{}", kind.name());
+        }
+        for kind in [MobKind::Axolotl, MobKind::Drowned, MobKind::Cow] {
+            assert!(threatens(kind), "{}", kind.name());
+        }
+        let (mut w, _) = world_with_player();
+        let mut fish = Mob::new(MobKind::Pufferfish, [8.5, -60.0, 8.5], &mut w.rng);
+        let turtle = Mob::new(MobKind::Turtle, [8.5, -60.0, 9.0], &mut w.rng);
+        w.mobs.insert(500, turtle);
+        for _ in 0..10 {
+            w.tick += 1;
+            tick(&mut w, 1, &mut fish);
+        }
+        assert_eq!(read_state(&fish).puff, 0);
+        let cow = Mob::new(MobKind::Cow, [8.5, -60.0, 9.0], &mut w.rng);
+        let health = cow.health;
+        w.mobs.insert(501, cow);
+        for _ in 0..10 {
+            w.tick += 1;
+            tick(&mut w, 1, &mut fish);
+        }
+        assert_eq!(read_state(&fish).puff, 1);
+        assert!(w.mobs[&501].health < health, "the cow is stung");
+        assert!(w.mobs[&500].effects.is_empty(), "the turtle is not");
+    }
+
+    #[test]
+    fn only_wild_schools_share_a_look() {
+        let (mut w, _) = world_with_player();
+        let mut first = Mob::new(MobKind::TropicalFish, [8.5, -60.0, 8.5], &mut w.rng);
+        spawned(&mut w, &mut first, "minecraft:warm_ocean");
+        let look = read_state(&first).pattern;
+        w.mobs.insert(500, first);
+        let mut other_looks = 0;
+        for _ in 0..50 {
+            let mut wild = Mob::new(MobKind::TropicalFish, [8.5, -60.0, 9.5], &mut w.rng);
+            spawned(&mut w, &mut wild, "minecraft:warm_ocean");
+            assert_eq!(read_state(&wild).pattern, look);
+            // From a spawn egg, a command or a creative bucket.
+            let mut egg = Mob::new(MobKind::TropicalFish, [8.5, -60.0, 9.5], &mut w.rng);
+            tick(&mut w, 1, &mut egg);
+            other_looks += u32::from(read_state(&egg).pattern != look);
+        }
+        assert!(other_looks > 25, "{other_looks}");
+    }
+
+    #[test]
+    fn a_fish_from_a_bucket_stays_one_when_loaded() {
+        let (mut w, _) = world_with_player();
+        let mut nbt = Mob::new(MobKind::Cod, [3.5, -60.0, 3.5], &mut w.rng).to_nbt();
+        assert_eq!(nbt.int("FromBucket"), Some(0));
+        assert!(nbt.get("PersistenceRequired").is_none());
+        nbt.insert("FromBucket", true);
+        let cod = Mob::read(&nbt, &mut w.rng).unwrap();
+        assert!(cod.persistent);
+        assert_eq!(cod.to_nbt().int("FromBucket"), Some(1));
     }
 
     #[test]

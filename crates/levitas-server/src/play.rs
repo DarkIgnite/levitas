@@ -209,6 +209,7 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
                 // yet can be skipped.
                 let added = r.varint()?;
                 let _removed = r.varint()?;
+                let mut in_bucket = levitas_nbt::Compound::new();
                 for _ in 0..added.clamp(0, MAX_COMPONENTS) {
                     let kind = r.varint()?;
                     let length = usize::try_from(r.varint()?)
@@ -245,8 +246,12 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
                     {
                         stack.enchants =
                             crate::enchanting::Enchantments::read(&mut Reader::new(data))?;
+                    } else {
+                        // What a bucket keeps of its mob; anything else is skipped.
+                        crate::buckets::read(kind, data, &mut in_bucket);
                     }
                 }
+                stack.bucket = crate::buckets::intern(in_bucket);
                 stack = valid_creative_stack(stack);
             }
             Event::CreativeSlot { id, slot, stack }
@@ -482,5 +487,39 @@ mod creative_tests {
         r.varint().unwrap(); // packet ID
         let e = crate::enchanting::Enchantments::read(&mut r).unwrap();
         assert_eq!(e.iter().count(), 1, "the unknown enchantment is dropped");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creative_buckets_keep_their_mob() {
+        let item = levitas_registry::ItemInfo::id_of("minecraft:axolotl_bucket").unwrap();
+        let entity = levitas_nbt::to_network(&levitas_nbt::Tag::Compound(
+            levitas_nbt::Compound::new().with("Health", 5.0f32),
+        ));
+        let frame = levitas_protocol::Writer::packet(serverbound::SET_CREATIVE_MODE_SLOT)
+            .i16(36)
+            .varint(1)
+            .varint(item)
+            .varint(2)
+            .varint(0)
+            .varint(levitas_registry::component::BUCKET_ENTITY_DATA)
+            .varint(entity.len() as i32)
+            .bytes(&entity)
+            .varint(levitas_registry::component::AXOLOTL_VARIANT)
+            .varint(1)
+            .varint(3)
+            .into_frame();
+        // The frame's length comes first (one byte for one this short).
+        let Some(Event::CreativeSlot { stack, .. }) = decode(1, &frame[1..]).unwrap() else {
+            panic!("a creative slot");
+        };
+        let kept = crate::buckets::get(stack.bucket);
+        assert_eq!(kept.str(crate::buckets::AXOLOTL_VARIANT), Some("cyan"));
+        let data = kept.compound(crate::buckets::ENTITY_DATA).unwrap();
+        assert_eq!(data.float("Health"), Some(5.0));
     }
 }

@@ -325,8 +325,11 @@ their server.
   `rally_wolves` is called from `hit_mob` (owner hits) and `damage_from` (mob hits the owner).
 
 
-- Rabbits (2026-11-03): `MobKind::Rabbit` in `world/mobs.rs`; no entity data is sent (the default coat is
-  brown), so there is no layout to get wrong. Shyness is in `think` (`RABBIT_SHY`).
+- Rabbits (2026-11-03): `MobKind::Rabbit` in `world/mobs.rs`; shyness is in `think` (`RABBIT_SHY`). Coats, the
+  killer bunny and raiding carrot crops are in `world/rabbits.rs`; the coat is entity data 18 (VarInt).
+- Variants and buckets: `world/farm_animals.rs` (cow, pig and chicken variants), `world/fish.rs` (schools,
+  pufferfish, squid ink, tropical fish and salmon looks, what a bucket keeps of its mob) and `buckets.rs` (the
+  interned bucket components: saved form, wire form, and reading them back from creative clients).
 
 
 - Skin layers (2026-11-03): the client's Client Information (configuration and play) is read in
