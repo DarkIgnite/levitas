@@ -196,6 +196,22 @@ impl World {
         self.jukebox_changed(pos);
     }
 
+    /// A hopper or dropper put `disc` into the jukebox at `pos`.
+    pub(super) fn disc_put_in(&mut self, pos: BlockPos, disc: Stack) {
+        self.insert_disc(pos, disc);
+    }
+
+    /// A hopper took the disc out of the jukebox at `pos`.
+    pub(super) fn disc_taken_out(&mut self, pos: BlockPos) {
+        if let Some(BlockEntity::Jukebox(j)) = self.block_entities.get_mut(&pos) {
+            j.playing = false;
+            j.played = 0;
+            j.finished = false;
+        }
+        let state = self.block(pos);
+        self.set_block(pos, blocks::with_bool(state, "has_record", false));
+    }
+
     fn jukebox_changed(&mut self, pos: BlockPos) {
         self.dirty.insert(pos.chunk());
         self.redstone_dirty.push(pos);

@@ -622,7 +622,7 @@ impl World {
                     1.0,
                     None,
                 );
-                self.wear_dispensed(pos, slot);
+                self.wear_dispensed(pos, slot, 1);
             }
             "minecraft:glass_bottle" => {
                 let Some(bottle) = ItemInfo::id_of("minecraft:honey_bottle") else {
@@ -651,14 +651,18 @@ impl World {
         true
     }
 
-    /// Wears the tool in a dispenser's slot by one point, as using it does.
-    fn wear_dispensed(&mut self, pos: BlockPos, slot: usize) {
+    /// Wears the tool in a dispenser's slot by so many points, as using it does.
+    pub(super) fn wear_dispensed(&mut self, pos: BlockPos, slot: usize, points: i32) {
         let Some(BlockEntity::Chest(c)) = self.block_entities.get(&pos) else {
             return;
         };
         let mut s = c.items[slot];
         let unbreaking = s.enchants.level_of("minecraft:unbreaking");
-        if unbreaking == 0 || self.rng.f64() < 1.0 / f64::from(unbreaking + 1) {
+        for _ in 0..points {
+            if s.is_empty() || (unbreaking > 0 && self.rng.f64() >= 1.0 / f64::from(unbreaking + 1))
+            {
+                continue;
+            }
             s.damage += 1;
             if s.damage >= ItemInfo::get(s.item).map_or(0, |i| i.max_damage) {
                 s = Stack::EMPTY;
@@ -667,7 +671,7 @@ impl World {
         self.set_dispenser_slot(pos, slot, s);
     }
 
-    fn set_dispenser_slot(&mut self, pos: BlockPos, slot: usize, stack: Stack) {
+    pub(super) fn set_dispenser_slot(&mut self, pos: BlockPos, slot: usize, stack: Stack) {
         if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(&pos) {
             c.items[slot] = stack;
         }

@@ -281,6 +281,8 @@ impl World {
             }
         } else if n.ends_with("copper_bulb") {
             super::targets::react_bulb(self, pos, state);
+        } else if super::shelves::is_shelf(state) {
+            self.react_shelf(pos, state);
         } else if n == "minecraft:tnt" {
             if self.power_at(pos) > 0 {
                 self.set_block_updating(pos, block::AIR);
@@ -404,6 +406,12 @@ impl World {
                     Some(BlockEntity::Jukebox(j)) => j.signal(),
                     _ => 0,
                 });
+            }
+            _ if matches!(self.block_entities.get(&pos), Some(BlockEntity::Shelf(_))) => {
+                return match self.block_entities.get(&pos) {
+                    Some(BlockEntity::Shelf(s)) => Some(s.signal()),
+                    _ => None,
+                };
             }
             "minecraft:cauldron" => return Some(0),
             "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor" => {

@@ -41,6 +41,7 @@ pub enum BlockEntity {
     Jukebox(Box<super::jukebox::Jukebox>),
     Crafter(Box<super::crafter::Crafter>),
     Lectern(Box<super::lectern::Lectern>),
+    Shelf(Box<super::shelves::Shelf>),
     Banner(Box<Banner>),
     Beehive(Box<super::bees::Beehive>),
     /// A sculk sensor or shrieker.
@@ -67,6 +68,8 @@ pub struct Chest {
     viewers: HashSet<i32>,
     /// Ticks until a hopper moves its next item.
     pub cooldown: u32,
+    /// The name its item had, shown as the title.
+    pub name: Option<&'static str>,
 }
 
 /// Slots of a hopper, and of a dropper or dispenser.
@@ -106,7 +109,11 @@ impl BlockEntity {
             BlockEntity::Chest(c) if c.kind == block_entity_type::DISPENSER => {
                 ("minecraft:dispenser", &c.items[..])
             }
+            BlockEntity::Chest(c) if c.kind == block_entity_type::SHULKER_BOX => {
+                ("minecraft:shulker_box", &c.items[..])
+            }
             BlockEntity::Chest(c) => ("minecraft:chest", &c.items[..]),
+            BlockEntity::Shelf(s) => (s.id(), &s.items[..]),
             BlockEntity::Furnace(f) => (cooker_id(f.kind), &f.items[..]),
             BlockEntity::Campfire(c) if c.soul => ("minecraft:soul_campfire", &c.items[..]),
             BlockEntity::Campfire(c) => ("minecraft:campfire", &c.items[..]),
@@ -148,6 +155,14 @@ impl BlockEntity {
                 | BlockEntity::Listener(_)
         ) {
             nbt.insert("Items", items_to_nbt(items.iter().copied().enumerate()));
+        }
+        if let BlockEntity::Chest(c) = self {
+            if let Some(name) = c.name {
+                nbt.insert("CustomName", name);
+            }
+        }
+        if let BlockEntity::Shelf(s) = self {
+            s.write_nbt(&mut nbt);
         }
         if let BlockEntity::Furnace(f) = self {
             let short = |v: i32| v.clamp(0, i32::from(i16::MAX)) as i16;
@@ -217,6 +232,7 @@ impl BlockEntity {
             BlockEntity::Conduit(c) => Some(c.network_data()),
             BlockEntity::Brushable(b) => Some(b.network_data()),
             BlockEntity::Pot(p) => Some(p.network_data()),
+            BlockEntity::Shelf(s) => s.network_data(),
             BlockEntity::Banner(b) => {
                 Some(Compound::new().with("patterns", crate::banners::to_nbt(b.patterns)))
             }
@@ -238,6 +254,9 @@ impl BlockEntity {
             "minecraft:hopper" => Self::for_block(block::HOPPER)?,
             "minecraft:dropper" => Self::for_block(block::DROPPER)?,
             "minecraft:dispenser" => Self::for_block(block::DISPENSER)?,
+            "minecraft:shulker_box" => Self::for_block(block::SHULKER_BOX)?,
+            "minecraft:chiseled_bookshelf" => Self::for_block(block::CHISELED_BOOKSHELF)?,
+            "minecraft:shelf" => Self::for_block(block::OAK_SHELF)?,
             "minecraft:furnace" => Self::for_block(block::FURNACE)?,
             "minecraft:smoker" => Self::for_block(block::SMOKER)?,
             "minecraft:blast_furnace" => Self::for_block(block::BLAST_FURNACE)?,
@@ -289,6 +308,14 @@ impl BlockEntity {
                 *s = stack;
             }
         }
+        if let BlockEntity::Chest(c) = &mut entity {
+            c.name = nbt
+                .get("CustomName")
+                .and_then(|n| crate::names::intern(&crate::names::plain_text(n)));
+        }
+        if let BlockEntity::Shelf(s) = &mut entity {
+            s.read_nbt(nbt);
+        }
         if let BlockEntity::Furnace(f) = &mut entity {
             // Names before 1.21.4 are read too, for older worlds.
             let int =
@@ -322,6 +349,7 @@ impl BlockEntity {
                 items: vec![Stack::EMPTY; slots].into_boxed_slice(),
                 viewers: HashSet::new(),
                 cooldown: 0,
+                name: None,
             }))
         };
         let chest = |kind| store(kind, CHEST_SLOTS);
@@ -377,6 +405,10 @@ impl BlockEntity {
             n if crate::banners::banner_color(n).is_some() => {
                 Some(BlockEntity::Banner(Box::default()))
             }
+            n if n.ends_with("shulker_box") => chest(block_entity_type::SHULKER_BOX),
+            n if n.ends_with("shelf") => super::shelves::Shelf::for_block(n)
+                .filter(|s| s.holds_books() || super::shelves::is_shelf(state))
+                .map(|s| BlockEntity::Shelf(Box::new(s))),
             _ => super::signs::sign_kind(state)
                 .map(|hanging| BlockEntity::Sign(Box::new(super::signs::Sign::new(hanging)))),
         }
@@ -404,6 +436,7 @@ impl BlockEntity {
             BlockEntity::Jukebox(_) => block_entity_type::JUKEBOX,
             BlockEntity::Crafter(_) => block_entity_type::CRAFTER,
             BlockEntity::Lectern(_) => block_entity_type::LECTERN,
+            BlockEntity::Shelf(s) => s.type_id(),
             BlockEntity::Banner(_) => block_entity_type::BANNER,
             BlockEntity::Beehive(_) => block_entity_type::BEEHIVE,
         }
@@ -428,6 +461,7 @@ impl BlockEntity {
             BlockEntity::Jukebox(j) => &j.items,
             BlockEntity::Crafter(c) => &c.items,
             BlockEntity::Lectern(l) => &l.items,
+            BlockEntity::Shelf(s) => &s.items,
             BlockEntity::Plain(_)
             | BlockEntity::Spawner(_)
             | BlockEntity::Sign(_)
@@ -450,6 +484,7 @@ impl BlockEntity {
             BlockEntity::Jukebox(j) => &mut j.items,
             BlockEntity::Crafter(c) => &mut c.items,
             BlockEntity::Lectern(l) => &mut l.items,
+            BlockEntity::Shelf(s) => &mut s.items,
             BlockEntity::Plain(_)
             | BlockEntity::Spawner(_)
             | BlockEntity::Sign(_)
@@ -479,6 +514,7 @@ impl BlockEntity {
             BlockEntity::Jukebox(j) => &mut j.viewers,
             BlockEntity::Crafter(c) => &mut c.viewers,
             BlockEntity::Lectern(l) => &mut l.viewers,
+            BlockEntity::Shelf(s) => &mut s.viewers,
             BlockEntity::Banner(b) => &mut b.viewers,
             BlockEntity::Beehive(h) => &mut h.viewers,
         }
@@ -494,6 +530,8 @@ pub enum View {
     Furnace(BlockPos, Cooker),
     /// Plain storage with this many slots.
     Chest(BlockPos, usize),
+    /// A shulker box: storage that takes no other box.
+    ShulkerBox(BlockPos),
     /// Both halves of a double chest: the right half's 27 slots, then the left half's.
     DoubleChest(BlockPos, BlockPos),
     /// An enchanting table; its two slots live in the window, like a crafting grid.
@@ -528,6 +566,7 @@ impl View {
             View::Crafting => 10,
             View::Furnace(..) => 3,
             View::Chest(_, slots) => slots,
+            View::ShulkerBox(_) => CHEST_SLOTS,
             View::DoubleChest(..) => 2 * CHEST_SLOTS,
             View::Enchanting(_) => 2,
             View::Anvil(_) | View::Grindstone(_) | View::Cartography(_) => 3,
@@ -547,6 +586,7 @@ impl View {
     fn parts(self) -> Vec<(BlockPos, usize)> {
         match self {
             View::Chest(pos, _)
+            | View::ShulkerBox(pos)
             | View::Furnace(pos, _)
             | View::Brewing(pos)
             | View::Beacon(pos) => vec![(pos, 0)],
@@ -576,6 +616,7 @@ impl View {
             View::Chest(..) | View::DoubleChest(..) | View::CartChest(..) | View::Lectern(_) => {
                 click::Layout::Chest(self.container_len())
             }
+            View::ShulkerBox(_) => click::Layout::ShulkerBox,
             View::Enchanting(_) => click::Layout::Enchanting,
             View::Anvil(_) => click::Layout::Anvil,
             View::Grindstone(_) => click::Layout::Grindstone,
@@ -651,6 +692,12 @@ impl World {
                     None => (View::Chest(pos, CHEST_SLOTS), menu::GENERIC_9X3, "Chest"),
                 }
             }
+            n if n.ends_with("shulker_box") => {
+                if !self.box_can_open(pos, state) {
+                    return true;
+                }
+                (View::ShulkerBox(pos), menu::SHULKER_BOX, "Shulker Box")
+            }
             "minecraft:barrel" => (View::Chest(pos, CHEST_SLOTS), menu::GENERIC_9X3, "Barrel"),
             "minecraft:hopper" => (View::Chest(pos, HOPPER_SLOTS), menu::HOPPER, "Item Hopper"),
             "minecraft:dropper" => (
@@ -679,6 +726,11 @@ impl World {
         if let Some(stat) = super::stats::opened(BlockInfo::of(state).name) {
             self.stat(id, levitas_registry::stat_type::CUSTOM, stat, 1);
         }
+        // A container named at an anvil shows its name.
+        let title = match self.block_entities.get(&pos) {
+            Some(BlockEntity::Chest(c)) => c.name.unwrap_or(title),
+            _ => title,
+        };
         self.open_view(id, view, menu, title);
         if BlockInfo::of(state).name == "minecraft:crafter" {
             self.send_crafter_state(id, pos);
@@ -727,7 +779,7 @@ impl World {
         );
         self.resync_window(id, window, view);
         match view {
-            View::Chest(pos, _) => self.chest_viewers_changed(pos),
+            View::Chest(pos, _) | View::ShulkerBox(pos) => self.chest_viewers_changed(pos),
             View::DoubleChest(first, second) => {
                 self.chest_viewers_changed(first);
                 self.chest_viewers_changed(second);
@@ -822,7 +874,11 @@ impl World {
                 .and_then(|c| c.chest.as_ref())
                 .or_else(|| self.boats.get(&cart).and_then(|b| b.chest.as_ref()))
                 .map_or_else(|| vec![Stack::EMPTY; view.container_len()], |c| c.to_vec()),
-            View::Chest(..) | View::Furnace(..) | View::DoubleChest(..) | View::Brewing(..) => {
+            View::Chest(..)
+            | View::ShulkerBox(_)
+            | View::Furnace(..)
+            | View::DoubleChest(..)
+            | View::Brewing(..) => {
                 let mut slots = vec![Stack::EMPTY; view.container_len()];
                 for (part, first) in view.parts() {
                     if let Some(entity) = self.block_entities.get(&part) {
@@ -906,7 +962,11 @@ impl World {
                     chest.copy_from_slice(&slots[..n]);
                 }
             }
-            View::Chest(..) | View::Furnace(..) | View::DoubleChest(..) | View::Brewing(..) => {
+            View::Chest(..)
+            | View::ShulkerBox(_)
+            | View::Furnace(..)
+            | View::DoubleChest(..)
+            | View::Brewing(..) => {
                 // Taking a furnace's result pays out the experience its cooking earned.
                 let mut earned = 0.0;
                 if let View::Furnace(pos, _) = view {
@@ -1187,6 +1247,10 @@ impl World {
                 let sound = format!("minecraft:block.chest.{action}");
                 self.play_sound_at(&sound, centre, 0.5, pitch, None);
             }
+            n if n.ends_with("shulker_box") => {
+                let sound = format!("minecraft:block.shulker_box.{action}");
+                self.play_sound_at(&sound, centre, 0.5, pitch, None);
+            }
             "minecraft:barrel" => {
                 self.set_block(first, blocks::with_bool(state, "open", open));
                 // The sound comes from the barrel's lid side.
@@ -1220,8 +1284,8 @@ impl World {
         if blocks::name(state) == "minecraft:trapped_chest" {
             self.redstone_dirty.push(pos);
         }
-        if !blocks::is_chest(state) {
-            return; // only chests have a lid to animate
+        if !blocks::is_chest(state) && !blocks::name(state).ends_with("shulker_box") {
+            return; // only chests and shulker boxes have a lid to animate
         }
         self.broadcast(
             Writer::packet(clientbound::BLOCK_EVENT)
@@ -1397,7 +1461,11 @@ impl World {
                     }
                 }
             }
-            View::Chest(..) | View::Furnace(..) | View::DoubleChest(..) | View::Brewing(..) => {
+            View::Chest(..)
+            | View::ShulkerBox(_)
+            | View::Furnace(..)
+            | View::DoubleChest(..)
+            | View::Brewing(..) => {
                 let mut last_viewer = false;
                 for (part, _) in open.view.parts() {
                     if let Some(entity) = self.block_entities.get_mut(&part) {
@@ -1459,7 +1527,12 @@ impl World {
                 );
             }
         }
-        let entity = self.block_entities.remove(&pos).expect("checked above");
+        let mut entity = self.block_entities.remove(&pos).expect("checked above");
+        // A shulker box keeps its items in the item it drops.
+        self.broken = match &mut entity {
+            BlockEntity::Chest(c) => super::shulker_boxes::broken(pos, c),
+            _ => None,
+        };
         if let BlockEntity::Beacon(b) = &entity {
             if b.levels > 0 {
                 self.play_sound("minecraft:block.beacon.deactivate", pos, None);

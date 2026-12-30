@@ -19,7 +19,7 @@ const KELP_MAX_AGE: u8 = 25;
 const BAMBOO_MAX_HEIGHT: i32 = 16;
 /// A composter's levels: full at 7, ready to give bone meal at 8 a second later.
 const COMPOSTER_FULL: u8 = 7;
-const COMPOSTER_READY: u8 = 8;
+pub(super) const COMPOSTER_READY: u8 = 8;
 const LEVEL_EVENT_COMPOSTER_FILL: i32 = 1500;
 
 /// The fruit a stem grows, and the stem it then becomes.
@@ -505,57 +505,17 @@ impl World {
         }
     }
 
-    /// A hopper above a composter feeds it what can be composted, one item at a time.
-    /// Returns whether one went in.
-    pub(super) fn hopper_into_composter(&mut self, hopper: BlockPos, composter: BlockPos) -> bool {
-        let state = self.block(composter);
-        if blocks::name(state) != "minecraft:composter" {
-            return false;
-        }
+    /// Puts one item into the top of the composter at `pos`. Returns whether it takes it.
+    pub(super) fn feed_composter(&mut self, pos: BlockPos, item: i32) -> bool {
+        let state = self.block(pos);
         let level: u8 = prop(state, "level")
             .and_then(|l| l.parse().ok())
             .unwrap_or(0);
-        if level >= COMPOSTER_FULL {
+        let chance = ItemInfo::get(item).map_or(0, |info| info.compost);
+        if level >= COMPOSTER_FULL || chance == 0 {
             return false;
         }
-        let Some(entity) = self.block_entities.get_mut(&hopper) else {
-            return false;
-        };
-        let items = entity.stacks_mut();
-        let Some((slot, chance)) = items.iter().enumerate().find_map(|(i, s)| {
-            let chance = ItemInfo::get(s.item).map_or(0, |info| info.compost);
-            (!s.is_empty() && chance > 0).then_some((i, chance))
-        }) else {
-            return false;
-        };
-        items[slot] = items[slot].with_count(items[slot].count - 1);
-        self.dirty.insert(hopper.chunk());
-        self.redstone_dirty.push(hopper);
-        self.notify_viewers(hopper, &[slot], None);
-        self.compost(composter, state, chance);
-        true
-    }
-
-    /// A hopper under a ready composter takes its bone meal. Returns whether it did.
-    pub(super) fn composter_into_hopper(&mut self, composter: BlockPos, hopper: BlockPos) -> bool {
-        let state = self.block(composter);
-        if blocks::name(state) != "minecraft:composter"
-            || prop(state, "level") != Some(&*COMPOSTER_READY.to_string())
-        {
-            return false;
-        }
-        let Some(bone_meal) = ItemInfo::id_of("minecraft:bone_meal") else {
-            return false;
-        };
-        if !self
-            .insert_stack(hopper, Dir::Up, Stack::new(bone_meal, 1))
-            .is_empty()
-        {
-            return false;
-        }
-        self.set_block_updating(composter, with(state, "level", "0"));
-        self.redstone_dirty.push(composter);
-        self.play_sound("minecraft:block.composter.empty", composter, None);
+        self.compost(pos, state, chance);
         true
     }
 

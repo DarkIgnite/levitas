@@ -1591,6 +1591,9 @@ impl Mob {
         if self.kind == MobKind::SnowGolem && self.sheared {
             packets.push(super::golems::snow_golem_data(id, false));
         }
+        if self.kind == MobKind::Bogged && self.sheared {
+            packets.push(bogged_data(id));
+        }
         if self.kind == MobKind::Mooshroom && self.variant != 0 {
             packets.push(self.mooshroom_data(id));
         }
@@ -1685,6 +1688,7 @@ impl Mob {
                 nbt.insert("Type", if self.variant == 1 { "brown" } else { "red" });
             }
             MobKind::SnowGolem => nbt.insert("Pumpkin", !self.sheared),
+            MobKind::Bogged => nbt.insert("sheared", self.sheared),
             MobKind::Shulker => {
                 nbt.insert("AttachFace", self.variant as i8);
                 nbt.insert("Peek", self.charge as i8);
@@ -1839,6 +1843,9 @@ impl Mob {
         if kind == MobKind::Sheep {
             mob.color = nbt.int("Color").unwrap_or(0).clamp(0, 15) as u8;
             mob.sheared = nbt.int("Sheared").unwrap_or(0) != 0;
+        }
+        if kind == MobKind::Bogged {
+            mob.sheared = nbt.int("sheared").unwrap_or(0) != 0;
         }
         mob.age = nbt.int("Age").unwrap_or(0) as i32;
         mob.love = nbt.int("InLove").unwrap_or(0).max(0) as u32;
@@ -3532,20 +3539,10 @@ impl World {
         }
         match (mob.kind, held) {
             (MobKind::Sheep, "minecraft:shears") if !mob.sheared => {
-                let mut mob = self.mobs.remove(&target).expect("checked");
-                mob.sheared = true;
-                let wool = format!("minecraft:{}_wool", COLORS[usize::from(mob.color)]);
-                let count = 1 + self.rng.below(3) as i32;
-                if let Some(item) = ItemInfo::id_of(&wool) {
-                    self.scatter_item(mob.pos, Stack::new(item, count));
-                }
-                self.mob_sound(&mob, "minecraft:entity.sheep.shear");
-                super::vibrations::sheared(self, id, mob.pos);
-                self.send_to_viewers(&mob, mob.wool_data(target));
-                self.mobs.insert(target, mob);
-                if self.players[&id].survival() {
-                    self.damage_item(id, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
-                }
+                self.shear_sheep(id, target, slot);
+            }
+            (MobKind::Bogged, "minecraft:shears") if !mob.sheared => {
+                self.shear_bogged(id, target, slot);
             }
             (MobKind::SnowGolem, "minecraft:shears") => {
                 self.shear_snow_golem(id, target, slot);
@@ -3567,8 +3564,51 @@ impl World {
         }
     }
 
+    /// Shears a sheep (`id` 0: a dispenser does): one to three of its wool drop.
+    pub(super) fn shear_sheep(&mut self, id: i32, target: i32, slot: usize) {
+        let Some(mut mob) = self.mobs.remove(&target) else {
+            return;
+        };
+        mob.sheared = true;
+        let wool = format!("minecraft:{}_wool", COLORS[usize::from(mob.color)]);
+        let count = 1 + self.rng.below(3) as i32;
+        if let Some(item) = ItemInfo::id_of(&wool) {
+            self.scatter_item(mob.pos, Stack::new(item, count));
+        }
+        self.mob_sound(&mob, "minecraft:entity.sheep.shear");
+        super::vibrations::sheared(self, id, mob.pos);
+        self.send_to_viewers(&mob, mob.wool_data(target));
+        self.mobs.insert(target, mob);
+        if self.players.get(&id).is_some_and(|p| p.survival()) {
+            self.damage_item(id, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
+        }
+    }
+
+    /// Shears a bogged: its two mushrooms, each red or brown, drop, and do not grow back.
+    pub(super) fn shear_bogged(&mut self, id: i32, target: i32, slot: usize) {
+        let Some(mut mob) = self.mobs.remove(&target) else {
+            return;
+        };
+        mob.sheared = true;
+        for _ in 0..2 {
+            let mushroom =
+                ["minecraft:brown_mushroom", "minecraft:red_mushroom"][self.rng.below(2) as usize];
+            if let Some(item) = ItemInfo::id_of(mushroom) {
+                let at = [mob.pos[0], mob.pos[1] + 1.0, mob.pos[2]];
+                self.scatter_item(at, Stack::new(item, 1));
+            }
+        }
+        self.mob_sound(&mob, "minecraft:entity.bogged.shear");
+        super::vibrations::sheared(self, id, mob.pos);
+        self.send_to_viewers(&mob, bogged_data(target));
+        self.mobs.insert(target, mob);
+        if self.players.get(&id).is_some_and(|p| p.survival()) {
+            self.damage_item(id, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
+        }
+    }
+
     /// Shears a mooshroom: it turns into a cow and drops five mushrooms of its colour.
-    fn shear_mooshroom(&mut self, id: i32, target: i32, slot: usize) {
+    pub(super) fn shear_mooshroom(&mut self, id: i32, target: i32, slot: usize) {
         let Some(old) = self.mobs.remove(&target) else {
             return;
         };
@@ -4022,6 +4062,18 @@ fn invisible_data(id: i32, invisible: bool) -> Writer {
         .u8(DATA_FLAGS)
         .varint(SERIALIZER_BYTE)
         .u8(if invisible { INVISIBLE } else { 0 })
+        .u8(0xFF)
+}
+
+/// Entity data of a bogged whose mushrooms were shorn off.
+fn bogged_data(id: i32) -> Writer {
+    const DATA_SHEARED: u8 = 16;
+    const SERIALIZER_BOOLEAN: i32 = 8;
+    Writer::packet(clientbound::SET_ENTITY_DATA)
+        .varint(id)
+        .u8(DATA_SHEARED)
+        .varint(SERIALIZER_BOOLEAN)
+        .bool(true)
         .u8(0xFF)
 }
 

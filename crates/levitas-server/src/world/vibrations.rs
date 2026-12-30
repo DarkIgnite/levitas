@@ -1044,7 +1044,11 @@ impl World {
                 }
                 let worn = [5, 6, 7, 8].map(|s: usize| {
                     let piece = p.inventory.slots[s];
-                    if piece.is_empty() { -1 } else { piece.item }
+                    if piece.is_empty() {
+                        -1
+                    } else {
+                        piece.item
+                    }
                 });
                 if let Some(old) = g.worn.replace(worn) {
                     for (old, new) in old.into_iter().zip(worn) {
@@ -1219,7 +1223,10 @@ pub(super) fn container_used(w: &mut World, player: i32, pos: Option<BlockPos>, 
     };
     let lid = blocks::is_chest(state)
         || block_has_tag(state, "minecraft:shulker_boxes")
-        || matches!(blocks::name(state), "minecraft:barrel" | "minecraft:ender_chest");
+        || matches!(
+            blocks::name(state),
+            "minecraft:barrel" | "minecraft:ender_chest"
+        );
     if lid {
         let event = if open {
             Event::ContainerOpen

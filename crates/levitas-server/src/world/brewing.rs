@@ -180,6 +180,16 @@ impl World {
         }
     }
 
+    /// A bottle o' enchanting breaks: glass and blue drops, and its sound.
+    pub(super) fn splash_drops(&mut self, at: [f64; 3]) {
+        let pos = BlockPos::new(
+            at[0].floor() as i32,
+            at[1].floor() as i32,
+            at[2].floor() as i32,
+        );
+        self.level_event(LEVEL_EVENT_SPLASH_POTION, pos, SPLASH_COLOR);
+    }
+
     /// A splash potion breaks at `at`: players and mobs near get its effects, those nearer more
     /// of them, and one it hit directly all of them.
     pub(super) fn splash(

@@ -79,7 +79,7 @@ const FURNACE_PUSH: f64 = 0.04;
 const TNT_FUSE: i32 = 80;
 const TNT_POWER: f32 = 4.0;
 /// Ticks between a hopper minecart's moves.
-const HOPPER_COOLDOWN: u32 = 4;
+const HOPPER_COOLDOWN: u32 = 1;
 /// How close two minecarts come before they push each other apart.
 const BUMP_DISTANCE: f64 = 1.0;
 
@@ -105,7 +105,7 @@ impl CartKind {
         }
     }
 
-    fn from_name(name: &str) -> Option<CartKind> {
+    pub(super) fn from_name(name: &str) -> Option<CartKind> {
         [
             CartKind::Ride,
             CartKind::Chest,
@@ -471,6 +471,22 @@ impl World {
         true
     }
 
+    /// Sets the minecart called `name` on the rail at `pos`. Returns whether it is one.
+    pub(super) fn put_cart_on(&mut self, name: &str, pos: BlockPos, rail: u16) -> bool {
+        let Some(kind) = CartKind::from_name(name) else {
+            return false;
+        };
+        let at = center(pos, shape_of(rail));
+        let cart = Cart::new(at, &mut self.rng).of_kind(kind);
+        let cart_id = next_entity_id();
+        for packet in spawn_packets(cart_id, &cart) {
+            self.broadcast(packet, None);
+        }
+        self.carts.insert(cart_id, cart);
+        super::vibrations::entity_placed(self, None, at);
+        true
+    }
+
     /// A player right-clicks a minecart: they get in if it is free. Returns whether
     /// `target` is a minecart.
     pub(super) fn board_cart(&mut self, id: i32, target: i32) -> bool {
@@ -827,28 +843,17 @@ impl World {
         let Some(slots) = cart.chest.as_mut() else {
             return false;
         };
+        // From a container whose bottom is half a block to one and a half above it.
         let above = BlockPos::new(
             cart.pos[0].floor() as i32,
-            cart.pos[1].floor() as i32 + 1,
+            (cart.pos[1] + 1.5).floor() as i32,
             cart.pos[2].floor() as i32,
         );
-        // From a container above.
-        let taken = self.block_entities.get(&above).and_then(|e| {
-            e.stacks()
-                .iter()
-                .enumerate()
-                .find(|(_, s)| !s.is_empty() && can_take(slots, **s))
-                .map(|(i, s)| (i, *s))
-        });
-        if let Some((i, s)) = taken {
-            if let Some(e) = self.block_entities.get_mut(&above) {
-                let left = s.with_count(s.count - 1);
-                e.stacks_mut()[i] = left;
+        if let Some(from) = self.store_at(above) {
+            if let Some(s) = self.take_first(from, Dir::Down, |s| can_take(slots, *s)) {
+                put_into(slots, s);
+                return true;
             }
-            self.dirty.insert(above.chunk());
-            self.redstone_dirty.push(above);
-            put_into(slots, s.with_count(1));
-            return true;
         }
         // Items lying on it.
         let near: Vec<i32> = self
@@ -877,76 +882,6 @@ impl World {
             return true;
         }
         false
-    }
-
-    /// A hopper takes an item from a chest or hopper minecart right above it. Returns
-    /// whether it did.
-    pub(super) fn hopper_pull_cart(&mut self, hopper: BlockPos) -> bool {
-        let above = offset(hopper, Dir::Up);
-        let cart_id = self.carts.iter().find_map(|(&id, c)| {
-            let at = BlockPos::new(
-                c.pos[0].floor() as i32,
-                c.pos[1].floor() as i32,
-                c.pos[2].floor() as i32,
-            );
-            (at == above && c.chest.is_some()).then_some(id)
-        });
-        let Some(cart_id) = cart_id else {
-            return false;
-        };
-        let Some(slot) = self.carts[&cart_id]
-            .chest
-            .as_ref()
-            .and_then(|c| c.iter().position(|s| !s.is_empty()))
-        else {
-            return false;
-        };
-        let stack = self.carts[&cart_id].chest.as_ref().expect("checked")[slot];
-        let rest = self.insert_stack(hopper, Dir::Up, stack.with_count(1));
-        if !rest.is_empty() {
-            return false;
-        }
-        if let Some(c) = self.carts.get_mut(&cart_id).and_then(|c| c.chest.as_mut()) {
-            c[slot] = stack.with_count(stack.count - 1);
-        }
-        true
-    }
-
-    /// A hopper pointing into a chest or hopper minecart fills it. Returns whether an
-    /// item went.
-    pub(super) fn hopper_push_cart(&mut self, hopper: BlockPos, target: BlockPos) -> bool {
-        let cart_id = self.carts.iter().find_map(|(&id, c)| {
-            let at = BlockPos::new(
-                c.pos[0].floor() as i32,
-                c.pos[1].floor() as i32,
-                c.pos[2].floor() as i32,
-            );
-            (at == target && c.chest.is_some()).then_some(id)
-        });
-        let Some(cart_id) = cart_id else {
-            return false;
-        };
-        let Some((slot, stack)) = self.block_entities.get(&hopper).and_then(|e| {
-            e.stacks()
-                .iter()
-                .enumerate()
-                .find(|(_, s)| !s.is_empty())
-                .map(|(i, s)| (i, *s))
-        }) else {
-            return false;
-        };
-        let Some(slots) = self.carts.get_mut(&cart_id).and_then(|c| c.chest.as_mut()) else {
-            return false;
-        };
-        if !can_take(slots, stack) {
-            return false;
-        }
-        put_into(slots, stack.with_count(1));
-        if let Some(e) = self.block_entities.get_mut(&hopper) {
-            e.stacks_mut()[slot] = stack.with_count(stack.count - 1);
-        }
-        self.dirty.insert(hopper.chunk());
-        true
     }
 
     /// Minecarts running into each other push apart.
@@ -1505,7 +1440,7 @@ mod tests {
         let state = w.block(below);
         w.block_entities
             .insert(below, BlockEntity::for_block(state).unwrap());
-        assert!(w.hopper_pull_cart(below));
+        w.tick_hoppers();
         assert_eq!(w.block_entities[&below].stacks()[0].count, 1);
 
         // A powered activator rail lights a TNT minecart, which goes off.

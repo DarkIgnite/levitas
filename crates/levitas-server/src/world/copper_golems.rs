@@ -361,7 +361,7 @@ fn within_reach(feet: BlockPos, chest: BlockPos) -> bool {
 }
 
 /// The block of copper a pumpkin at `head` was placed next to, if any: below first.
-fn copper_next_to(w: &World, head: BlockPos) -> Option<(BlockPos, u8)> {
+pub(super) fn copper_next_to(w: &World, head: BlockPos) -> Option<(BlockPos, u8)> {
     Dir::ALL.into_iter().find_map(|d| {
         let q = offset(head, d);
         let stage = copper_block_stage(w.loaded_block(q)?)?;

@@ -649,7 +649,7 @@ fn daylight_detectors_follow_the_sun() {
     let (day, night) = (at(4, 0, 4), at(6, 0, 4));
     put(&mut w, day, "daylight_detector");
     put(&mut w, night, "daylight_detector[inverted=true]");
-    let mut read = |w: &mut World, time: i64| {
+    let read = |w: &mut World, time: i64| {
         w.day_time = time;
         for _ in 0..20 {
             w.tick += 1;

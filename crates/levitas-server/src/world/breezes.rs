@@ -95,6 +95,10 @@ const DIRECT_DAMAGE: f32 = 1.0;
 const BURST_POWER: f32 = 3.0;
 const BURST_REACH: f64 = 6.0;
 const BURST_KNOCKBACK: f64 = 0.6;
+/// The burst of a player's or dispenser's wind charge: 2.4 blocks wide, with 22% more
+/// knockback than an explosion.
+const SMALL_BURST_REACH: f64 = 2.4;
+const SMALL_BURST_KNOCKBACK: f64 = 1.22;
 const BLOCK_REACH: f64 = 3.0;
 const BURST_VIEW: f64 = 64.0;
 /// Ticks a button pressed by wind stays down.
@@ -178,6 +182,8 @@ impl Breeze {
 
 /// A wind charge in flight.
 struct Charge {
+    /// Shot by a player or dispenser, not a breeze: a smaller but stronger burst.
+    small: bool,
     pos: [f64; 3],
     vel: [f64; 3],
     shooter: i32,
@@ -225,7 +231,11 @@ fn charge_spawn(id: i32, c: &Charge) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)
         .uuid(id as u128)
-        .varint(entity_type::BREEZE_WIND_CHARGE)
+        .varint(if c.small {
+            entity_type::WIND_CHARGE
+        } else {
+            entity_type::BREEZE_WIND_CHARGE
+        })
         .f64(c.pos[0])
         .f64(c.pos[1])
         .f64(c.pos[2])
@@ -367,6 +377,22 @@ fn button_sound(name: &str) -> String {
         family => family,
     };
     format!("minecraft:block.{family}_button.click_on")
+}
+
+/// Shoots a wind charge as players and dispensers do.
+pub(super) fn shoot_small_charge(w: &mut World, shooter: i32, from: [f64; 3], vel: [f64; 3]) {
+    let charge = Charge {
+        small: true,
+        pos: from,
+        vel,
+        shooter,
+        age: 0,
+    };
+    let id = next_entity_id();
+    w.broadcast(charge_spawn(id, &charge), None);
+    charges(w).0.insert(id, charge);
+    w.play_sound_at("minecraft:entity.wind_charge.throw", from, 0.5, 0.8, None);
+    super::vibrations::shot(w, shooter, from);
 }
 
 fn charges(w: &mut World) -> &mut Charges {
@@ -761,6 +787,7 @@ impl World {
             .max(1e-6);
         dir = dir.map(|v| v / norm);
         let charge = Charge {
+            small: false,
             pos: from,
             vel: dir.map(|v| v * CHARGE_SPEED),
             shooter: id,
@@ -904,6 +931,11 @@ impl World {
     /// A wind charge bursts at `at`, having hit `target` directly if anything.
     fn wind_burst(&mut self, cid: i32, c: &Charge, at: [f64; 3], target: Option<Foe>) {
         self.broadcast(items::remove_entity(cid), None);
+        let (burst_reach, burst_knockback) = if c.small {
+            (SMALL_BURST_REACH, SMALL_BURST_KNOCKBACK)
+        } else {
+            (BURST_REACH, BURST_KNOCKBACK)
+        };
         let horizontal = c.vel[0].hypot(c.vel[2]).max(1e-9);
         let away = [c.vel[0] / horizontal, c.vel[2] / horizontal];
         match target {
@@ -919,10 +951,10 @@ impl World {
         // in the direction of its eyes.
         let push_from = |feet: [f64; 3], eye: [f64; 3]| -> Option<[f64; 3]> {
             let length = distance(feet, at);
-            if length > BURST_REACH {
+            if length > burst_reach {
                 return None;
             }
-            let strength = (1.0 - length / BURST_REACH) * BURST_KNOCKBACK;
+            let strength = (1.0 - length / burst_reach) * burst_knockback;
             let d = [0, 1, 2].map(|i| eye[i] - at[i]);
             let towards = distance(eye, at);
             Some(if towards < 1e-6 {
@@ -961,8 +993,18 @@ impl World {
             }
         }
         // Players near see and hear it; those caught in it are thrown.
-        let particle = levitas_registry::particle::GUST_EMITTER_LARGE;
-        let sound = sound_id("minecraft:entity.breeze.wind_burst").map_or(0, |s| s + 1);
+        let (particle, sound) = if c.small {
+            (
+                levitas_registry::particle::GUST_EMITTER_SMALL,
+                "minecraft:entity.wind_charge.wind_burst",
+            )
+        } else {
+            (
+                levitas_registry::particle::GUST_EMITTER_LARGE,
+                "minecraft:entity.breeze.wind_burst",
+            )
+        };
+        let sound = sound_id(sound).map_or(0, |s| s + 1);
         let viewers: Vec<i32> = self
             .players
             .iter()
@@ -1346,6 +1388,7 @@ mod tests {
         w.mobs
             .insert(cow, Mob::new(MobKind::Cow, [3.5, -60.0, 0.5], &mut w.rng));
         let charge = Charge {
+            small: false,
             pos: [0.5, -59.5, 0.5],
             vel: [0.7, 0.0, 0.0],
             shooter: -1,
@@ -1409,6 +1452,7 @@ mod tests {
         charges(&mut w).0.insert(
             next_entity_id(),
             Charge {
+                small: false,
                 pos: [0.5, -59.0, 0.5],
                 vel: [CHARGE_SPEED, 0.0, 0.0],
                 shooter: -1,
@@ -1429,6 +1473,7 @@ mod tests {
         charges(&mut w).0.insert(
             next_entity_id(),
             Charge {
+                small: false,
                 pos: [0.5, -59.0, 0.5],
                 vel: [CHARGE_SPEED, 0.0, 0.0],
                 shooter: -1,

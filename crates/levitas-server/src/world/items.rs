@@ -15,8 +15,8 @@ const PICKUP_DELAY_THROWN: u32 = 40;
 const DESPAWN_AGE: u32 = 6000;
 const GRAVITY: f64 = 0.04;
 /// An item's height, and half its width.
-const SIZE: f64 = 0.25;
-const HALF: f64 = 0.125;
+pub(super) const SIZE: f64 = 0.25;
+pub(super) const HALF: f64 = 0.125;
 /// How hard flowing water pushes an item each tick.
 const WATER_PUSH: f64 = 0.014;
 /// Entity data index of the item stack, and the item stack serializer.
@@ -179,7 +179,8 @@ impl World {
     }
 
     /// Pops an item out of a broken block, like vanilla's block drops.
-    pub(super) fn drop_at_block(&mut self, pos: BlockPos, stack: Stack) {
+    pub(super) fn drop_at_block(&mut self, pos: BlockPos, mut stack: Stack) {
+        self.keep_contents(pos, &mut stack);
         let jitter = |rng: &mut Rng| rng.f64() * 0.5 - 0.25;
         let at = [
             f64::from(pos.x) + 0.5 + jitter(&mut self.rng),
@@ -202,39 +203,6 @@ impl World {
             item.stack = stack;
             self.broadcast(item_data(id, stack), None);
         }
-    }
-
-    pub(super) fn hopper_pickup(&mut self, pos: BlockPos) -> bool {
-        let x = f64::from(pos.x);
-        let z = f64::from(pos.z);
-        let y = f64::from(pos.y);
-        let on_top: Vec<i32> = self
-            .items
-            .iter()
-            .filter(|(_, i)| {
-                (x..x + 1.0).contains(&i.pos[0])
-                    && (z..z + 1.0).contains(&i.pos[2])
-                    && (y + 0.5..y + 2.0).contains(&i.pos[1])
-            })
-            .map(|(&id, _)| id)
-            .collect();
-        let mut took = false;
-        for id in on_top {
-            let stack = self.items[&id].stack;
-            let rest = self.insert_stack(pos, crate::blocks::Dir::Up, stack);
-            if rest == stack {
-                continue;
-            }
-            took = true;
-            if rest.is_empty() {
-                self.items.remove(&id);
-                self.broadcast(remove_entity(id), None);
-            } else {
-                self.items.get_mut(&id).expect("listed").stack = rest;
-                self.broadcast(item_data(id, rest), None);
-            }
-        }
-        took
     }
 
     /// Scatters an item in a random direction, as a dying player's inventory does.

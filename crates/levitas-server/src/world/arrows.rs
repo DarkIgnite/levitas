@@ -49,6 +49,8 @@ pub struct Shot {
     pub pierce: u8,
     /// A thrown trident: the item itself, which comes back when picked up.
     pub trident: Option<Stack>,
+    /// A spectral arrow (its glow is the `hit_effect`).
+    pub spectral: bool,
 }
 
 pub struct Arrow {
@@ -69,6 +71,7 @@ pub struct Arrow {
     pierce: u8,
     pierced: Vec<i32>,
     pub(super) trident: Option<Stack>,
+    spectral: bool,
     /// A loyal trident flying back to its thrower.
     pub(super) returning: bool,
     /// Whether a trident already hit something (it then drops away).
@@ -101,6 +104,7 @@ impl World {
             punch,
             pierce,
             trident,
+            spectral,
         } = shot;
         let length = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
             .sqrt()
@@ -131,6 +135,7 @@ impl World {
             pierce,
             pierced: Vec::new(),
             trident,
+            spectral,
             returning: false,
             dealt: false,
         };
@@ -140,7 +145,8 @@ impl World {
         self.arrows.insert(id, arrow);
         if trident.is_some() {
             self.play_sound_at("minecraft:item.trident.throw", from, 1.0, 1.0, None);
-        } else {
+        } else if shooter != 0 {
+            // (A dispenser makes its own sound.)
             let pitch = 1.0 / (self.rng.f64() as f32 * 0.4 + 1.2) + 0.5;
             self.play_sound_at("minecraft:entity.arrow.shoot", from, 1.0, pitch, None);
         }
@@ -429,10 +435,12 @@ impl World {
 
     /// A player walking over an arrow they may take picks it up. Returns whether one did.
     fn pick_up_arrow(&mut self, id: i32, arrow: &Arrow) -> bool {
-        if !arrow.by_player || !arrow.pickup {
+        if !arrow.pickup {
             return false;
         }
-        let name = if arrow.potion.is_some() {
+        let name = if arrow.spectral {
+            "minecraft:spectral_arrow"
+        } else if arrow.potion.is_some() {
             "minecraft:tipped_arrow"
         } else {
             "minecraft:arrow"
@@ -538,7 +546,8 @@ impl World {
             ItemInfo::get(ammo.item).is_some_and(|i| i.name == "minecraft:tipped_arrow")
         });
         // Infinity spares plain arrows only; tipped ones are used up.
-        let infinity = bow.level_of("minecraft:infinity") > 0 && potion.is_none();
+        let spectral = ammo.is_named("minecraft:spectral_arrow");
+        let infinity = bow.level_of("minecraft:infinity") > 0 && potion.is_none() && !spectral;
         let power_level = bow.level_of("minecraft:power");
         let (eye, look, _) = p.eye_ray();
         if survival {
@@ -568,11 +577,21 @@ impl World {
             pickup: survival && !infinity,
             flaming: bow.level_of("minecraft:flame") > 0,
             potion,
-            hit_effect: None,
+            spectral,
+            hit_effect: spectral.then(glow),
             punch: bow.level_of("minecraft:punch"),
             ..Default::default()
         };
         self.shoot_arrow(id, true, shot);
+    }
+}
+
+/// What a spectral arrow does to what it hits: it glows for ten seconds.
+pub(super) fn glow() -> levitas_registry::Effect {
+    levitas_registry::Effect {
+        id: levitas_registry::mob_effect::GLOWING,
+        duration: 200,
+        amplifier: 0,
     }
 }
 
@@ -598,7 +617,12 @@ pub(super) fn skeleton_arrow_effect(
 /// The inventory slot of the arrows a bow uses: offhand first, then the hotbar and the
 /// rest of the inventory.
 pub(super) fn find_arrows(p: &Player) -> Option<usize> {
-    let arrows = ["minecraft:arrow", "minecraft:tipped_arrow"].map(ItemInfo::id_of);
+    let arrows = [
+        "minecraft:arrow",
+        "minecraft:tipped_arrow",
+        "minecraft:spectral_arrow",
+    ]
+    .map(ItemInfo::id_of);
     std::iter::once(OFFHAND)
         .chain(HOTBAR..HOTBAR + 9)
         .chain(9..HOTBAR)
@@ -639,6 +663,8 @@ fn arrow_add(id: i32, arrow: &Arrow) -> Writer {
         .uuid(id as u128)
         .varint(if arrow.trident.is_some() {
             entity_type::TRIDENT
+        } else if arrow.spectral {
+            entity_type::SPECTRAL_ARROW
         } else {
             entity_type::ARROW
         })
@@ -661,11 +687,15 @@ impl Arrow {
     pub(super) fn to_nbt(&self, owner: Option<u128>) -> levitas_nbt::Compound {
         let id = if self.trident.is_some() {
             "minecraft:trident"
+        } else if self.spectral {
+            "minecraft:spectral_arrow"
         } else {
             "minecraft:arrow"
         };
         let item = self.trident.unwrap_or_else(|| {
-            let name = if self.potion.is_some() {
+            let name = if self.spectral {
+                "minecraft:spectral_arrow"
+            } else if self.potion.is_some() {
                 "minecraft:tipped_arrow"
             } else {
                 "minecraft:arrow"
@@ -702,7 +732,7 @@ impl Arrow {
     /// here.
     pub(super) fn from_nbt(nbt: &levitas_nbt::Compound, owner: Option<i32>) -> Option<Arrow> {
         let trident = match nbt.str("id")? {
-            "minecraft:arrow" => false,
+            "minecraft:arrow" | "minecraft:spectral_arrow" => false,
             "minecraft:trident" => true,
             _ => return None,
         };
@@ -721,7 +751,8 @@ impl Arrow {
             pickup: nbt.int("pickup").unwrap_or(0) == 1,
             flaming: false,
             potion: if trident { None } else { item.potion },
-            hit_effect: None,
+            spectral: nbt.str("id") == Some("minecraft:spectral_arrow"),
+            hit_effect: (nbt.str("id") == Some("minecraft:spectral_arrow")).then(glow),
             punch: 0,
             stuck: in_ground.then(|| nbt.int("life").unwrap_or(0).max(0) as u32),
             age: 0,
@@ -795,6 +826,7 @@ mod tests {
             pierce: 0,
             pierced: Vec::new(),
             trident: None,
+            spectral: false,
             returning: false,
             dealt: false,
         };
@@ -825,6 +857,7 @@ mod tests {
             pierce: 0,
             pierced: Vec::new(),
             trident: None,
+            spectral: false,
             returning: false,
             dealt: false,
         };
@@ -872,6 +905,7 @@ mod tests {
             pierce: 0,
             pierced: Vec::new(),
             trident: None,
+            spectral: false,
             returning: false,
             dealt: false,
         };

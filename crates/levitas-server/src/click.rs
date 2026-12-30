@@ -40,6 +40,8 @@ pub enum Layout {
     Furnace(Cooker),
     /// A chest-like container with this many slots, then main inventory and hotbar.
     Chest(usize),
+    /// A shulker box: 27 slots that take no shulker box.
+    ShulkerBox,
     /// An enchanting table: the item, the lapis, then main inventory and hotbar.
     Enchanting,
     /// An anvil: left and right inputs, the result, then main inventory and hotbar.
@@ -149,6 +151,7 @@ impl Layout {
             Layout::Crafting => 10,
             Layout::Furnace(_) => 3,
             Layout::Chest(n) => n,
+            Layout::ShulkerBox => 27,
             Layout::Enchanting => 2,
             Layout::Anvil | Layout::Grindstone => 3,
             Layout::Stonecutter => 2,
@@ -219,6 +222,9 @@ impl Layout {
             return false;
         }
         match self {
+            Layout::ShulkerBox if slot < 27 => {
+                ItemInfo::get(stack.item).is_none_or(|i| !i.name.ends_with("shulker_box"))
+            }
             Layout::Inventory if (5..9).contains(&slot) => self.armor_slot(stack) == Some(slot),
             Layout::Furnace(_) if slot == 2 => false,
             Layout::Furnace(_) if slot == 1 => fuel_ticks(stack.item) > 0 || is_bucket(stack),
@@ -808,7 +814,8 @@ fn quick_move(w: &mut Window, s: usize) {
                 move_into(w, stack, main, false)
             }
         }
-        Layout::Chest(n) => {
+        Layout::Chest(_) | Layout::ShulkerBox => {
+            let n = layout.container_len();
             if in_player {
                 move_into(w, stack, 0..n, false)
             } else {

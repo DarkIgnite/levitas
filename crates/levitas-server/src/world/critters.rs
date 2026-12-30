@@ -50,6 +50,7 @@ fn bucket_sound(kind: MobKind) -> (&'static str, f32, f32) {
     match kind {
         MobKind::Axolotl => ("axolotl", 1.0, 1.0),
         MobKind::Tadpole => ("tadpole", 0.5, 1.5),
+        MobKind::SulfurCube => ("sulfur_cube", 1.0, 1.0),
         _ => ("fish", 1.0, 1.0),
     }
 }
@@ -232,7 +233,10 @@ impl World {
     /// The mob a filled bucket held comes out where its water was poured, as the bucket
     /// kept it.
     pub(super) fn release_from_bucket(&mut self, bucket: Stack, pos: BlockPos) {
-        let Some(kind) = ItemInfo::get(bucket.item).and_then(|i| mob_in_bucket(i.name)) else {
+        let Some(kind) = ItemInfo::get(bucket.item).and_then(|i| match i.name {
+            "minecraft:sulfur_cube_bucket" => Some(MobKind::SulfurCube),
+            name => mob_in_bucket(name),
+        }) else {
             return;
         };
         let at = [

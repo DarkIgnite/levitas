@@ -316,13 +316,7 @@ impl World {
         if occupied {
             return true;
         }
-        let stand = ArmorStand::new(at, facing, &mut self.rng);
-        let sid = next_entity_id();
-        for packet in spawn_packets(sid, &stand) {
-            self.broadcast(packet, None);
-        }
-        self.armor_stands.insert(sid, stand);
-        self.play_sound("minecraft:entity.armor_stand.place", foot, None);
+        self.set_up_stand(at, facing);
         super::vibrations::entity_placed(self, Some(id), super::block_index::centre(foot));
         if survival {
             let p = self.players.get_mut(&id).expect("checked above");
@@ -331,6 +325,48 @@ impl World {
             self.send(id, update);
         }
         true
+    }
+
+    /// Puts a new stand at `at`.
+    pub(super) fn set_up_stand(&mut self, at: [f64; 3], yaw: f32) {
+        let stand = ArmorStand::new(at, yaw, &mut self.rng);
+        let sid = next_entity_id();
+        for packet in spawn_packets(sid, &stand) {
+            self.broadcast(packet, None);
+        }
+        self.armor_stands.insert(sid, stand);
+        let foot = BlockPos::new(
+            at[0].floor() as i32,
+            at[1].floor() as i32,
+            at[2].floor() as i32,
+        );
+        self.play_sound("minecraft:entity.armor_stand.place", foot, None);
+    }
+
+    /// Dresses the oldest stand that is `within` reach and has the slot free (its hands
+    /// only if it has arms). Returns where it stands.
+    pub(super) fn dress_stand(
+        &mut self,
+        slot: usize,
+        stack: Stack,
+        within: impl Fn([f64; 3]) -> bool,
+    ) -> Option<[f64; 3]> {
+        let (&id, _) = self
+            .armor_stands
+            .iter()
+            .filter(|(_, s)| {
+                !s.is_marker()
+                    && s.equipment[slot].is_empty()
+                    && (slot > OFFHAND || s.has_arms())
+                    && within(s.pos)
+            })
+            .min_by_key(|(&id, _)| id)?;
+        let stand = self.armor_stands.get_mut(&id)?;
+        stand.equipment[slot] = stack;
+        let packet = equipment_packet(id, stand);
+        let at = stand.pos;
+        self.broadcast(packet, None);
+        Some(at)
     }
 
     /// A player right-clicks a stand at height `y` on it: armor in hand goes on (and

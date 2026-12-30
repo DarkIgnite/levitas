@@ -35,6 +35,8 @@ type Places = HashMap<(i32, i32), HashSet<BlockPos>>;
 #[derive(Debug, Default)]
 pub(super) struct BlockIndex {
     places: [Places; KINDS],
+    /// The hoppers in a fixed order, while none came or went.
+    hoppers: Option<Vec<BlockPos>>,
     /// Tripwires and hooks that came or went, with what was there before and after,
     /// for `tripwire.rs` to look at in the same tick.
     pub(super) wires: Vec<(BlockPos, u16, u16)>,
@@ -135,6 +137,7 @@ impl BlockIndex {
         }
         let chunk = pos.chunk();
         if old != 0 {
+            self.hoppers = None;
             let places = &mut self.places[usize::from(old) - 1];
             if let Some(here) = places.get_mut(&chunk) {
                 here.remove(&pos);
@@ -148,7 +151,35 @@ impl BlockIndex {
         }
     }
 
+    /// The hoppers to run this tick, west to east. They are given back afterwards.
+    pub(super) fn take_hoppers(&mut self) -> Vec<BlockPos> {
+        if self.is_empty(Watch::Hopper) {
+            return Vec::new();
+        }
+        self.hoppers.take().unwrap_or_else(|| {
+            let mut all = self.all(Watch::Hopper);
+            all.sort_unstable_by_key(|p| (p.x, p.z, p.y));
+            all
+        })
+    }
+
+    /// The list from `take_hoppers`, for the next tick.
+    pub(super) fn give_back_hoppers(&mut self, all: Vec<BlockPos>) {
+        if self
+            .of(Watch::Hopper)
+            .values()
+            .map(HashSet::len)
+            .sum::<usize>()
+            == all.len()
+        {
+            self.hoppers = Some(all);
+        }
+    }
+
     fn add(&mut self, pos: BlockPos, kind: u8) {
+        if kind == Watch::Hopper as u8 {
+            self.hoppers = None;
+        }
         self.places[usize::from(kind) - 1]
             .entry(pos.chunk())
             .or_default()
@@ -156,6 +187,7 @@ impl BlockIndex {
     }
 
     fn forget(&mut self, chunk: (i32, i32)) {
+        self.hoppers = None;
         for places in &mut self.places {
             places.remove(&chunk);
         }

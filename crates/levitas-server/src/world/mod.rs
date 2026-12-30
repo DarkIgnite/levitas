@@ -42,6 +42,7 @@ mod creakings;
 mod critters;
 mod devices;
 pub mod dimension;
+mod dispensing;
 mod dolphins;
 mod dragon;
 mod effects;
@@ -103,7 +104,9 @@ mod rockets;
 mod saved_entities;
 #[cfg(test)]
 mod sensing_tests;
+mod shelves;
 mod shields;
+mod shulker_boxes;
 mod shulkers;
 mod signs;
 mod sniffers;
@@ -112,6 +115,7 @@ mod spears;
 mod spiders;
 mod stats;
 mod storage;
+mod stores;
 mod sulfur;
 mod survival;
 mod tablist;
@@ -820,6 +824,8 @@ struct World {
     /// Ender pearls, snowballs and eggs in flight.
     thrown: HashMap<i32, thrown::Thrown>,
     bullets: HashMap<i32, shulkers::Bullet>,
+    /// The container broken last, until its item drops (`shulker_boxes.rs`).
+    broken: Option<shulker_boxes::Broken>,
     /// Module-wide state of the mob modules behind `kin.rs`, by module name.
     #[allow(dead_code)]
     kin_state: HashMap<&'static str, Box<dyn std::any::Any + Send>>,
@@ -974,6 +980,7 @@ impl World {
             fireballs: HashMap::new(),
             thrown: HashMap::new(),
             bullets: HashMap::new(),
+            broken: None,
             kin_state: HashMap::new(),
             block_index: Default::default(),
             vibrations: Default::default(),
@@ -1854,6 +1861,8 @@ impl World {
                 }
             }
             self.wear_tool(id, state);
+        } else if crate::blocks::name(state).ends_with("shulker_box") {
+            self.drop_full_box(pos, state);
         } else if let Some(other) = crate::blocks::other_part(state, pos) {
             // In creative the other half goes too, without dropping anything.
             if crate::blocks::same_block(self.block(other), state) {

@@ -28,6 +28,7 @@ pub enum ThrownKind {
     Egg,
     SplashPotion,
     LingeringPotion,
+    ExperienceBottle,
 }
 
 impl Thrown {
@@ -44,6 +45,7 @@ impl ThrownKind {
             "minecraft:egg" | "minecraft:brown_egg" | "minecraft:blue_egg" => Some(ThrownKind::Egg),
             "minecraft:splash_potion" => Some(ThrownKind::SplashPotion),
             "minecraft:lingering_potion" => Some(ThrownKind::LingeringPotion),
+            "minecraft:experience_bottle" => Some(ThrownKind::ExperienceBottle),
             _ => None,
         }
     }
@@ -55,6 +57,7 @@ impl ThrownKind {
             ThrownKind::Egg => entity_type::EGG,
             ThrownKind::SplashPotion => entity_type::SPLASH_POTION,
             ThrownKind::LingeringPotion => entity_type::LINGERING_POTION,
+            ThrownKind::ExperienceBottle => entity_type::EXPERIENCE_BOTTLE,
         }
     }
 
@@ -66,6 +69,7 @@ impl ThrownKind {
             ThrownKind::SplashPotion | ThrownKind::LingeringPotion => {
                 "minecraft:entity.splash_potion.throw"
             }
+            ThrownKind::ExperienceBottle => "minecraft:entity.experience_bottle.throw",
         }
     }
 }
@@ -167,6 +171,29 @@ impl World {
             );
         }
         true
+    }
+
+    /// Something a dispenser throws.
+    pub(super) fn throw_from_block(
+        &mut self,
+        kind: ThrownKind,
+        stack: Stack,
+        pos: [f64; 3],
+        vel: [f64; 3],
+    ) {
+        let thrown = Thrown {
+            kind,
+            pos,
+            vel,
+            thrower: 0,
+            age: 0,
+            stack,
+        };
+        let id = next_entity_id();
+        self.broadcast(spawn_packet(id, &thrown), None);
+        self.broadcast(item_data(id, &thrown), None);
+        self.thrown.insert(id, thrown);
+        super::vibrations::shot(self, 0, pos);
     }
 
     /// A snowball thrown by a mob (a snow golem).
@@ -349,6 +376,12 @@ impl World {
                 if has_effects {
                     self.spawn_lingering_cloud(cloud_pos, t.stack.potion, thrower);
                 }
+            }
+            ThrownKind::ExperienceBottle => {
+                // It bursts in blue drops and leaves 3 to 11 experience, 7 on average.
+                self.splash_drops(t.pos);
+                let amount = 3 + self.rng.below(5) + self.rng.below(5);
+                self.spawn_xp(t.pos, amount as i32);
             }
             ThrownKind::EnderPearl => {
                 let Some(id) = thrower.filter(|id| self.players[id].alive) else {

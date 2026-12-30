@@ -67,6 +67,7 @@ impl World {
                 || self.interact(id, pos, clicked)
                 || self.use_farm_block(id, slot, pos, clicked)
                 || self.use_decorated_pot(id, slot, pos, clicked)
+                || self.use_shelf(id, slot, pos, clicked, face, cursor)
                 || self.use_jukebox(id, slot, pos, clicked)
                 || self.use_lectern(id, slot, pos, clicked)
                 || self.use_cauldron(id, slot, pos, clicked)
@@ -109,6 +110,7 @@ impl World {
                         self.set_block(q, state);
                         if let Some(mut entity) = BlockEntity::for_block(state) {
                             super::bees::fill_from_item(&mut entity, &stack);
+                            super::shulker_boxes::fill_from_item(&mut entity, &stack);
                             if let (BlockEntity::Pot(pot), Some(sides)) =
                                 (&mut entity, stack.sherds)
                             {
