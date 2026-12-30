@@ -35,6 +35,8 @@ const VEHICLE_COOLDOWN: u32 = 10;
 const PROJECTILE_COOLDOWN: u32 = 2;
 /// ... or what a player rides.
 const RIDDEN_COOLDOWN: u32 = 1;
+/// Ticks until the lead of something that came through can be picked up.
+const LEAD_DELAY: u32 = 10;
 /// How long the chunks around an arrival stay loaded.
 const KEPT_TICKS: u64 = 300;
 /// Ticks a stopping world waits for word from the others before it saves regardless.
@@ -707,7 +709,10 @@ impl World {
         };
         if t.lead {
             if let Some(lead) = ItemInfo::id_of("minecraft:lead") {
-                self.scatter_item([pos[0], pos[1] + 0.5, pos[2]], Stack::new(lead, 1));
+                // It lies in the portal, and must not go straight back through it.
+                let at = [pos[0], pos[1] + 0.5, pos[2]];
+                let item = self.spawn_item(Stack::new(lead, 1), at, [0.0, 0.2, 0.0], LEAD_DELAY);
+                self.crossing.rest(item, ENTITY_COOLDOWN);
             }
         }
         self.crossing.rest(id, t.cooldown);

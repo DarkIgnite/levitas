@@ -160,7 +160,13 @@ impl World {
         }
     }
 
-    fn spawn_item(&mut self, stack: Stack, pos: [f64; 3], vel: [f64; 3], pickup_delay: u32) -> i32 {
+    pub(super) fn spawn_item(
+        &mut self,
+        stack: Stack,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        pickup_delay: u32,
+    ) -> i32 {
         if stack.is_empty() {
             return 0;
         }

@@ -347,6 +347,8 @@ async fn a_leashed_mob_leaves_its_lead_on_the_other_side() {
     assert!(w.mobs.contains_key(&boss), "withers stay");
     assert!(w.items.is_empty());
     realm.deliver().await;
+    realm.tick(20).await;
+    assert!(realm.at(Dimension::Overworld).items.is_empty(), "it stays");
     let nether = realm.at(Dimension::Nether);
     let cow = nether.mobs.values().next().unwrap();
     assert!(cow.leash.is_none());
