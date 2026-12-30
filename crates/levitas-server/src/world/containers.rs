@@ -1201,12 +1201,25 @@ impl World {
         }
     }
 
+    /// How many players and copper golems have the chest at `pos` open, up to 15: the
+    /// power of a trapped chest.
+    pub(super) fn chest_openers(&self, pos: BlockPos) -> u8 {
+        let players = match self.block_entities.get(&pos) {
+            Some(BlockEntity::Chest(c)) => c.viewers.len(),
+            _ => 0,
+        };
+        (players + usize::from(self.golem_at_chest(pos))).min(15) as u8
+    }
+
     fn chest_viewers_changed(&mut self, pos: BlockPos) {
         let Some(BlockEntity::Chest(chest)) = self.block_entities.get(&pos) else {
             return;
         };
         let viewers = chest.viewers.len().min(255) as u8;
         let state = self.block(pos);
+        if blocks::name(state) == "minecraft:trapped_chest" {
+            self.redstone_dirty.push(pos);
+        }
         if !blocks::is_chest(state) {
             return; // only chests have a lid to animate
         }

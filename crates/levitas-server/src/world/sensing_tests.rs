@@ -367,6 +367,7 @@ fn an_arrow_in_a_wooden_button_holds_it_down() {
 }
 
 /// Ticks until the sensor at `pos` has the phase, at most `most`.
+#[track_caller]
 fn until_phase(w: &mut World, pos: BlockPos, phase: &str, most: u32) -> u32 {
     for i in 0..most {
         if has(w, pos, "sculk_sensor_phase") == phase {
@@ -520,4 +521,151 @@ fn walking_mobs_and_falling_items_are_heard() {
     run(&mut w, 25);
     assert_eq!(has(&w, sensor, "sculk_sensor_phase"), "inactive");
     assert!(Who::of(&w, cow).is_none());
+}
+
+/// A player's click with the main hand on the top of a block.
+pub(super) fn click(w: &mut World, id: i32, pos: BlockPos) {
+    w.handle(crate::world::Event::UseItemOn {
+        id,
+        hand: 0,
+        pos,
+        face: 1,
+        cursor: [0.5, 1.0, 0.5],
+        sequence: 0,
+    });
+}
+
+#[test]
+fn what_players_do_with_blocks_is_heard() {
+    let mut w = flat_world();
+    let sensor = at(8, 0, 2);
+    put(&mut w, sensor, "sculk_sensor");
+    let player = join(&mut w, [5.5, -60.0, 2.5]);
+    run(&mut w, 2);
+    let hears = |w: &mut World, text: &str, held: Option<Stack>, expect: u8| {
+        let pos = at(5, 0, 4);
+        put(w, pos, text);
+        w.players.get_mut(&player).unwrap().inventory.slots[36] = held.unwrap_or(Stack::EMPTY);
+        click(w, player, pos);
+        run(w, 10);
+        assert_eq!(has(w, sensor, "sculk_sensor_phase"), "active", "{text}");
+        assert_eq!(w.container_signal(sensor), Some(expect), "{text}");
+        if w.players[&player].open.is_some() {
+            until_phase(w, sensor, "inactive", 60);
+            w.close_container(player);
+            until_phase(w, sensor, "active", 10);
+            assert_eq!(w.container_signal(sensor), Some(9), "shut");
+        }
+        w.set_block(pos, block::AIR);
+        w.block_entities.remove(&pos);
+        until_phase(w, sensor, "inactive", 60);
+        run(w, 3);
+    };
+    hears(&mut w, "oak_trapdoor", None, 10);
+    hears(&mut w, "oak_trapdoor[open=true]", None, 9);
+    hears(&mut w, "lever[face=floor]", None, 10);
+    hears(&mut w, "lever[face=floor,powered=true]", None, 9);
+    hears(&mut w, "stone_button[face=floor]", None, 10);
+    hears(&mut w, "chest", None, 10);
+    hears(&mut w, "composter", Some(item("pumpkin_pie", 1)), 11);
+    hears(&mut w, "note_block", None, 10);
+}
+
+#[test]
+fn hurting_dying_and_blasts_are_heard() {
+    let mut w = flat_world();
+    let sensor = at(8, 0, 2);
+    put(&mut w, sensor, "sculk_sensor");
+    let pig = next_entity_id();
+    let mob = mobs::Mob::new(mobs::MobKind::Pig, [5.5, -60.0, 2.5], &mut w.rng);
+    w.mobs.insert(pig, mob);
+    w.hit_mob(pig, 1.0, None, [0.0, 0.0], "minecraft:generic");
+    until_phase(&mut w, sensor, "active", 10);
+    assert_eq!(w.container_signal(sensor), Some(7), "hurt");
+    until_phase(&mut w, sensor, "inactive", 60);
+    let mut mob = w.mobs.remove(&pig).unwrap();
+    w.kill_mob(pig, &mut mob);
+    until_phase(&mut w, sensor, "active", 10);
+    assert_eq!(w.container_signal(sensor), Some(15), "died");
+    until_phase(&mut w, sensor, "inactive", 60);
+    w.strike_lightning([14.5, -60.0, 2.5]);
+    until_phase(&mut w, sensor, "active", 10);
+    assert_eq!(w.container_signal(sensor), Some(14), "lightning");
+}
+
+#[test]
+fn copper_bulbs_toggle_on_a_pulse_and_comparators_read_them() {
+    let mut w = flat_world();
+    let bulb = at(4, 0, 4);
+    put(&mut w, bulb, "waxed_exposed_copper_bulb");
+    run(&mut w, 1);
+    for expect in ["true", "false", "true"] {
+        put(&mut w, at(5, 0, 4), "redstone_block");
+        run(&mut w, 1);
+        assert_eq!(has(&w, bulb, "lit"), expect);
+        assert_eq!(has(&w, bulb, "powered"), "true");
+        w.set_block_updating(at(5, 0, 4), block::AIR);
+        run(&mut w, 1);
+        assert_eq!(has(&w, bulb, "lit"), expect);
+        assert_eq!(has(&w, bulb, "powered"), "false");
+    }
+    let mut w = reload(w);
+    assert_eq!(has(&w, bulb, "lit"), "true");
+    put(&mut w, at(3, 0, 4), "comparator[facing=east]");
+    put(&mut w, at(2, 0, 4), "redstone_wire");
+    run(&mut w, 5);
+    assert_eq!(has(&w, at(2, 0, 4), "power"), "15");
+}
+
+#[test]
+fn trapped_chests_give_as_much_power_as_they_have_visitors() {
+    let mut w = flat_world();
+    let chest = at(4, 1, 4);
+    put(&mut w, at(4, 0, 4), "stone");
+    put(&mut w, chest, "trapped_chest");
+    put(&mut w, at(5, 0, 4), "redstone_wire");
+    let players = [0, 1].map(|i| join(&mut w, [3.5 + f64::from(i), -60.0, 6.5]));
+    for (n, &p) in players.iter().enumerate() {
+        click(&mut w, p, chest);
+        run(&mut w, 2);
+        // Strong power goes through the stone under it.
+        assert_eq!(has(&w, at(5, 0, 4), "power"), (n + 1).to_string());
+    }
+    for p in players {
+        w.close_container(p);
+    }
+    run(&mut w, 2);
+    assert_eq!(has(&w, at(5, 0, 4), "power"), "0");
+    // An ordinary chest gives none.
+    put(&mut w, chest, "chest");
+    click(&mut w, players[0], chest);
+    run(&mut w, 2);
+    assert_eq!(has(&w, at(5, 0, 4), "power"), "0");
+}
+
+#[test]
+fn daylight_detectors_follow_the_sun() {
+    let mut w = flat_world();
+    let (day, night) = (at(4, 0, 4), at(6, 0, 4));
+    put(&mut w, day, "daylight_detector");
+    put(&mut w, night, "daylight_detector[inverted=true]");
+    let mut read = |w: &mut World, time: i64| {
+        w.day_time = time;
+        for _ in 0..20 {
+            w.tick += 1;
+            w.tick_daylight_detectors();
+        }
+        (has(w, day, "power"), has(w, night, "power"))
+    };
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    // The wiki's table, clear weather.
+    assert_eq!(read(&mut w, 6_000), pair("15", "0"));
+    assert_eq!(read(&mut w, 3_000).0, "13");
+    assert_eq!(read(&mut w, 11_200).0, "9");
+    assert_eq!(read(&mut w, 13_300).0, "1");
+    assert_eq!(read(&mut w, 18_000), pair("0", "11"));
+    w.dimension = Dimension::Nether;
+    assert_eq!(read(&mut w, 6_000), pair("0", "15"));
+    w.dimension = Dimension::End;
+    assert_eq!(read(&mut w, 18_000), pair("0", "0"));
 }

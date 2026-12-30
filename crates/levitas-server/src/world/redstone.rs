@@ -41,6 +41,14 @@ impl World {
                 0
             };
         }
+        // As strong as there are players and copper golems at it; strong below it.
+        if blocks::name(state) == "minecraft:trapped_chest" {
+            return if strong_only && to != Dir::Down {
+                0
+            } else {
+                self.chest_openers(pos)
+            };
+        }
         if strong_only {
             strong(state, to)
         } else {
@@ -271,6 +279,8 @@ impl World {
             } else if !powered && lit {
                 self.schedule_once(pos, state, LAMP_OFF_DELAY);
             }
+        } else if n.ends_with("copper_bulb") {
+            super::targets::react_bulb(self, pos, state);
         } else if n == "minecraft:tnt" {
             if self.power_at(pos) > 0 {
                 self.set_block_updating(pos, block::AIR);
@@ -400,6 +410,13 @@ impl World {
                 return Some(self.sensor_signal(pos, state));
             }
             "minecraft:sculk_shrieker" => return None,
+            n if n.ends_with("copper_bulb") => {
+                return Some(if prop(state, "lit") == Some("true") {
+                    MAX_POWER
+                } else {
+                    0
+                });
+            }
             _ => {}
         }
         let entity = self.block_entities.get(&pos)?;

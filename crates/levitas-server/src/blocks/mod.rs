@@ -407,16 +407,7 @@ pub fn can_survive(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> 
         return supported_below || supported_side;
     }
     let needs_floor = n == "minecraft:redstone_wire"
-        || matches!(
-            n,
-            "minecraft:repeater"
-                | "minecraft:comparator"
-                | "minecraft:daylight_detector"
-                | "minecraft:note_block"
-        )
-        || n == "minecraft:comparator"
-        || n == "minecraft:note_block"
-        || n == "minecraft:daylight_detector"
+        || n == "minecraft:repeater"
         || n == "minecraft:comparator"
         || n == "minecraft:snow"
         || block_has_tag(state, "minecraft:rails")
@@ -910,8 +901,14 @@ pub fn toggles(state: u16) -> bool {
     (is_door(state) && n != "minecraft:iron_door")
         || (block_has_tag(state, "minecraft:trapdoors") && n != "minecraft:iron_trapdoor")
         || block_has_tag(state, "minecraft:fence_gates")
-        || n == "minecraft:lever"
-        || n == "minecraft:repeater"
+        || matches!(
+            n,
+            "minecraft:lever"
+                | "minecraft:repeater"
+                | "minecraft:comparator"
+                | "minecraft:daylight_detector"
+                | "minecraft:note_block"
+        )
         || block_has_tag(state, "minecraft:buttons")
 }
 

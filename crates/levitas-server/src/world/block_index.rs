@@ -1,6 +1,6 @@
 //! Where the blocks that watch their surroundings are: pressure plates, tripwires and
-//! buttons (which entities touch), sculk sensors and shriekers (which hear vibrations)
-//! and daylight detectors. Kept by chunk as blocks change and chunks come and go, so
+//! buttons (which entities touch), sculk sensors and shriekers (which hear vibrations),
+//! daylight detectors and hoppers. Kept by chunk as blocks change and chunks come and go, so
 //! nothing has to look through blocks for them each tick, and a world without any
 //! spends nothing.
 
@@ -21,9 +21,13 @@ pub(super) enum Watch {
     Sensor = 2,
     /// Sculk shriekers.
     Shrieker = 3,
+    /// The sky: daylight detectors.
+    Detector = 4,
+    /// Containers and items: hoppers.
+    Hopper = 5,
 }
 
-const KINDS: usize = 3;
+const KINDS: usize = 5;
 
 type Places = HashMap<(i32, i32), HashSet<BlockPos>>;
 
@@ -55,6 +59,10 @@ fn table() -> &'static [u8] {
                     Watch::Sensor as u8
                 } else if name == "minecraft:sculk_shrieker" {
                     Watch::Shrieker as u8
+                } else if name == "minecraft:daylight_detector" {
+                    Watch::Detector as u8
+                } else if name == "minecraft:hopper" {
+                    Watch::Hopper as u8
                 } else {
                     0
                 }
@@ -80,6 +88,11 @@ impl BlockIndex {
     /// Those in one chunk.
     pub(super) fn in_chunk(&self, kind: Watch, chunk: (i32, i32)) -> Option<&HashSet<BlockPos>> {
         self.of(kind).get(&chunk)
+    }
+
+    /// All of them, in any order.
+    pub(super) fn all(&self, kind: Watch) -> Vec<BlockPos> {
+        self.of(kind).values().flatten().copied().collect()
     }
 
     /// Those whose middle is within `radius` blocks of `at`, in any order.

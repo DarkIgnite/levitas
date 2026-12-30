@@ -1,5 +1,6 @@
 //! Projectiles landing on blocks: target blocks give power by how near the middle they
-//! are hit, bells ring, sculk sensors hear it; and arrows holding down wooden buttons.
+//! are hit, bells ring, sculk sensors hear it; arrows holding down wooden buttons; and
+//! copper bulbs, which a pulse turns on or off.
 //!
 //! Follows the Minecraft Wiki (Target, Bell, Button, Vibration). A target gives power
 //! for 20 ticks when an arrow or trident hits it, for 8 ticks for any other projectile.
@@ -159,6 +160,23 @@ impl World {
         }
         held
     }
+}
+
+/// A copper bulb turns on or off at once when power arrives, and shows that it gets
+/// power for as long as it does.
+pub(super) fn react_bulb(w: &mut World, pos: BlockPos, state: u16) {
+    let powered = w.power_at(pos) > 0;
+    if (prop(state, "powered") == Some("true")) == powered {
+        return;
+    }
+    let mut new = with_bool(state, "powered", powered);
+    if powered {
+        let lit = prop(state, "lit") != Some("true");
+        new = with_bool(new, "lit", lit);
+        let sound = if lit { "turn_on" } else { "turn_off" };
+        w.play_sound(&format!("minecraft:block.copper_bulb.{sound}"), pos, None);
+    }
+    w.set_block(pos, new);
 }
 
 /// A target stops giving power.

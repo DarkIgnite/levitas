@@ -76,7 +76,7 @@ impl World {
         Some((if self.dimension.has_sky() { sky } else { 0 }, block))
     }
 
-    fn raw_light_at(&self, pos: BlockPos) -> Option<(u8, u8)> {
+    pub(super) fn raw_light_at(&self, pos: BlockPos) -> Option<(u8, u8)> {
         if !(MIN_Y..=MAX_Y).contains(&pos.y) {
             return Some((15, 0));
         }

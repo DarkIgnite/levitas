@@ -86,6 +86,7 @@ pub fn is_source(state: u16) -> bool {
         || n == "minecraft:detector_rail"
         || block_has_tag(state, "minecraft:lightning_rods")
         || n == "minecraft:lectern"
+        || n == "minecraft:trapped_chest"
         || is_sensor(state)
 }
 
@@ -353,6 +354,7 @@ pub fn reacts(state: u16) -> bool {
         || block_has_tag(state, "minecraft:fence_gates")
         || n == "minecraft:redstone_lamp"
         || n == "minecraft:tnt"
+        || n.ends_with("copper_bulb")
         || is_torch(state)
         || is_diode(state)
         || super::piston::is_piston(state)

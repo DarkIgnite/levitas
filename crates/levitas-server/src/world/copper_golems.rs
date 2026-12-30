@@ -1098,9 +1098,22 @@ impl World {
         }
     }
 
+    /// Whether a golem has the chest at `pos` open.
+    pub(super) fn golem_at_chest(&self, pos: BlockPos) -> bool {
+        shared_ref(self)
+            .and_then(|s| s.busy.get(&pos))
+            .is_some_and(|&(_, until)| until > self.tick)
+    }
+
     /// Tells clients how many have the chest at `pos` open (players and a golem), so
     /// the lid shows it, with the lid's sound when it opens or shuts.
     fn sync_lid(&mut self, pos: BlockPos) {
+        if self
+            .loaded_block(pos)
+            .is_some_and(|s| blocks::name(s) == "minecraft:trapped_chest")
+        {
+            self.redstone_dirty.push(pos); // it powers what is around it
+        }
         let Some(state) = self
             .loaded_block(pos)
             .filter(|&s| is_copper_chest(s) || is_wooden_chest(s))
