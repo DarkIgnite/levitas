@@ -863,6 +863,46 @@ impl World {
         self.sync_advancements(id, &changed, false);
     }
 
+    /// Grants or takes back an advancement, or all of them. Returns how many changed.
+    pub(super) fn advancement_by_command(
+        &mut self,
+        id: i32,
+        grant: bool,
+        only: Option<&str>,
+    ) -> usize {
+        let t = tree();
+        let Some(p) = self.players.get_mut(&id) else {
+            return 0;
+        };
+        let which: Vec<usize> = match only {
+            Some(name) => t.index(name).into_iter().collect(),
+            None => (0..t.list.len()).collect(),
+        };
+        if grant {
+            let open: Vec<usize> = which
+                .into_iter()
+                .filter(|&a| !p.advancements.is_done(a) && !t.list[a].criteria.is_empty())
+                .collect();
+            let criteria: Vec<(usize, usize)> = open
+                .iter()
+                .flat_map(|&a| (0..t.list[a].criteria.len()).map(move |c| (a, c)))
+                .collect();
+            if !criteria.is_empty() {
+                self.grant(id, &criteria);
+            }
+            return open.len();
+        }
+        let begun: Vec<usize> = which
+            .into_iter()
+            .filter(|&a| p.advancements.met.keys().any(|&(b, _)| a == b))
+            .collect();
+        p.advancements.met.retain(|(a, _), _| !begun.contains(a));
+        if !begun.is_empty() {
+            self.sync_advancements(id, &[], true);
+        }
+        begun.len()
+    }
+
     /// Sends the player the advancements they can now see that they had not been sent,
     /// and the progress of `changed` (of everything visible when `reset`).
     pub(super) fn sync_advancements(&mut self, id: i32, changed: &[usize], reset: bool) {

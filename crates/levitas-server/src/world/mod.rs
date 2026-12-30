@@ -42,6 +42,8 @@ mod crafter;
 mod creakings;
 mod critters;
 mod crossing;
+#[cfg(test)]
+mod crossing_tests;
 mod devices;
 pub mod dimension;
 mod dispensing;
@@ -91,6 +93,9 @@ mod monsters;
 mod natural_spawning;
 mod nature;
 mod ocelots;
+mod orders;
+#[cfg(test)]
+mod orders_tests;
 mod pandas;
 mod parrots;
 mod pathfinding;
@@ -112,6 +117,7 @@ mod respawning;
 mod riding_input;
 mod rockets;
 mod saved_entities;
+mod selectors;
 #[cfg(test)]
 mod sensing_tests;
 mod shelves;
@@ -263,6 +269,20 @@ pub enum Event {
         to: Dimension,
         pos: [f64; 3],
     },
+    /// Something a command does to players or entities here, and what came of it in
+    /// another dimension.
+    Errand(Box<orders::Errand>),
+    Answer {
+        ticket: u64,
+        tally: orders::Tally,
+        more: usize,
+    },
+    /// A command takes someone to a player here.
+    Fetch(Box<orders::Fetch>),
+    /// A command goes on here.
+    Relay(Box<orders::Relay>),
+    /// Everything is to be saved now.
+    Save,
     /// What time it is in the overworld.
     Time {
         day_time: i64,
@@ -820,6 +840,8 @@ struct World {
     portals: portal_index::Portals,
     /// Who and what is on the way between this dimension and the others.
     crossing: crossing::Crossings,
+    /// Commands other dimensions have a part in.
+    orders: orders::Orders,
     /// The world folder: level.dat, data/, dimensions/ and players/.
     dir: PathBuf,
     storage: RegionStorage,
@@ -995,6 +1017,7 @@ impl World {
             tab: tablist::TabList::default(),
             portals: portal_index::Portals::load(&folder),
             crossing: Default::default(),
+            orders: Default::default(),
             storage: RegionStorage::new(folder.join("region")),
             entity_storage: RegionStorage::new(folder.join("entities")),
             mobs: HashMap::new(),
@@ -1111,10 +1134,25 @@ impl World {
                 out,
                 route,
                 settings,
-            } => self.join(id, profile, out, route, settings),
+            } => self.log_in(crossing::Login {
+                id,
+                profile,
+                out,
+                route,
+                settings,
+            }),
             Event::Arrive(arrival) => self.player_comes(arrival),
             Event::Cross(traveller) => self.entity_comes(traveller),
             Event::Pearl { thrower, to, pos } => self.pearl_calls(thrower, to, pos),
+            Event::Errand(errand) => self.errand_comes(errand),
+            Event::Answer {
+                ticket,
+                tally,
+                more,
+            } => self.answered(ticket, tally, more),
+            Event::Fetch(fetch) => self.fetch_comes(fetch),
+            Event::Relay(relay) => self.relayed(relay),
+            Event::Save => self.save_all(),
             Event::Time { day_time } => self.clock_set(day_time),
             Event::Stopping { from, done } => self.stopped_sending(from, done),
             Event::Announce { frame } => self.announce_here(&frame),
@@ -1436,6 +1474,8 @@ impl World {
             p.mode,
         );
         let uuid = p.profile.uuid;
+        self.tab.set_level(uuid, p.xp_level);
+        self.tab.set_place(uuid, id, self.dimension);
         self.send(id, self.tab.packet(None));
         self.announce_except(self.tab.packet(Some(uuid)), id);
         for packet in spawn_player(id, &self.players[&id]) {
@@ -1460,11 +1500,13 @@ impl World {
                 "Welcome to Levitas, {name}! Survival world. Try /gamemode creative, /give, /kill."
             )),
         );
+        self.mount_comes_along(id);
         self.announce_except(system_chat(&format!("{name} joined the game")), id);
         info!(name, "joined the world ({} online)", self.players.len());
     }
 
     fn leave(&mut self, id: i32) {
+        self.take_mount_along(id);
         self.get_off(id);
         self.wake_up(id);
         self.close_container(id);
@@ -1481,6 +1523,7 @@ impl World {
         let Some(player) = self.players.remove(&id) else {
             return;
         };
+        self.tab.release(player.profile.uuid);
         wardens::forget_tracker(self, player.profile.uuid);
         ONLINE.fetch_sub(1, Ordering::Relaxed);
         self.broadcast(
@@ -2104,6 +2147,7 @@ impl World {
         self.tick_hazards();
         self.tick_potent_sulfur();
         self.tick_crossings();
+        self.tick_orders();
         self.tick_portals();
         self.tick_end_portals();
         self.tick_dragon_fight();

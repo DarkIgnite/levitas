@@ -165,6 +165,7 @@ impl World {
         player.step = Default::default();
         player.fall_distance = 0.0;
         player.in_dimension = to;
+        self.tab.set_place(player.profile.uuid, id, to);
         Some(Arrival {
             id,
             player: Box::new(player),

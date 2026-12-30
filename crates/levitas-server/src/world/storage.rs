@@ -695,7 +695,7 @@ impl Player {
 }
 
 impl World {
-    fn player_path(&self, uuid: u128) -> PathBuf {
+    pub(super) fn player_path(&self, uuid: u128) -> PathBuf {
         self.dir
             .join("players")
             .join("data")
@@ -967,6 +967,7 @@ impl World {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for &id in &ids {
             self.close_container(id);
+            self.take_mount_along(id);
         }
         self.broadcast(message, None);
         self.save_all();

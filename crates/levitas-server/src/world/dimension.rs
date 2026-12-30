@@ -81,6 +81,14 @@ impl Dimension {
         }
     }
 
+    /// How far a block here is in the overworld: 8 in the Nether.
+    pub fn scale(self) -> f64 {
+        match self {
+            Dimension::Nether => 8.0,
+            _ => 1.0,
+        }
+    }
+
     pub fn sea_level(self) -> i32 {
         match self {
             Dimension::Overworld => 63,

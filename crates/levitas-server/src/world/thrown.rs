@@ -31,6 +31,11 @@ pub enum ThrownKind {
 }
 
 impl Thrown {
+    #[cfg(test)]
+    pub(super) fn thrown_by(&mut self, id: i32) {
+        self.thrower = id;
+    }
+
     pub(super) fn pos(&self) -> [f64; 3] {
         self.pos
     }

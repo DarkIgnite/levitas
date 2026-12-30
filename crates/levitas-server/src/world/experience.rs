@@ -133,6 +133,7 @@ impl World {
             p.xp_points -= points_for_level(p.xp_level);
             p.xp_level += 1;
         }
+        self.tab.set_level(p.profile.uuid, p.xp_level);
         let packet = xp_packet(p);
         let (pos, level) = (p.pos, p.xp_level);
         self.send(id, packet);
@@ -149,8 +150,29 @@ impl World {
         };
         p.xp_level = (p.xp_level + levels).max(0);
         p.xp_points = p.xp_points.min(points_for_level(p.xp_level) - 1);
+        self.tab.set_level(p.profile.uuid, p.xp_level);
         let packet = xp_packet(p);
         self.send(id, packet);
+    }
+
+    /// Sets a player's level, or the points towards their next one, as `/xp set` does.
+    /// Returns whether they can have so many.
+    pub(super) fn set_xp(&mut self, id: i32, amount: i32, levels: bool) -> bool {
+        let Some(p) = self.players.get_mut(&id) else {
+            return false;
+        };
+        if levels {
+            p.xp_level = amount;
+            p.xp_points = p.xp_points.min(points_for_level(amount) - 1);
+        } else if amount < points_for_level(p.xp_level) {
+            p.xp_points = amount;
+        } else {
+            return false;
+        }
+        self.tab.set_level(p.profile.uuid, p.xp_level);
+        let packet = xp_packet(p);
+        self.send(id, packet);
+        true
     }
 
     /// A dying player drops some of their experience and loses the rest.
@@ -163,6 +185,7 @@ impl World {
         p.xp_level = 0;
         p.xp_points = 0;
         p.xp_total = 0;
+        self.tab.set_level(p.profile.uuid, p.xp_level);
         let packet = xp_packet(p);
         self.send(id, packet);
         if dropped > 0 {

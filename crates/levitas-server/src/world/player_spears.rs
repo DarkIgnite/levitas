@@ -813,7 +813,8 @@ mod tests {
             .unwrap()
             .attack_speed;
         assert!((w.players[&alice].attack_ticks(speed) - 19.0).abs() < 0.01);
-        w.effect_command(alice, &["give", "haste", "30", "1"]);
+        let src = w.source_of(alice).unwrap();
+        w.run_line(&src, &["effect", "give", "haste", "30", "1"]);
         assert!((w.players[&alice].attack_ticks(speed) - 19.0 / 1.2).abs() < 0.01);
     }
 

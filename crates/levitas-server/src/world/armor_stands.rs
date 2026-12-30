@@ -25,7 +25,7 @@ const ENTITY_EVENT_HIT: i8 = 32;
 const GRAVITY: f64 = 0.04;
 
 pub struct ArmorStand {
-    uuid: u128,
+    pub(super) uuid: u128,
     pub pos: [f64; 3],
     pub(super) yaw: f32,
     pub equipment: [Stack; 6],

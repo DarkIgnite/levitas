@@ -4059,8 +4059,8 @@ impl World {
         }
     }
 
-    /// Summons a mob next to a player (`/summon`).
-    pub(super) fn summon(&mut self, id: i32, name: &str) -> String {
+    /// Summons a mob (`/summon`).
+    pub(super) fn summon(&mut self, pos: [f64; 3], name: &str) -> String {
         let full = if name.contains(':') {
             name.to_owned()
         } else {
@@ -4069,10 +4069,6 @@ impl World {
         let Some(kind) = MobKind::from_name(&full) else {
             return format!("Cannot summon {full} yet: {}", summonable().join(", "));
         };
-        let Some(p) = self.players.get(&id) else {
-            return String::new();
-        };
-        let pos = p.pos;
         let mut mob = if kind == MobKind::Villager {
             let biome = self
                 .biome_at(pos[0] as i32, pos[1] as i32, pos[2] as i32)

@@ -1,30 +1,13 @@
-//! More of vanilla's commands, from the Minecraft Wiki's command pages: players picked
-//! by name or selector (`@s`, `@a`, `@p`, `@r`), `/give` and `/gamemode` and `/kill` for
-//! others, `/clear`, `/tp` to and between players, `/msg` and `/me`, `/setblock`, `/fill`,
-//! `/enchant`, `/setworldspawn`, `/seed` and `/save-all`.
-//!
-//! Each dimension is a world of its own here, so a target is a player in the same
-//! dimension as whoever ran the command.
+//! More of vanilla's commands, from the Minecraft Wiki's command pages: `/me`,
+//! `/setblock`, `/fill`, `/clone`, `/setworldspawn`, `/seed` and `/save-all`. They run in
+//! the dimension of whoever runs them, or where `/execute in` says. Those for players and
+//! entities, wherever they are, are in `orders.rs`.
 
+use super::orders::Source;
 use super::*;
-use crate::enchanting::definition;
 
 /// The most blocks `/fill` changes at once when the game rule is not lower.
 const FILL_LIMIT_DEFAULT: i32 = 32_768;
-
-/// What a coordinate argument can be: `~` and `~1.5` are relative to where the sender is.
-fn coordinate(word: &str, own: f64) -> Option<f64> {
-    match word.strip_prefix('~') {
-        Some("") => Some(own),
-        Some(offset) => offset.parse::<f64>().ok().map(|o| own + o),
-        None => word.parse().ok(),
-    }
-}
-
-/// Whether a word is the start of a coordinate (`12`, `-3.5`, `~`, `~2`).
-fn looks_like_coordinate(word: &str) -> bool {
-    word.starts_with('~') || word.parse::<f64>().is_ok()
-}
 
 /// A block as commands write it: `oak_stairs`, `minecraft:oak_stairs[facing=north]`.
 fn parse_block(spec: &str) -> Result<u16, String> {
@@ -57,7 +40,7 @@ fn parse_block(spec: &str) -> Result<u16, String> {
 }
 
 /// The plain text of a title argument: bare words, a quoted string or `{"text":"..."}`.
-fn title_text(words: &[&str]) -> String {
+pub(super) fn title_text(words: &[&str]) -> String {
     let raw = words.join(" ");
     if let Ok(serde_json::Value::String(s)) = serde_json::from_str(&raw) {
         return s;
@@ -70,297 +53,56 @@ fn title_text(words: &[&str]) -> String {
     raw
 }
 
+/// Whether the block in `state` is what `spec` asks for: a block with all the properties
+/// named, or one of a `#tag`.
+pub(super) fn block_matches(state: u16, spec: &str) -> Result<bool, String> {
+    if let Some(tag) = spec.strip_prefix('#') {
+        return Ok(block_has_tag(state, &super::selectors::full_name(tag)));
+    }
+    let wanted = parse_block(spec)?;
+    let (is, asked) = (BlockInfo::of(state), BlockInfo::of(wanted));
+    let named = spec.split_once('[').map_or("", |(_, rest)| rest);
+    Ok(is.name == asked.name
+        && named
+            .trim_end_matches(']')
+            .split(',')
+            .filter_map(|p| p.split_once('='))
+            .all(|(key, value)| is.property(state, key.trim()) == Some(value.trim())))
+}
+
 impl World {
-    /// `/spawnpoint [targets] [x y z]`: where the players come back after dying, bed or
-    /// not (the overworld; a bed set later takes over).
-    fn spawnpoint_command(&mut self, id: i32, args: &[&str]) -> String {
-        let (who, coords) = match args {
-            [] => ("@s", &[][..]),
-            [who] if who.starts_with('@') || !looks_like_coordinate(who) => (*who, &[][..]),
-            [who, rest @ ..] if !looks_like_coordinate(who) => (*who, rest),
-            coords => ("@s", coords),
-        };
-        let at = if coords.is_empty() {
-            self.block_pos(id, &["~", "~", "~"])
-        } else {
-            self.block_pos(id, coords)
-        };
-        let Some(at) = at else {
-            return "Usage: /spawnpoint [targets] [x y z]".to_owned();
-        };
-        let ids = match self.targets(id, who) {
-            Ok(ids) => ids,
-            Err(e) => return e,
-        };
-        let here = self.dimension;
-        for &target in &ids {
-            if let Some(p) = self.players.get_mut(&target) {
-                p.respawn = Some(at);
-                p.respawn_in = here;
-                p.respawn_forced = true;
-                p.respawn_yaw = 0.0;
-            }
-        }
-        format!(
-            "Set spawn point to {}, {}, {} for {}",
-            at.x,
-            at.y,
-            at.z,
-            self.names_of(&ids)
-        )
-    }
-
-    /// `/playsound <sound> <source> <targets> [x y z] [volume] [pitch]`: plays the sound
-    /// at each target (or the given spot); every sound is heard as a block sound.
-    fn playsound_command(&mut self, id: i32, args: &[&str]) -> String {
-        const USAGE: &str = "Usage: /playsound <sound> <source> <targets> [x y z] [volume] [pitch]";
-        let (Some(&sound), Some(_), Some(&who)) = (args.first(), args.get(1), args.get(2)) else {
-            return USAGE.to_owned();
-        };
-        let name = if sound.contains(':') {
-            sound.to_owned()
-        } else {
-            format!("minecraft:{sound}")
-        };
-        if levitas_registry::sound_id(&name).is_none() {
-            return format!("Unknown sound: {name}");
-        }
-        let ids = match self.targets(id, who) {
-            Ok(ids) => ids,
-            Err(e) => return e,
-        };
-        let rest = &args[3..];
-        let spot = (rest.len() >= 3 && rest[..3].iter().all(|a| looks_like_coordinate(a)))
-            .then(|| self.block_pos(id, &rest[..3]))
-            .flatten();
-        let numbers = &rest[if spot.is_some() { 3 } else { 0 }..];
-        let volume: f32 = numbers.first().and_then(|v| v.parse().ok()).unwrap_or(1.0);
-        let pitch: f32 = numbers.get(1).and_then(|v| v.parse().ok()).unwrap_or(1.0);
-        let pitch = pitch.clamp(0.5, 2.0);
-        for &target in &ids {
-            let at = match spot {
-                Some(p) => [f64::from(p.x) + 0.5, f64::from(p.y), f64::from(p.z) + 0.5],
-                None => self.players[&target].pos,
-            };
-            self.play_sound_at(&name, at, volume, pitch, None);
-        }
-        format!("Played sound {name} to {}", self.names_of(&ids))
-    }
-
-    /// `/title <targets> title|subtitle|actionbar <text>`, `clear`, `reset` and
-    /// `times <fade in> <stay> <fade out>` (ticks).
-    fn title_command(&mut self, id: i32, args: &[&str]) -> String {
-        const USAGE: &str =
-            "Usage: /title <targets> title|subtitle|actionbar|clear|reset|times ...";
-        let (Some(&who), Some(&what)) = (args.first(), args.get(1)) else {
-            return USAGE.to_owned();
-        };
-        let ids = match self.targets(id, who) {
-            Ok(ids) => ids,
-            Err(e) => return e,
-        };
-        let make: Box<dyn Fn() -> Writer> = match what {
-            "title" | "subtitle" | "actionbar" if args.len() > 2 => {
-                let text = title_text(&args[2..]);
-                let id = match what {
-                    "title" => clientbound::SET_TITLE_TEXT,
-                    "subtitle" => clientbound::SET_SUBTITLE_TEXT,
-                    _ => clientbound::SET_ACTION_BAR_TEXT,
-                };
-                Box::new(move || Writer::packet(id).text(&text))
-            }
-            "clear" => Box::new(|| Writer::packet(clientbound::CLEAR_TITLES).bool(false)),
-            "reset" => Box::new(|| Writer::packet(clientbound::CLEAR_TITLES).bool(true)),
-            "times" => {
-                let times: Vec<i32> = args[2..].iter().filter_map(|a| a.parse().ok()).collect();
-                let &[fade_in, stay, fade_out] = &times[..] else {
-                    return "Usage: /title <targets> times <fade in> <stay> <fade out>".to_owned();
-                };
-                Box::new(move || {
-                    Writer::packet(clientbound::SET_TITLES_ANIMATION)
-                        .i32(fade_in)
-                        .i32(stay)
-                        .i32(fade_out)
-                })
-            }
-            _ => return USAGE.to_owned(),
-        };
-        for &target in &ids {
-            self.send(target, make());
-        }
-        format!("Showed the title to {}", self.names_of(&ids))
-    }
-
-    /// The players a target word names, in this dimension: a name, `@s` (the sender),
-    /// `@a` (everyone), `@p` (the nearest to the sender) or `@r` (a random one).
-    pub(super) fn targets(&mut self, sender: i32, word: &str) -> Result<Vec<i32>, String> {
-        let found: Vec<i32> = match word {
-            "@s" => vec![sender],
-            "@a" => {
-                let mut all: Vec<i32> = self.players.keys().copied().collect();
-                all.sort_unstable();
-                all
-            }
-            "@p" => {
-                let from = self.players.get(&sender).map_or([0.0; 3], |p| p.pos);
-                let near = self
-                    .players
-                    .iter()
-                    .min_by(|a, b| {
-                        let d = |p: [f64; 3]| (0..3).map(|i| (p[i] - from[i]).powi(2)).sum::<f64>();
-                        d(a.1.pos).total_cmp(&d(b.1.pos))
-                    })
-                    .map(|(&id, _)| id);
-                near.into_iter().collect()
-            }
-            "@r" => {
-                let mut all: Vec<i32> = self.players.keys().copied().collect();
-                all.sort_unstable();
-                if all.is_empty() {
-                    all
-                } else {
-                    vec![all[self.rng.below(all.len() as u32) as usize]]
-                }
-            }
-            name if name.starts_with('@') => {
-                return Err(format!("Unsupported selector {name}: use @s, @a, @p or @r"));
-            }
-            name => self
-                .players
-                .iter()
-                .filter(|(_, p)| p.profile.name.eq_ignore_ascii_case(name))
-                .map(|(&id, _)| id)
-                .collect(),
-        };
-        if found.is_empty() {
-            Err("No player was found".to_owned())
-        } else {
-            Ok(found)
-        }
-    }
-
-    fn names_of(&self, ids: &[i32]) -> String {
-        match ids {
-            [one] => self.players[one].profile.name.clone(),
-            many => format!("{} players", many.len()),
-        }
-    }
-
-    /// A block position from three words, relative to the sender's block.
-    fn block_pos(&self, sender: i32, words: &[&str]) -> Option<BlockPos> {
-        let own = self.players.get(&sender)?.pos;
-        let c = |i: usize| coordinate(words.get(i)?, own[i]).map(|v| v.floor() as i32);
-        Some(BlockPos::new(c(0)?, c(1)?, c(2)?))
-    }
-
-    /// Runs one of the commands of this module; `None` if `words` is not one, or is a form
-    /// the older code in `commands.rs` handles.
-    pub(super) fn extra_command(&mut self, id: i32, words: &[&str]) -> Option<String> {
+    /// Runs one of the commands of this module; `None` if `words` is not one.
+    pub(super) fn extra_command(&mut self, src: &Source, words: &[&str]) -> Option<String> {
         let (&name, args) = words.split_first()?;
         Some(match name {
-            "give" => {
-                let (&who, rest) = args.split_first()?;
-                if rest.is_empty() {
-                    return None; // /give <item>
-                }
-                let ids = self.targets(id, who).ok()?;
-                let count = rest.get(1).and_then(|c| c.parse().ok()).unwrap_or(1);
-                let mut reply = String::new();
-                for &target in &ids {
-                    reply = self.give(target, rest[0], count);
-                }
-                if reply.starts_with("Unknown") {
-                    reply
-                } else {
-                    format!("{} to {}", reply, self.names_of(&ids))
-                }
-            }
-            "gamemode" | "gm" => {
-                let [mode, who] = args else {
-                    return None;
-                };
-                let mode = match *mode {
-                    "survival" | "s" | "0" => GAME_MODE_SURVIVAL,
-                    "creative" | "c" | "1" => GAME_MODE_CREATIVE,
-                    _ => return Some("Only survival and creative exist here so far".to_owned()),
-                };
-                match self.targets(id, who) {
-                    Ok(ids) => {
-                        for &target in &ids {
-                            self.set_game_mode(target, mode);
-                        }
-                        format!("Set {} game mode", self.names_of(&ids))
-                    }
-                    Err(e) => e,
-                }
-            }
-            "kill" => {
-                let [who] = args else {
-                    return None;
-                };
-                match self.targets(id, who) {
-                    Ok(ids) => {
-                        for &target in &ids {
-                            self.damage(target, f32::MAX, survival::Damage::Kill);
-                        }
-                        format!("Killed {}", self.names_of(&ids))
-                    }
-                    Err(e) => e,
-                }
-            }
-            "clear" => self.clear_command(id, args),
-            "tp" | "teleport" => return self.tp_players(id, args),
-            "msg" | "tell" | "w" => {
-                let (&who, text) = args.split_first()?;
-                if text.is_empty() {
-                    return Some("Usage: /msg <player> <message>".to_owned());
-                }
-                let text = text.join(" ");
-                let from = self.players.get(&id)?.profile.name.clone();
-                match self.targets(id, who) {
-                    Ok(ids) => {
-                        for &target in &ids {
-                            self.send(
-                                target,
-                                system_chat(&format!("{from} whispers to you: {text}")),
-                            );
-                        }
-                        format!("You whisper to {}: {text}", self.names_of(&ids))
-                    }
-                    // Not in this dimension: a player somewhere else on the server.
-                    Err(e) => match self.tab.name_of(who).filter(|_| !who.starts_with('@')) {
-                        Some(name) => {
-                            self.direct_elsewhere(
-                                &name,
-                                system_chat(&format!("{from} whispers to you: {text}")),
-                            );
-                            format!("You whisper to {name}: {text}")
-                        }
-                        None => e,
-                    },
-                }
-            }
             "me" => {
                 if args.is_empty() {
                     return Some("Usage: /me <action>".to_owned());
                 }
-                let from = self.players.get(&id)?.profile.name.clone();
-                self.announce(system_chat(&format!("* {from} {}", args.join(" "))));
-                return Some(String::new());
+                let line = format!("* {} {}", src.name, args.join(" "));
+                self.announce(system_chat(&line));
+                if src.reply == super::orders::ReplyTo::Console {
+                    line
+                } else {
+                    String::new()
+                }
             }
             "seed" => format!("Seed: [{}]", self.seed),
             "save-all" => {
                 self.save_all();
+                self.post_all(|_| Event::Save);
                 "Saved the game".to_owned()
             }
             "setworldspawn" => {
-                let at = if args.is_empty() {
-                    self.block_pos(id, &["~", "~", "~"])?
-                } else {
-                    match self.block_pos(id, args) {
+                if self.dimension != super::dimension::Dimension::Overworld {
+                    return Some("Can only set the world spawn for overworld".to_owned());
+                }
+                let at = match args {
+                    [] => super::block_index::cell_of(src.pos),
+                    _ => match src.block(args) {
                         Some(pos) => pos,
                         None => return Some("Usage: /setworldspawn [x y z]".to_owned()),
-                    }
+                    },
                 };
                 self.spawn = [
                     f64::from(at.x) + 0.5,
@@ -369,134 +111,18 @@ impl World {
                 ];
                 format!("Set the world spawn point to {}, {}, {}", at.x, at.y, at.z)
             }
-            "clone" => self.clone_command(id, args),
-            "playsound" => self.playsound_command(id, args),
-            "tellraw" => {
-                let (&who, text) = args.split_first()?;
-                if text.is_empty() {
-                    return Some("Usage: /tellraw <targets> <message>".to_owned());
-                }
-                let text = title_text(text);
-                match self.targets(id, who) {
-                    Ok(ids) => {
-                        for &target in &ids {
-                            self.send(target, system_chat(&text));
-                        }
-                        String::new()
-                    }
-                    Err(e) => e,
-                }
-            }
-            "title" => self.title_command(id, args),
-            "spawnpoint" => self.spawnpoint_command(id, args),
-            "setblock" => self.setblock_command(id, args),
-            "fill" => self.fill_command(id, args),
-            "enchant" => self.enchant_command(id, args),
+            "clone" => self.clone_command(src, args),
+            "setblock" => self.setblock_command(src, args),
+            "fill" => self.fill_command(src, args),
             _ => return None,
         })
     }
 
-    /// `/tp <player>`, `/tp <player> <destination>`, `/tp <player> <x> <y> <z>`. The old
-    /// code takes the forms with three coordinates only.
-    fn tp_players(&mut self, id: i32, args: &[&str]) -> Option<String> {
-        if args.is_empty() || (args.len() == 3 && args.iter().all(|a| looks_like_coordinate(a))) {
-            return None;
-        }
-        let reply = (|| -> Result<String, String> {
-            let (who, destination): (Vec<i32>, [f64; 3]) = match args {
-                [to] => {
-                    let to = self.targets(id, to)?;
-                    let pos = self.players[&to[0]].pos;
-                    (vec![id], pos)
-                }
-                [who, to] => {
-                    let who = self.targets(id, who)?;
-                    let to = self.targets(id, to)?;
-                    let pos = self.players[&to[0]].pos;
-                    (who, pos)
-                }
-                [who, x, y, z] => {
-                    let who = self.targets(id, who)?;
-                    let own = self.players[&id].pos;
-                    let at = [x, y, z].map(|w| *w);
-                    let mut pos = [0.0; 3];
-                    for i in 0..3 {
-                        pos[i] = coordinate(at[i], own[i]).ok_or("Invalid coordinates")?;
-                    }
-                    (who, pos)
-                }
-                _ => return Err("Usage: /tp <player> [<player>|<x> <y> <z>]".to_owned()),
-            };
-            for &target in &who {
-                self.teleport(target, destination);
-            }
-            Ok(format!("Teleported {}", self.names_of(&who)))
-        })();
-        Some(reply.unwrap_or_else(|e| e))
-    }
-
-    /// `/clear [players] [item] [count]`: takes items from inventories; a count of 0 only
-    /// counts them.
-    fn clear_command(&mut self, id: i32, args: &[&str]) -> String {
-        let (who, rest) = match args.split_first() {
-            Some((&who, rest)) => (who, rest),
-            None => ("@s", args),
-        };
-        let ids = match self.targets(id, who) {
-            Ok(ids) => ids,
-            Err(e) => return e,
-        };
-        let item = match rest.first() {
-            Some(name) => {
-                let full = if name.contains(':') {
-                    (*name).to_owned()
-                } else {
-                    format!("minecraft:{name}")
-                };
-                match ItemInfo::id_of(&full) {
-                    Some(item) => Some(item),
-                    None => return format!("Unknown item: {full}"),
-                }
-            }
-            None => None,
-        };
-        let limit = rest.get(1).and_then(|c| c.parse::<i32>().ok());
-        let mut total = 0;
-        for &target in &ids {
-            let p = self.players.get_mut(&target).expect("target exists");
-            let mut left = limit.unwrap_or(i32::MAX);
-            for slot in 0..p.inventory.slots.len() {
-                let stack = p.inventory.slots[slot];
-                if stack.is_empty() || item.is_some_and(|i| i != stack.item) {
-                    continue;
-                }
-                let take = if limit == Some(0) {
-                    stack.count
-                } else {
-                    stack.count.min(left)
-                };
-                total += take;
-                if limit != Some(0) {
-                    left -= take;
-                    p.inventory.slots[slot] = stack.with_count(stack.count - take);
-                }
-            }
-            if limit != Some(0) {
-                let content = p.inventory.content_packet();
-                self.send(target, content);
-            }
-        }
-        match (total, limit) {
-            (0, _) => "No items were found".to_owned(),
-            (n, Some(0)) => format!("Found {n} matching items"),
-            (n, _) => format!("Removed {n} items from {}", self.names_of(&ids)),
-        }
-    }
-
     /// `/setblock <x> <y> <z> <block> [destroy|keep|replace]`.
-    fn setblock_command(&mut self, id: i32, args: &[&str]) -> String {
+    fn setblock_command(&mut self, src: &Source, args: &[&str]) -> String {
         const USAGE: &str = "Usage: /setblock <x> <y> <z> <block> [destroy|keep|replace]";
-        let (Some(pos), Some(spec)) = (self.block_pos(id, args), args.get(3)) else {
+        let (Some(pos), Some(spec)) = (args.get(..3).and_then(|w| src.block(w)), args.get(3))
+        else {
             return USAGE.to_owned();
         };
         let state = match parse_block(spec) {
@@ -540,11 +166,11 @@ impl World {
     }
 
     /// `/fill <x1> <y1> <z1> <x2> <y2> <z2> <block> [replace|destroy|keep|hollow|outline]`.
-    fn fill_command(&mut self, id: i32, args: &[&str]) -> String {
+    fn fill_command(&mut self, src: &Source, args: &[&str]) -> String {
         const USAGE: &str = "Usage: /fill <x1> <y1> <z1> <x2> <y2> <z2> <block> [replace|destroy|keep|hollow|outline]";
         let (Some(a), Some(b), Some(spec)) = (
-            self.block_pos(id, args.get(..3).unwrap_or(&[])),
-            self.block_pos(id, args.get(3..6).unwrap_or(&[])),
+            args.get(..3).and_then(|w| src.block(w)),
+            args.get(3..6).and_then(|w| src.block(w)),
             args.get(6),
         ) else {
             return USAGE.to_owned();
@@ -627,13 +253,13 @@ impl World {
 
     /// `/clone <begin> <end> <destination> [replace|masked] [normal|force|move]`: copies a
     /// box of blocks, with what chests, signs and other block entities hold.
-    fn clone_command(&mut self, id: i32, args: &[&str]) -> String {
+    fn clone_command(&mut self, src: &Source, args: &[&str]) -> String {
         const USAGE: &str =
             "Usage: /clone <x1 y1 z1> <x2 y2 z2> <x y z> [replace|masked] [normal|force|move]";
         let (Some(a), Some(b), Some(to)) = (
-            self.block_pos(id, args.get(..3).unwrap_or(&[])),
-            self.block_pos(id, args.get(3..6).unwrap_or(&[])),
-            self.block_pos(id, args.get(6..9).unwrap_or(&[])),
+            args.get(..3).and_then(|w| src.block(w)),
+            args.get(3..6).and_then(|w| src.block(w)),
+            args.get(6..9).and_then(|w| src.block(w)),
         ) else {
             return USAGE.to_owned();
         };
@@ -728,70 +354,6 @@ impl World {
             format!("{changed} blocks were cloned")
         }
     }
-
-    /// `/enchant [player] <enchantment> [level]`: on the item in the main hand.
-    fn enchant_command(&mut self, id: i32, args: &[&str]) -> String {
-        const USAGE: &str = "Usage: /enchant <player> <enchantment> [level]";
-        let (who, rest) = match args {
-            [first, rest @ ..] if !rest.is_empty() && self.targets(id, first).is_ok() => {
-                (*first, rest)
-            }
-            _ => ("@s", args),
-        };
-        let Some(&wanted) = rest.first() else {
-            return USAGE.to_owned();
-        };
-        let full = if wanted.contains(':') {
-            wanted.to_owned()
-        } else {
-            format!("minecraft:{wanted}")
-        };
-        let Some(enchantment) = SyncedRegistry::get("minecraft:enchantment")
-            .and_then(|r| r.id_of(&full))
-            .and_then(definition)
-        else {
-            return format!("Unknown enchantment: {full}");
-        };
-        let level = rest.get(1).and_then(|l| l.parse::<u32>().ok()).unwrap_or(1);
-        if level == 0 || level > enchantment.max_level {
-            return format!(
-                "{} does not support level {level} (maximum {})",
-                full, enchantment.max_level
-            );
-        }
-        let ids = match self.targets(id, who) {
-            Ok(ids) => ids,
-            Err(e) => return e,
-        };
-        let mut done = 0;
-        for &target in &ids {
-            let p = self.players.get_mut(&target).expect("target exists");
-            let slot = p.hand_slot(0);
-            let mut stack = p.inventory.slots[slot];
-            if stack.is_empty() {
-                continue;
-            }
-            if !enchantment.supports(stack.item)
-                || stack
-                    .enchants
-                    .iter()
-                    .any(|(other, _)| other != enchantment.id && !enchantment.compatible(other))
-            {
-                continue;
-            }
-            stack.enchants.set(enchantment.id, level);
-            p.inventory.slots[slot] = stack;
-            let update = p.inventory.set_slot_packet(slot);
-            self.send(target, update);
-            done += 1;
-        }
-        match done {
-            0 => "Nothing changed. The target either has no item in their main hand or the \
-                  enchantment cannot be applied"
-                .to_owned(),
-            n => format!("Applied enchantment {full} {level} to {n} target(s)"),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -834,9 +396,16 @@ mod tests {
     }
 
     fn run(w: &mut World, id: i32, line: &str) -> String {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        w.extra_command(id, &words)
-            .unwrap_or_else(|| "(not mine)".to_owned())
+        let words = super::super::selectors::split_words(line);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let src = w.source_of(id).unwrap();
+        w.run_line(&src, &words)
+    }
+
+    fn pick(w: &mut World, id: i32, word: &str) -> Result<Vec<i32>, String> {
+        let src = w.source_of(id).unwrap();
+        let selector = super::super::selectors::Selector::parse(word)?;
+        w.choose(&src, &selector).map(|c| c.here)
     }
 
     #[test]
@@ -844,14 +413,14 @@ mod tests {
         let mut w = world();
         let a = join(&mut w, "Alice", [0.5, -60.0, 0.5]);
         let b = join(&mut w, "Bob", [10.5, -60.0, 0.5]);
-        assert_eq!(w.targets(a, "@s"), Ok(vec![a]));
-        assert_eq!(w.targets(a, "bob"), Ok(vec![b]));
-        assert_eq!(w.targets(a, "@p"), Ok(vec![a]));
-        assert_eq!(w.targets(b, "@p"), Ok(vec![b]));
-        let all = w.targets(a, "@a").unwrap();
+        assert_eq!(pick(&mut w, a, "@s"), Ok(vec![a]));
+        assert_eq!(pick(&mut w, a, "bob"), Ok(vec![b]));
+        assert_eq!(pick(&mut w, a, "@p"), Ok(vec![a]));
+        assert_eq!(pick(&mut w, b, "@p"), Ok(vec![b]));
+        let all = pick(&mut w, a, "@a").unwrap();
         assert_eq!(all.len(), 2);
-        assert!(w.targets(a, "Nobody").is_err());
-        assert!(w.targets(a, "@e").unwrap_err().contains("Unsupported"));
+        assert!(pick(&mut w, a, "Nobody").is_err());
+        assert!(pick(&mut w, a, "@x").is_err());
     }
 
     #[test]
@@ -871,8 +440,9 @@ mod tests {
                 .sum()
         };
         assert_eq!(count(&w, b), 5);
-        // The older forms are left to the old code.
-        assert_eq!(run(&mut w, a, "give diamond 5"), "(not mine)");
+        // Without a name it is for oneself.
+        assert!(run(&mut w, a, "give diamond 5").contains("to Alice"));
+        assert_eq!(count(&w, a), 5);
         // Counting and clearing.
         assert!(run(&mut w, a, "clear Bob diamond 0").contains("Found 5"));
         assert_eq!(count(&w, b), 5);
@@ -884,7 +454,7 @@ mod tests {
         // Teleporting a player to another.
         run(&mut w, a, "tp Bob Alice");
         assert!((w.players[&b].pos[0] - 0.5).abs() < 1e-9);
-        assert_eq!(run(&mut w, a, "tp 1 2 3"), "(not mine)");
+        assert!(run(&mut w, a, "tp 1 2 3").contains("1.5, 2.0, 3.5"));
         // Killing.
         assert!(run(&mut w, a, "kill Bob").contains("Killed Bob"));
         assert!(!w.players[&b].alive);
@@ -996,7 +566,8 @@ mod spawnpoint_tests {
         };
         w.players
             .insert(1, Player::new(profile, tx, [0.5, -60.0, 0.5]));
-        let said = w.spawnpoint_command(1, &["Homer", "10", "-60", "12"]);
+        let src = w.source_of(1).unwrap();
+        let said = w.run_line(&src, &["spawnpoint", "Homer", "10", "-60", "12"]);
         assert!(said.contains("10, -60, 12"), "{said}");
         let at = w.respawn_spot(1, true).unwrap().pos;
         assert_eq!(at, [10.5, -60.0, 12.5]);
@@ -1045,15 +616,21 @@ mod clone_tests {
             w.set_block(BlockPos::new(x, -55, 0), block::STONE);
         }
         w.set_block(BlockPos::new(1, -55, 1), block::GOLD_BLOCK);
-        let said = w.clone_command(1, &["0", "-55", "0", "2", "-55", "1", "5", "-55", "5"]);
+        let said = w.clone_command(
+            &w.source_of(1).unwrap(),
+            &["0", "-55", "0", "2", "-55", "1", "5", "-55", "5"],
+        );
         assert_eq!(said, "6 blocks were cloned");
         assert_eq!(w.block(BlockPos::new(6, -55, 6)), block::GOLD_BLOCK);
         assert_eq!(w.block(BlockPos::new(5, -55, 5)), block::STONE);
-        let overlap = w.clone_command(1, &["0", "-55", "0", "2", "-55", "1", "1", "-55", "0"]);
+        let overlap = w.clone_command(
+            &w.source_of(1).unwrap(),
+            &["0", "-55", "0", "2", "-55", "1", "1", "-55", "0"],
+        );
         assert!(overlap.contains("overlap"), "{overlap}");
         // Move leaves air behind.
         w.clone_command(
-            1,
+            &w.source_of(1).unwrap(),
             &[
                 "0", "-55", "0", "2", "-55", "1", "0", "-55", "8", "masked", "move",
             ],
@@ -1067,7 +644,7 @@ mod clone_tests {
         let diamond = ItemInfo::id_of("minecraft:diamond").unwrap();
         w.block_entities.get_mut(&chest).unwrap().items_mut()[0] = Stack::new(diamond, 5);
         w.clone_command(
-            1,
+            &w.source_of(1).unwrap(),
             &[
                 "3", "-55", "3", "3", "-55", "3", "3", "-55", "12", "replace", "move",
             ],

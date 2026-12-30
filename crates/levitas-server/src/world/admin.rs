@@ -1,6 +1,7 @@
 //! Running the server: operators, the whitelist, bans, kicks, `/list` and `/say`, from
 //! the game (operators only) or the server console, which may do anything.
 
+use super::orders::Source;
 use super::*;
 use crate::access::{self, List};
 
@@ -42,19 +43,19 @@ impl World {
 
     /// A line typed into the server console.
     pub(super) fn console(&mut self, line: &str) {
-        let line = line.trim().trim_start_matches('/');
-        if line.is_empty() {
+        let words = super::selectors::split_words(line);
+        if words.is_empty() {
             return;
         }
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let reply = self
-            .admin_command(&words, "Server")
-            .unwrap_or_else(|| format!("Unknown console command: {line}. Try op, deop, whitelist, ban, pardon, kick, list, say, gamerule, difficulty, stop."));
-        info!("{reply}");
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let mut src = Source::console();
+        src.pos = self.spawn;
+        let reply = self.run_line(&src, &words);
+        self.tell(&src.reply, &reply);
     }
 
-    /// Runs an administration command; `None` if `words` is not one. `by` is who ran it.
-    pub(super) fn admin_command(&mut self, words: &[&str], by: &str) -> Option<String> {
+    /// Runs an administration command; `None` if `words` is not one. `src` is who ran it.
+    pub(super) fn admin_command(&mut self, words: &[&str], src: &Source) -> Option<String> {
         let reply = match words {
             ["op", name] => {
                 let uuid = self.uuid_of(name);
@@ -137,14 +138,29 @@ impl World {
                 self.kick_everywhere(name, &reason);
                 format!("Kicked {name}: {reason}")
             }
-            ["list"] => {
+            ["list"] | ["list", "uuids"] => {
                 let names: Vec<String> = self
-                    .players
-                    .values()
-                    .map(|p| p.profile.name.clone())
+                    .tab
+                    .present()
+                    .into_iter()
+                    .map(|p| match words.len() {
+                        1 => p.name,
+                        _ => {
+                            let u = p.uuid;
+                            format!(
+                                "{} ({:08x}-{:04x}-{:04x}-{:04x}-{:012x})",
+                                p.name,
+                                u >> 96,
+                                (u >> 80) & 0xFFFF,
+                                (u >> 64) & 0xFFFF,
+                                (u >> 48) & 0xFFFF,
+                                u & 0xFFFF_FFFF_FFFF
+                            )
+                        }
+                    })
                     .collect();
                 format!(
-                    "There are {} of a max of {} players online here: {}",
+                    "There are {} of a max of {} players online: {}",
                     names.len(),
                     crate::config::get().max_players,
                     names.join(", ")
@@ -177,7 +193,7 @@ impl World {
                 None => "Usage: /difficulty <peaceful|easy|normal|hard>".to_owned(),
             },
             ["say", message @ ..] if !message.is_empty() => {
-                let line = format!("[{by}] {}", message.join(" "));
+                let line = format!("[{}] {}", src.name, message.join(" "));
                 self.announce(system_chat(&line));
                 line
             }
@@ -207,17 +223,24 @@ impl World {
                 for id in ids {
                     self.send(id, entity_event(id, event));
                 }
+                // The event names each client's own entity.
+                for p in self.tab.present() {
+                    if !self.players.contains_key(&p.id) {
+                        self.direct_elsewhere(&p.name, entity_event(p.id, event));
+                    }
+                }
             }
             _ => {}
         }
     }
 
-    /// A player's UUID if they are online here, else 0 (they are matched by name).
+    /// A player's UUID if they are online, else 0 (they are matched by name).
     fn uuid_of(&self, name: &str) -> u128 {
-        self.players
-            .values()
-            .find(|p| p.profile.name.eq_ignore_ascii_case(name))
-            .map_or(0, |p| p.profile.uuid)
+        self.tab
+            .present()
+            .into_iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .map_or(0, |p| p.uuid)
     }
 
     fn set_op(&mut self, name: &str, op: bool) {
@@ -259,6 +282,13 @@ impl World {
         for id in ids {
             self.send(id, Writer::packet(clientbound::DISCONNECT).text(reason));
             if let Some(p) = self.players.get_mut(&id) {
+                p.kicked = true;
+            }
+        }
+        // Those about to appear here leave as soon as they do.
+        for p in self.crossing.waiting_players() {
+            if p.profile.name.eq_ignore_ascii_case(name) {
+                p.deliver(&frame(Writer::packet(clientbound::DISCONNECT).text(reason)));
                 p.kicked = true;
             }
         }

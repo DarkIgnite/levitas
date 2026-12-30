@@ -5,161 +5,93 @@
 
 use levitas_registry::command_argument;
 
+use super::dimension::Dimension;
+use super::orders::Source;
 use super::*;
 
-const HELP: &str = "Commands: /gamemode <survival|creative> [player], /give [player] <item> [count],                     /clear [player] [item] [count], /kill [player], /time <set|add|query> ...,                     /tp [player] <x y z|player>, /msg <player> <text>, /me <text>, /setblock, /fill,                     /enchant, /effect <give|clear> ..., /weather <clear|rain|thunder> [seconds],                     /summon <mob>, /xp <add|query> ..., /setworldspawn, /seed, /save-all";
+const HELP: &str = "Commands: /advancement, /clear, /clone, /difficulty, /effect, /enchant, \
+                    /execute, /fill, /gamemode, /gamerule, /give, /help, /kick, /kill, /list, \
+                    /me, /msg, /playsound, /save-all, /say, /seed, /setblock, /setworldspawn, \
+                    /spawnpoint, /summon, /tellraw, /time, /title, /tp, /weather, /worldborder, /xp";
 
 impl World {
+    /// A command a player typed.
     pub(super) fn command(&mut self, id: i32, command: &str) {
-        let words: Vec<&str> = command.split_whitespace().collect();
-        let Some(p) = self.players.get(&id) else {
+        let words = super::selectors::split_words(command);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let Some(src) = self.source_of(id) else {
             return;
         };
-        let (op, name) = (p.op, p.profile.name.clone());
         let first = words.first().copied().unwrap_or("");
-        if !op && !admin::EVERYONE.contains(&first) {
+        if !self.players[&id].op && !admin::EVERYONE.contains(&first) {
             self.send(
                 id,
                 system_chat("You do not have permission to use this command (ask an operator)"),
             );
             return;
         }
-        if let Some(reply) = self.admin_command(&words, &name) {
-            info!("{name} ran /{command}: {reply}");
-            self.send(id, system_chat(&reply));
-            return;
+        let reply = self.run_line(&src, &words);
+        info!("{} ran /{command}: {reply}", src.name);
+        self.tell(&src.reply, &reply);
+    }
+
+    /// Runs a command for a source in this dimension. Returns what to tell them, if that
+    /// is known by now: other dimensions may have to answer first.
+    pub(super) fn run_line(&mut self, src: &Source, words: &[&str]) -> String {
+        // The console may write the slash, and `/execute ... run` too.
+        let first = words.first().map_or("", |w| w.trim_start_matches('/'));
+        let mut words = words.to_vec();
+        if let Some(w) = words.first_mut() {
+            *w = first;
         }
-        if let Some(reply) = self.extra_command(id, &words) {
-            if !reply.is_empty() {
-                info!("{name} ran /{command}: {reply}");
-                self.send(id, system_chat(&reply));
-            }
-            return;
+        if let Some(reply) = self.admin_command(&words, src) {
+            return reply;
         }
-        let mut args = command.split_whitespace();
-        let reply = match args.next() {
-            Some("gamemode" | "gm") => match args.next() {
-                Some("survival" | "s" | "0") => self.set_game_mode(id, GAME_MODE_SURVIVAL),
-                Some("creative" | "c" | "1") => self.set_game_mode(id, GAME_MODE_CREATIVE),
-                _ => "Usage: /gamemode <survival|creative>".to_owned(),
-            },
-            Some("give") => match args.next() {
-                Some(item) => {
-                    let count = args.next().and_then(|c| c.parse().ok()).unwrap_or(1);
-                    self.give(id, item, count)
-                }
-                None => "Usage: /give <item> [count]".to_owned(),
-            },
-            Some("kill") => {
-                self.damage(id, f32::MAX, survival::Damage::Kill);
-                return;
+        if let Some(reply) = self.order_command(src, &words) {
+            return reply;
+        }
+        if let Some(reply) = self.extra_command(src, &words) {
+            return reply;
+        }
+        let args = &words[words.len().min(1)..];
+        match first {
+            "time" => self.time_command(args.first().copied(), args.get(1).copied()),
+            // There is one weather, the overworld's.
+            "weather" if self.dimension != Dimension::Overworld => {
+                let mut src = src.clone();
+                src.dimension = Dimension::Overworld;
+                self.relay(src, &words, None)
             }
-            Some("time") => self.time_command(args.next(), args.next()),
-            Some("weather") => match args.next() {
-                Some(kind) => {
-                    let ticks = args
-                        .next()
+            "weather" => match args {
+                [kind, rest @ ..] => {
+                    let ticks = rest
+                        .first()
                         .and_then(|s| s.parse::<i32>().ok())
-                        .map(|s| s * 20);
+                        .map(|s| s.saturating_mul(20));
                     if self.set_weather(kind, ticks) {
                         format!("Set the weather to {kind}")
                     } else {
                         "Usage: /weather <clear|rain|thunder> [seconds]".to_owned()
                     }
                 }
-                None => "Usage: /weather <clear|rain|thunder> [seconds]".to_owned(),
+                [] => "Usage: /weather <clear|rain|thunder> [seconds]".to_owned(),
             },
-            Some("summon") => match args.next() {
-                Some(mob) => self.summon(id, mob),
-                None => format!("Usage: /summon <{}>", mobs::summonable().join("|")),
-            },
-            Some("effect") => {
-                let rest: Vec<&str> = args.collect();
-                self.effect_command(id, &rest)
-            }
-            Some("tp" | "teleport") => {
-                let rest: Vec<&str> = args.collect();
-                self.tp_command(id, self.dimension, &rest)
-            }
-            Some("execute") => {
-                let rest: Vec<&str> = args.collect();
-                match rest.as_slice() {
-                    ["in", dimension, "run", "tp" | "teleport", coords @ ..] => {
-                        match super::dimension::Dimension::from_name(dimension) {
-                            Some(d) => self.tp_command(id, d, coords),
-                            None => format!("Unknown dimension: {dimension}"),
-                        }
+            "summon" => match args {
+                [mob, at @ ..] => {
+                    let pos = match at {
+                        [] => Some(src.pos),
+                        at => src.coordinates(at),
+                    };
+                    match pos {
+                        Some(pos) => self.summon(pos, mob),
+                        None => "Usage: /summon <mob> [x y z]".to_owned(),
                     }
-                    _ => "Only /execute in <dimension> run tp <x> <y> <z> works so far".to_owned(),
                 }
-            }
-            Some("xp" | "experience") => self.xp_command(id, args.next(), args.next(), args.next()),
-            Some("help") => HELP.to_owned(),
-            _ => format!("Unknown command: /{command}. {HELP}"),
-        };
-        self.send(id, system_chat(&reply));
-    }
-
-    /// `/tp <x> <y> <z>`, with `~` for the player's own coordinates, into `dimension`.
-    fn tp_command(
-        &mut self,
-        id: i32,
-        dimension: super::dimension::Dimension,
-        coords: &[&str],
-    ) -> String {
-        const USAGE: &str = "Usage: /tp <x> <y> <z>";
-        let Some(p) = self.players.get(&id) else {
-            return String::new();
-        };
-        let [x, y, z] = coords else {
-            return USAGE.to_owned();
-        };
-        let mut pos = [0.0; 3];
-        for (i, s) in [x, y, z].into_iter().enumerate() {
-            let value = match s.strip_prefix('~') {
-                Some("") => Some(p.pos[i]),
-                Some(offset) => offset.parse::<f64>().ok().map(|o| p.pos[i] + o),
-                None => s.parse::<f64>().ok(),
-            };
-            let Some(value) = value else {
-                return USAGE.to_owned();
-            };
-            pos[i] = value;
-        }
-        if dimension != self.dimension {
-            let name = dimension.name();
-            return if self.travel(id, dimension, pos) {
-                format!("Teleported to {name}")
-            } else {
-                format!("Cannot reach {name}")
-            };
-        }
-        self.teleport(id, pos);
-        format!("Teleported to {:.1}, {:.1}, {:.1}", pos[0], pos[1], pos[2])
-    }
-
-    fn xp_command(
-        &mut self,
-        id: i32,
-        action: Option<&str>,
-        amount: Option<&str>,
-        unit: Option<&str>,
-    ) -> String {
-        const USAGE: &str = "Usage: /xp add <amount> [points|levels] or /xp query";
-        match (action, amount.and_then(|a| a.parse::<i32>().ok())) {
-            (Some("add"), Some(n)) if unit == Some("levels") => {
-                self.give_levels(id, n);
-                format!("Gave {n} experience levels")
-            }
-            (Some("add"), Some(n)) if n >= 0 => {
-                self.give_xp(id, n);
-                format!("Gave {n} experience points")
-            }
-            (Some("query"), _) => {
-                let p = &self.players[&id];
-                format!("You are level {} with {} points", p.xp_level, p.xp_points)
-            }
-            _ => USAGE.to_owned(),
+                [] => format!("Usage: /summon <{}>", mobs::summonable().join("|")),
+            },
+            "execute" => self.execute_command(src, args),
+            "help" => HELP.to_owned(),
+            _ => format!("Unknown command: /{}. {HELP}", words.join(" ")),
         }
     }
 
@@ -173,6 +105,9 @@ impl World {
             "midnight" => Some(18_000),
             other => other.parse::<i64>().ok(),
         };
+        if self.dimension == Dimension::Nether {
+            return format!("{} has no clock", self.dimension.name());
+        }
         match (action, value.and_then(named)) {
             (Some("set"), Some(time)) => {
                 // Like vanilla, setting the time keeps the day count.
@@ -191,15 +126,17 @@ impl World {
             _ => return USAGE.to_owned(),
         }
         self.broadcast(self.time_packet(), None);
+        self.share_time();
         format!(
             "Set the time to {}",
             self.day_time.rem_euclid(time::DAY_TICKS)
         )
     }
 
-    pub(super) fn set_game_mode(&mut self, id: i32, mode: u8) -> String {
+    /// Changes a player's game mode, which every client is told.
+    pub(super) fn set_game_mode(&mut self, id: i32, mode: u8) {
         let Some(p) = self.players.get_mut(&id) else {
-            return String::new();
+            return;
         };
         p.mode = mode;
         p.fall_distance = 0.0;
@@ -218,36 +155,6 @@ impl World {
                 .uuid(uuid)
                 .varint(i32::from(mode)),
         );
-        let name = if mode == GAME_MODE_CREATIVE {
-            "Creative"
-        } else {
-            "Survival"
-        };
-        format!("Set own game mode to {name} Mode")
-    }
-
-    pub(super) fn give(&mut self, id: i32, item: &str, count: i32) -> String {
-        let name = if item.contains(':') {
-            item.to_owned()
-        } else {
-            format!("minecraft:{item}")
-        };
-        let Some(item_id) = ItemInfo::id_of(&name).filter(|&i| i != 0) else {
-            return format!("Unknown item: {name}");
-        };
-        let Some(p) = self.players.get_mut(&id) else {
-            return String::new();
-        };
-        let count = count.clamp(1, 64 * 36);
-        let (changed, left) = p.inventory.add(Stack::new(item_id, count));
-        let updates: Vec<Writer> = changed
-            .into_iter()
-            .map(|slot| p.inventory.set_slot_packet(slot))
-            .collect();
-        for update in updates {
-            self.send(id, update);
-        }
-        format!("Gave {} [{name}]", count - left)
     }
 }
 
@@ -265,6 +172,10 @@ struct TreeNode {
     children: Vec<usize>,
     redirect: Option<usize>,
 }
+
+/// Entity arguments: only one, or only players.
+const SINGLE: u8 = 1;
+const PLAYERS: u8 = 2;
 
 /// Builds a command tree, nodes listed parents first.
 #[derive(Default)]
@@ -359,7 +270,7 @@ pub(super) fn command_tree(op: bool) -> Writer {
     t.literal(root, "list", true);
     for name in ["msg", "tell", "w"] {
         let node = t.literal(root, name, false);
-        let target = t.argument(node, "targets", command_argument::GAME_PROFILE, Vec::new());
+        let target = t.argument(node, "targets", command_argument::ENTITY, vec![PLAYERS]);
         t.argument(target, "message", command_argument::MESSAGE, Vec::new());
     }
     let me = t.literal(root, "me", false);
@@ -368,12 +279,10 @@ pub(super) fn command_tree(op: bool) -> Writer {
         return t.packet();
     }
     let player = |t: &mut Tree, parent: usize| {
-        t.argument(
-            parent,
-            "targets",
-            command_argument::GAME_PROFILE,
-            Vec::new(),
-        )
+        t.argument(parent, "targets", command_argument::ENTITY, vec![PLAYERS])
+    };
+    let entities = |t: &mut Tree, parent: usize| {
+        t.argument(parent, "targets", command_argument::ENTITY, vec![0])
     };
 
     // Running the server.
@@ -413,7 +322,7 @@ pub(super) fn command_tree(op: bool) -> Writer {
     t.argument(item, "count", integer, at_least(1));
 
     let kill = t.literal(root, "kill", true);
-    player(&mut t, kill);
+    entities(&mut t, kill);
     let clear = t.literal(root, "clear", true);
     let who = player(&mut t, clear);
     let item = t.argument(who, "item", command_argument::ITEM_STACK, Vec::new());
@@ -504,7 +413,28 @@ pub(super) fn command_tree(op: bool) -> Writer {
         for unit in ["points", "levels"] {
             t.literal(amount, unit, true);
         }
-        t.literal(xp, "query", true);
+        for what in ["add", "set"] {
+            let node = if what == "add" {
+                add
+            } else {
+                t.literal(xp, what, false)
+            };
+            let who = player(&mut t, node);
+            let amount = t.argument(who, "amount", integer, at_least(0));
+            for unit in ["points", "levels"] {
+                t.literal(amount, unit, true);
+            }
+        }
+        let query = t.literal(xp, "query", true);
+        let who = t.argument(
+            query,
+            "target",
+            command_argument::ENTITY,
+            vec![SINGLE | PLAYERS],
+        );
+        for unit in ["points", "levels"] {
+            t.literal(who, unit, true);
+        }
     }
 
     let effect = t.literal(root, "effect", false);
@@ -517,21 +447,50 @@ pub(super) fn command_tree(op: bool) -> Writer {
     let seconds = t.argument(which, "seconds", integer, at_least(1));
     t.literal(which, "infinite", true);
     t.argument(seconds, "amplifier", integer, at_least(0));
+    let who = player(&mut t, give);
+    let which = t.argument(who, "effect", command_argument::RESOURCE, registry.clone());
+    let seconds = t.argument(which, "seconds", integer, at_least(1));
+    let infinite = t.literal(which, "infinite", true);
+    t.argument(infinite, "amplifier", integer, at_least(0));
+    t.argument(seconds, "amplifier", integer, at_least(0));
     let clear = t.literal(effect, "clear", true);
-    t.argument(clear, "effect", command_argument::RESOURCE, registry);
+    t.argument(
+        clear,
+        "effect",
+        command_argument::RESOURCE,
+        registry.clone(),
+    );
+    let who = player(&mut t, clear);
+    t.argument(who, "effect", command_argument::RESOURCE, registry);
 
     for name in ["tp", "teleport"] {
         let tp = t.literal(root, name, false);
         t.argument(tp, "location", command_argument::VEC3, Vec::new());
-        let who = player(&mut t, tp);
-        t.argument(who, "destination", command_argument::VEC3, Vec::new());
-        player(&mut t, who);
+        t.argument(tp, "destination", command_argument::ENTITY, vec![SINGLE]);
+        let who = entities(&mut t, tp);
+        t.argument(who, "destination", command_argument::ENTITY, vec![SINGLE]);
+        let at = t.argument(who, "location", command_argument::VEC3, Vec::new());
+        t.argument(at, "rotation", command_argument::ROTATION, Vec::new());
+        let facing = t.literal(at, "facing", false);
+        t.argument(facing, "facingLocation", command_argument::VEC3, Vec::new());
+        let entity = t.literal(facing, "entity", false);
+        t.argument(
+            entity,
+            "facingEntity",
+            command_argument::ENTITY,
+            vec![SINGLE],
+        );
     }
-    let execute = t.literal(root, "execute", false);
-    let within = t.literal(execute, "in", false);
-    let dimension = t.argument(within, "dimension", command_argument::DIMENSION, Vec::new());
-    let run = t.literal(dimension, "run", false);
-    t.nodes[run].redirect = Some(root);
+    let advancement = t.literal(root, "advancement", false);
+    for what in ["grant", "revoke"] {
+        let node = t.literal(advancement, what, false);
+        let who = player(&mut t, node);
+        t.literal(who, "everything", true);
+        let only = t.literal(who, "only", false);
+        let name = command_argument::RESOURCE_LOCATION;
+        t.argument(only, "advancement", name, Vec::new());
+    }
+    execute_tree(&mut t, root);
 
     let gamerule = t.literal(root, "gamerule", false);
     for rule in crate::rules::names() {
@@ -549,4 +508,73 @@ pub(super) fn command_tree(op: bool) -> Writer {
         t.argument(node, "duration", integer, at_least(0));
     }
     t.packet()
+}
+
+/// The syntax of `/execute`: every part leads back to its start, until `run` leads to
+/// any command.
+fn execute_tree(t: &mut Tree, root: usize) {
+    let execute = t.literal(root, "execute", false);
+    let run = t.literal(execute, "run", false);
+    t.nodes[run].redirect = Some(root);
+    // Adds an argument with which the command goes on.
+    let last = |t: &mut Tree, parent: usize, name: &'static str, parser: i32, props: Vec<u8>| {
+        let node = t.argument(parent, name, parser, props);
+        t.nodes[node].executable = false;
+        t.nodes[node].redirect = Some(execute);
+        node
+    };
+    let within = t.literal(execute, "in", false);
+    last(
+        t,
+        within,
+        "dimension",
+        command_argument::DIMENSION,
+        Vec::new(),
+    );
+    for name in ["as", "at"] {
+        let node = t.literal(execute, name, false);
+        last(t, node, "targets", command_argument::ENTITY, vec![0]);
+    }
+    let positioned = t.literal(execute, "positioned", false);
+    last(t, positioned, "pos", command_argument::VEC3, Vec::new());
+    let rotated = t.literal(execute, "rotated", false);
+    last(t, rotated, "rot", command_argument::ROTATION, Vec::new());
+    for node in [positioned, rotated] {
+        let of = t.literal(node, "as", false);
+        last(t, of, "targets", command_argument::ENTITY, vec![0]);
+    }
+    let facing = t.literal(execute, "facing", false);
+    last(t, facing, "pos", command_argument::VEC3, Vec::new());
+    let entity = t.literal(facing, "entity", false);
+    let who = t.argument(entity, "targets", command_argument::ENTITY, vec![0]);
+    for anchor in ["eyes", "feet"] {
+        let node = t.literal(who, anchor, false);
+        t.nodes[node].redirect = Some(execute);
+    }
+    let align = t.literal(execute, "align", false);
+    last(t, align, "axes", command_argument::SWIZZLE, Vec::new());
+    for name in ["if", "unless"] {
+        let test = t.literal(execute, name, false);
+        let entity = t.literal(test, "entity", false);
+        last(t, entity, "entities", command_argument::ENTITY, vec![0]);
+        let dimension = t.literal(test, "dimension", false);
+        last(
+            t,
+            dimension,
+            "dimension",
+            command_argument::DIMENSION,
+            Vec::new(),
+        );
+        let loaded = t.literal(test, "loaded", false);
+        last(t, loaded, "pos", command_argument::BLOCK_POS, Vec::new());
+        let block = t.literal(test, "block", false);
+        let at = t.argument(block, "pos", command_argument::BLOCK_POS, Vec::new());
+        last(
+            t,
+            at,
+            "block",
+            command_argument::BLOCK_PREDICATE,
+            Vec::new(),
+        );
+    }
 }

@@ -1632,6 +1632,8 @@ async fn joining_players_get_the_command_tree() {
                     r.string(32767).unwrap(); // the registry
                 } else if parser == levitas_registry::command_argument::BRIGADIER_STRING {
                     r.varint().unwrap(); // word, quotable or greedy
+                } else if parser == levitas_registry::command_argument::ENTITY {
+                    r.u8().unwrap(); // one only, players only
                 }
                 name
             }

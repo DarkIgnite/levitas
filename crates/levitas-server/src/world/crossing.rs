@@ -41,6 +41,8 @@ const KEPT_TICKS: u64 = 300;
 const STOP_PATIENCE: u64 = 200;
 /// Where the cooldown is saved.
 const COOLDOWN_KEY: &str = "PortalCooldown";
+/// What a player rode when they left the game, in their saved data.
+const ROOT_VEHICLE: &str = "RootVehicle";
 /// How much of an End portal's block is portal. The wiki gives no figure; this is about
 /// how high it looks.
 const END_PORTAL_HEIGHT: f64 = 0.75;
@@ -104,7 +106,18 @@ pub(super) struct Crossings {
     /// Chunks kept loaded, until which tick.
     kept: HashMap<(i32, i32), u64>,
     waiting: Vec<Party>,
+    /// Players whose earlier login has to end first, and since when.
+    logins: Vec<(u64, Login)>,
     stop: Option<Stop>,
+}
+
+/// A player who logs in.
+pub(super) struct Login {
+    pub(super) id: i32,
+    pub(super) profile: Profile,
+    pub(super) out: mpsc::Sender<Frame>,
+    pub(super) route: travel::Route,
+    pub(super) settings: (u8, u8),
 }
 
 /// The world is about to save for the last time.
@@ -161,6 +174,14 @@ impl Crossings {
     /// Whether nobody may leave any more, the server being about to stop.
     pub(super) fn stopping(&self) -> bool {
         self.stop.is_some()
+    }
+
+    /// Whether player `id` waits to appear here.
+    pub(super) fn expects(&self, id: i32) -> bool {
+        self.waiting.iter().any(|party| match party {
+            Party::Player(a) => a.id == id,
+            Party::Entity(t) => t.riders.iter().any(|a| a.id == id),
+        })
     }
 
     /// The players still waiting to appear here.
@@ -227,6 +248,11 @@ impl World {
                 self.receive(party);
             }
         }
+        if !self.crossing.logins.is_empty() {
+            for (since, login) in std::mem::take(&mut self.crossing.logins) {
+                self.try_login(since, login);
+            }
+        }
         if let Some(stop) = &self.crossing.stop {
             if !stop.saved && now >= stop.since + STOP_PATIENCE {
                 warn!("a dimension did not answer; the server stops without waiting for it");
@@ -258,6 +284,94 @@ impl World {
         });
         for touch in leaving {
             self.go_through(touch);
+        }
+    }
+
+    /// A player logs in. If they are already playing, that ends first: they are saved,
+    /// and only then is their data read again, so nothing they carry is doubled.
+    pub(super) fn log_in(&mut self, login: Login) {
+        self.try_login(self.tick, login);
+    }
+
+    fn try_login(&mut self, since: u64, login: Login) {
+        if login.out.is_closed() {
+            return;
+        }
+        if self.crossing.stopping() {
+            let closed = Writer::packet(clientbound::DISCONNECT).text("Server closed");
+            let _ = login.out.try_send(frame(closed));
+            return;
+        }
+        if self.tab.claim(login.profile.uuid) {
+            let Login {
+                id,
+                profile,
+                out,
+                route,
+                settings,
+            } = login;
+            return self.join(id, profile, out, route, settings);
+        }
+        // Again and again, should they be between two dimensions just now.
+        if (self.tick - since).is_multiple_of(20) {
+            let name = login.profile.name.clone();
+            self.kick_everywhere(&name, "You logged in from another location");
+        }
+        self.crossing.logins.push((since, login));
+    }
+
+    /// A player who leaves the game takes what they ride along, unless another player
+    /// sits on it too: it is saved with them.
+    pub(super) fn take_mount_along(&mut self, id: i32) {
+        let Some(mount) = self.players.get(&id).and_then(|p| p.riding) else {
+            return;
+        };
+        if self.players_on(mount).len() != 1 {
+            return;
+        }
+        let dead = self.mobs.get(&mount).is_some_and(|m| !m.alive());
+        // What another mob or player leads stays with them.
+        if dead || self.on_a_lead(mount) {
+            return;
+        }
+        self.get_off(id);
+        let Some((_, entity)) = self.take_saved(mount) else {
+            return;
+        };
+        let mut root = Compound::new();
+        if let Some(uuid) = entity.get("UUID") {
+            root.insert("Attach", uuid.clone());
+        }
+        root.insert("Entity", entity);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.saved_extra.insert(ROOT_VEHICLE, root);
+        }
+    }
+
+    /// The other way round: a player logs in on what they rode.
+    pub(super) fn mount_comes_along(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else {
+            return;
+        };
+        let Some(root) = p.saved_extra.remove(ROOT_VEHICLE) else {
+            return;
+        };
+        let entity = root.as_compound().and_then(|r| r.compound("Entity"));
+        let pos = entity.and_then(|e| triple_of(e, "Pos"));
+        let mount = entity.zip(pos).and_then(|(entity, pos)| {
+            let chunk = cell_of(pos).chunk();
+            self.chunk(chunk.0, chunk.1);
+            self.mob_chunks.insert(chunk);
+            self.unpack(0, Cargo::Saved(entity.clone()), pos, false)
+        });
+        match mount {
+            Some(mount) => self.sit_again(id, mount),
+            // Something Levitas does not know stays as it is.
+            None => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.saved_extra.insert(ROOT_VEHICLE, root);
+                }
+            }
         }
     }
 
@@ -475,7 +589,7 @@ impl World {
     }
 
     /// The players on the mob, boat or minecart `id`, the one steering first.
-    fn players_on(&self, id: i32) -> Vec<i32> {
+    pub(super) fn players_on(&self, id: i32) -> Vec<i32> {
         let mut on: Vec<i32> = self
             .players
             .iter()
