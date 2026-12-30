@@ -633,3 +633,55 @@ fn end_ships_carry_elytra_and_cities_their_shulkers() {
     w.tick_gateways();
     assert_eq!(w.players[&player].pos, [100.5, 50.0, 0.5]);
 }
+
+/// As the server runs it: whole ticks, with the terrain coming from the workers.
+#[tokio::test]
+async fn a_first_visit_ends_beyond_a_gateway() {
+    let new = NewWorld {
+        kind: WorldKind::Flat,
+        seed: Some(1),
+    };
+    let (mut w, mut generated) = World::new_in(temp_dir(), new, Dimension::End);
+    let player = join(&mut w, [100.5, 49.0, 0.5]);
+    w.players.get_mut(&player).unwrap().mode = GAME_MODE_CREATIVE;
+    let start = std::time::Instant::now();
+    let mut run = |w: &mut World, done: &dyn Fn(&World) -> bool, what: &str| {
+        while !done(w) {
+            assert!(start.elapsed().as_secs() < 150, "{what}");
+            while let Ok(area) = generated.try_recv() {
+                w.area_generated(area);
+            }
+            w.tick();
+            if !w.generating.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    };
+    let fights = |w: &World| w.fight.as_ref().is_some_and(|f| f.dragon.is_some());
+    run(&mut w, &fights, "no dragon");
+    assert_eq!(w.crystals.len(), 10);
+    for c in w.crystals.values() {
+        let under = c.pos.map(|v| v.floor() as i32);
+        let under = BlockPos::new(under[0], under[1] - 1, under[2]);
+        assert_eq!(w.loaded_block(under), Some(block::BEDROCK), "{under:?}");
+    }
+    assert!(w.hurt_dragon(1000.0, true, Some(player)));
+    run(&mut w, &|w| !gateways(w).is_empty(), "no gateway");
+    // Everything is saved and let go of but what is near the player.
+    let gate = gateways(&w)[0];
+    let inside = super::block_index::centre(gate);
+    w.teleport(player, [inside[0], f64::from(gate.y), inside[2]]);
+    let away = |w: &World| {
+        let at = w.players[&player].pos;
+        at[0].hypot(at[2]) > 700.0
+    };
+    run(&mut w, &away, "it led nowhere");
+    let at = w.players[&player].pos;
+    let below = BlockPos::new(at[0].floor() as i32, at[1] as i32 - 1, at[2].floor() as i32);
+    assert!(!is_air(w.block(below)));
+    // The arena is let go once nobody is there.
+    for _ in 0..400 {
+        w.tick();
+    }
+    assert!(!w.chunks.contains_key(&(0, 0)));
+}

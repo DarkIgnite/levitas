@@ -183,7 +183,21 @@ impl World {
                 self.broadcast(items::remove_entity(id), None);
                 continue;
             }
-            match self.fly(&mut arrow) {
+            let burning = arrow.flaming;
+            let hit = self.fly(&mut arrow);
+            if arrow.flaming && !burning {
+                // The dragon threw it back alight.
+                self.broadcast(
+                    Writer::packet(clientbound::SET_ENTITY_DATA)
+                        .varint(id)
+                        .u8(0) // flags every entity has
+                        .varint(0) // a byte
+                        .u8(0x01) // on fire
+                        .u8(0xFF),
+                    None,
+                );
+            }
+            match hit {
                 None => {
                     arrow.vel = arrow.vel.map(|v| v * DRAG);
                     arrow.vel[1] -= GRAVITY;
