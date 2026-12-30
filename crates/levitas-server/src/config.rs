@@ -138,7 +138,7 @@ pub fn load(dir: &Path) -> &'static Config {
         if let Err(e) = fs::write(&path, write(&values)) {
             warn!("could not write {}: {e}", path.display());
         } else {
-            info!("wrote {} with default settings", path.display());
+            info!("added missing settings to {}", path.display());
         }
     }
     CONFIG.get_or_init(|| config)

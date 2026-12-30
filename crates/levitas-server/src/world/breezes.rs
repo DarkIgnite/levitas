@@ -1331,16 +1331,19 @@ mod tests {
         let (mut w, alice) = world_with_player();
         let (id, mut mob) = breeze(&mut w, [-40.5, -60.0, -26.5]);
         hurt(&mut w, id, &mut mob, Some(alice));
-        let start = mob.pos;
+        let target = w.players[&alice].pos;
+        let away = |mob: &Mob| (mob.pos[0] - target[0]).hypot(mob.pos[2] - target[2]);
+        let before = away(&mob);
+        // Once near it hops around its target, and may be farther off again at the end.
+        let mut nearest = before;
         let mut jumped = false;
         for _ in 0..200 {
             tick(&mut w, id, &mut mob);
             jumped |= state_of(&mob).jumping();
+            nearest = nearest.min(away(&mob));
         }
         assert!(jumped, "it jumped");
-        let before = (start[2] - w.players[&alice].pos[2]).abs();
-        let after = (mob.pos[2] - w.players[&alice].pos[2]).abs();
-        assert!(after < before - 1.0, "{before} -> {after}");
+        assert!(nearest < before - 1.0, "{before} -> {nearest}");
         assert_eq!(mob.health, 30.0);
     }
 
