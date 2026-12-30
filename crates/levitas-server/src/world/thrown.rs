@@ -41,6 +41,7 @@ impl Thrown {
         self.kind == ThrownKind::EnderPearl
     }
 
+    #[cfg(test)]
     pub(super) fn thrower(&self) -> i32 {
         self.thrower
     }
