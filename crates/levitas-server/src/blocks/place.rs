@@ -39,7 +39,7 @@ impl PlaceContext {
     }
 }
 
-fn replaceable(state: u16) -> bool {
+pub fn replaceable(state: u16) -> bool {
     block_has_tag(state, "minecraft:replaceable")
 }
 

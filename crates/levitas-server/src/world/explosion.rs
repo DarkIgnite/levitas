@@ -67,7 +67,9 @@ impl World {
             // First what is in it falls out, or stays with the item of a shulker box,
             // which always drops.
             self.remove_block_entity(pos);
-            let boxed = block_has_tag(state, "minecraft:shulker_boxes");
+            // As does the dragon egg.
+            let boxed =
+                block_has_tag(state, "minecraft:shulker_boxes") || state == block::DRAGON_EGG;
             if boxed || self.rng.f64() < 1.0 / f64::from(power) {
                 let drops = self.loot.block_drops(&mut LootContext {
                     state,
@@ -144,6 +146,9 @@ impl World {
             self.hurt_mob(id, &mut mob, damage_of(strength), "minecraft:explosion");
             self.mobs.insert(id, mob);
         }
+
+        self.crystals_in_blast(centre, reach);
+        self.dragon_in_blast(centre, reach, damage_of);
 
         // Everyone near sees and hears it; players caught in it are thrown back.
         let particle = levitas_registry::particle::EXPLOSION_EMITTER;

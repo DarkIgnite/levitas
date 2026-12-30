@@ -876,7 +876,10 @@ impl World {
             for i in 1..=steps {
                 let t = i as f64 / steps as f64;
                 let p = [0, 1, 2].map(|k| c.pos[k] + c.vel[k] * t);
-                if self.shoot_knot(p) || self.point_in_block(p) {
+                if self.shoot_crystal(p, c.shooter)
+                    || self.shoot_knot(p)
+                    || self.point_in_block(p)
+                {
                     hit = Some(None);
                     break;
                 }

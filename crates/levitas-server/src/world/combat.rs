@@ -52,7 +52,8 @@ impl World {
             .players
             .get(&attacker)
             .is_some_and(super::player_spears::holds_spear)
-            || self.attack_dragon_or_crystal(attacker, target)
+            || self.attack_dragon(attacker, target)
+            || self.hit_crystal(attacker, target)
             || self.hit_thing(attacker, target)
         {
             return;

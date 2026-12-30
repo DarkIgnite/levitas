@@ -41,6 +41,7 @@ mod copper_golems;
 mod crafter;
 mod creakings;
 mod critters;
+mod crystals;
 mod devices;
 pub mod dimension;
 mod dispensing;
@@ -48,6 +49,7 @@ mod dolphins;
 mod dragon;
 mod effects;
 mod enchanting_table;
+mod end_fight;
 mod end_portal;
 mod equipment;
 mod experience;
@@ -62,6 +64,7 @@ mod fishing;
 mod fluids;
 mod foxes;
 mod frogs;
+mod gateways;
 mod goats;
 mod golems;
 mod grudges;
@@ -859,11 +862,13 @@ struct World {
     /// Item frames and paintings.
     hanging: HashMap<i32, hanging::Hanging>,
     armor_stands: HashMap<i32, armor_stands::ArmorStand>,
+    crystals: HashMap<i32, crystals::Crystal>,
+    gateways: gateways::Gateways,
     /// Detector rails a cart is powering.
     detectors: HashSet<BlockPos>,
     eyes: HashMap<i32, end_portal::EyeOfEnder>,
     /// The End's dragon fight, once started.
-    fight: Option<dragon::Fight>,
+    fight: Option<end_fight::Fight>,
     /// Blocks changed this tick, for redstone to look around.
     redstone_dirty: Vec<BlockPos>,
     /// What redstone keeps track of beside the blocks themselves.
@@ -1006,6 +1011,8 @@ impl World {
             phantom_timer: 1200,
             hanging: HashMap::new(),
             armor_stands: HashMap::new(),
+            crystals: HashMap::new(),
+            gateways: gateways::Gateways::default(),
             detectors: HashSet::new(),
             eyes: HashMap::new(),
             fight: None,
@@ -1473,6 +1480,9 @@ impl World {
         for item in self.items.values_mut() {
             item.viewers.remove(&id);
         }
+        if let Some(fight) = &mut self.fight {
+            fight.viewers_forget(id);
+        }
         for falling in self.falling_blocks.values_mut() {
             falling.viewers.remove(&id);
         }
@@ -1493,7 +1503,7 @@ impl World {
         packets.extend(self.knot_packets());
         packets.extend(self.armor_stand_packets());
         packets.extend(self.eye_packets());
-        packets.extend(self.dragon_packets());
+        packets.extend(self.crystal_packets());
         packets.extend(self.orb_packets());
         packets.extend(kin::projectile_packets(self));
         for packet in packets {
@@ -2045,6 +2055,7 @@ impl World {
         self.tick_rockets();
         self.tick_hanging();
         self.tick_armor_stands();
+        self.tick_crystals();
         self.tick_eyes();
         self.tick_orbs();
         self.tick_monster_spawning();
@@ -2057,6 +2068,7 @@ impl World {
         self.tick_portals();
         self.tick_end_portals();
         self.tick_dragon_fight();
+        self.tick_gateways();
         self.tick_raids();
         self.tick_evoker_fangs();
         self.tick_village_golem_spawning();

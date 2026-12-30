@@ -65,6 +65,8 @@ impl World {
                 .map(falling::FallingBlock::to_nbt),
         );
         out.extend(self.saved_knots(cx, cz));
+        out.extend(self.saved_crystals((cx, cz)));
+        out.extend(self.saved_dragon((cx, cz)));
         out
     }
 
@@ -80,6 +82,8 @@ impl World {
                     .map(falling::FallingBlock::chunk),
             )
             .chain(self.knot_chunks())
+            .chain(self.crystals.values().map(crystals::Crystal::chunk))
+            .chain(self.dragon_chunk())
             .collect()
     }
 
@@ -104,7 +108,8 @@ impl World {
             .map(|(&id, _)| id)
             .collect();
         let knots = self.unload_knots(cx, cz);
-        let any = knots || !(arrows.is_empty() && orbs.is_empty() && falling.is_empty());
+        let crystals = self.unload_crystals((cx, cz));
+        let any = knots || crystals || !(arrows.is_empty() && orbs.is_empty() && falling.is_empty());
         for id in arrows {
             self.arrows.remove(&id);
             self.broadcast(items::remove_entity(id), None);
@@ -122,7 +127,7 @@ impl World {
 
     /// Brings one back from a loaded chunk's entities. Returns whether it was one.
     pub(super) fn load_extra(&mut self, nbt: &Compound) -> bool {
-        if self.load_knot(nbt) {
+        if self.load_knot(nbt) || self.load_crystal(nbt) || self.dragon_loaded(nbt) {
             return true;
         }
         let owner = nbt.int_array("Owner").and_then(uuid_of).and_then(|u| {

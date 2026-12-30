@@ -269,7 +269,7 @@ pub(super) fn jab(w: &mut World, id: i32) {
     for thing in things {
         hit |= w.hit_thing(id, thing);
     }
-    hit |= strike_fight(w, from, dir, (near, far), base);
+    hit |= strike_fight(w, id, from, dir, (near, far), base);
     super::spears::push_tnt(w, &mut Vec::new(), (near, far), from, dir, away);
     if hit {
         if let Some(p) = w.players.get_mut(&id) {
@@ -284,12 +284,13 @@ pub(super) fn jab(w: &mut World, id: i32) {
 /// Strikes the ender dragon or an end crystal in the way. Returns whether there was one.
 fn strike_fight(
     w: &mut World,
+    id: i32,
     from: [f64; 3],
     dir: [f64; 3],
     (near, far): (f64, f64),
     damage: f32,
 ) -> bool {
-    if w.fight.is_none() {
+    if w.fight.is_none() && w.crystals.is_empty() {
         return false;
     }
     let steps = ((far - near) / 0.25) as usize;
@@ -298,7 +299,7 @@ fn strike_fight(
         if !w.line_of_sight(from, point) {
             return false;
         }
-        if w.dragon_or_crystal_at(point, damage) {
+        if w.dragon_or_crystal_at(point, damage, id, false) != super::dragon::Struck::Nothing {
             return true;
         }
     }
@@ -457,7 +458,7 @@ fn strike(w: &mut World, id: i32, l: &mut Lowered, k: Kinetic, t: u32) {
     }
     if works(k.damage, pace) && !l.struck.iter().any(|&(s, _)| s == FIGHT) {
         let damage = HAND_DAMAGE + (pace * f64::from(k.damage_multiplier)).floor() as f32;
-        if strike_fight(w, from, dir, range, damage) {
+        if strike_fight(w, id, from, dir, range, damage) {
             l.struck.push((FIGHT, now));
             hit = true;
         }

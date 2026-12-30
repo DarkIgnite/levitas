@@ -9,6 +9,7 @@
 use levitas_protocol::angle;
 use levitas_registry::{collision_boxes, entity_type};
 
+use super::dragon::Struck;
 use super::*;
 use crate::world::survival::Damage;
 
@@ -268,9 +269,18 @@ impl World {
         let damage = (speed * arrow.base_damage).ceil() as f32;
         for _ in 0..steps {
             let next = [0, 1, 2].map(|i| arrow.pos[i] + step[i]);
-            if self.dragon_or_crystal_at(next, damage) {
-                arrow.pos = next;
-                return Some(Hit::Gone);
+            match self.dragon_or_crystal_at(next, damage, arrow.shooter, true) {
+                Struck::Hit => {
+                    arrow.pos = next;
+                    return Some(Hit::Gone);
+                }
+                // Off a sitting dragon, burning.
+                Struck::Bounced => {
+                    arrow.vel = arrow.vel.map(|v| v * -0.1);
+                    arrow.flaming = true;
+                    return None;
+                }
+                Struck::Nothing => {}
             }
             if self.shoot_knot(next) {
                 arrow.pos = next;

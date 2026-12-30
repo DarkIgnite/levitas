@@ -1571,6 +1571,7 @@ impl World {
             .filter(|(pos, _)| pos.chunk() == (cx, cz))
             .map(|(&pos, e)| (pos, e.type_id(), e.network_data()))
             .chain(self.movers_shown((cx, cz)))
+            .chain(self.portals_shown((cx, cz)))
             .collect()
     }
 

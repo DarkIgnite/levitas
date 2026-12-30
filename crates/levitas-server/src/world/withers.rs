@@ -1051,7 +1051,11 @@ fn skull_flight(w: &mut World, s: &mut Skull) -> Option<Hit> {
             s.pos = next;
             return Some(bodies.swap_remove(i).0);
         }
-        if w.shoot_knot(next) || w.point_in_block(next) {
+        if w.shoot_crystal(next, s.shooter)
+            || w.dragon_at(next)
+            || w.shoot_knot(next)
+            || w.point_in_block(next)
+        {
             return Some(Hit::Block);
         }
         s.pos = next;

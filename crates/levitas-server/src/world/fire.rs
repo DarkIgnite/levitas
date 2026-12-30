@@ -77,7 +77,10 @@ impl World {
             return;
         }
         let below = self.block(offset(pos, Dir::Down));
-        let forever = burns_forever_on(below);
+        // In the End, bedrock keeps a fire going too.
+        let forever = burns_forever_on(below)
+            || (self.dimension == Dimension::End
+                && block_has_tag(below, "minecraft:infiniburn_end"));
         let age: u32 = prop(state, "age").and_then(|a| a.parse().ok()).unwrap_or(0);
 
         if !forever && self.rained_on(pos) {

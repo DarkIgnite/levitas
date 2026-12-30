@@ -89,6 +89,8 @@ enum Hit {
     Block,
     Player(i32),
     Mob(i32),
+    /// It went into an End gateway.
+    Gateway,
 }
 
 fn spawn_packet(id: i32, t: &Thrown) -> Writer {
@@ -263,6 +265,7 @@ impl World {
                 continue;
             }
             match self.thrown_flight(&mut t) {
+                Some(Hit::Gateway) => self.broadcast(items::remove_entity(id), None),
                 Some(hit) => {
                     self.broadcast(items::remove_entity(id), None);
                     if matches!(hit, Hit::Block) {
@@ -309,7 +312,14 @@ impl World {
                 t.pos = next;
                 return Some(Hit::Mob(id));
             }
-            if self.shoot_knot(next) || self.point_in_block(next) {
+            if t.kind == ThrownKind::EnderPearl && self.pearl_in_gateway(next, t.thrower) {
+                return Some(Hit::Gateway);
+            }
+            if self.shoot_crystal(next, t.thrower)
+                || self.dragon_at(next)
+                || self.shoot_knot(next)
+                || self.point_in_block(next)
+            {
                 return Some(Hit::Block);
             }
             t.pos = next;
@@ -355,6 +365,7 @@ impl World {
                     None,
                 );
                 self.splash(t.pos, t.stack.potion, direct_player, direct_mob);
+                self.harm_dragon(t.pos, 4.0, t.stack.potion, thrower, false);
             }
             ThrownKind::LingeringPotion => {
                 self.play_sound_at(

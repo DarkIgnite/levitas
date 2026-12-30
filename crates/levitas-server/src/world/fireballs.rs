@@ -3,7 +3,8 @@
 //! Both fly straight, speeding up as they go (clients work the same flight out
 //! themselves). A large fireball explodes with power 1 and starts fires where it hits;
 //! hitting it sends it back the way the player looks. A small one sets what it hits
-//! alight, or starts a fire on the block.
+//! alight, or starts a fire on the block. The ender dragon's cannot be hit back and hurt
+//! nobody by themselves: they leave a growing cloud of dragon's breath (`clouds.rs`).
 
 use levitas_registry::entity_type;
 
@@ -24,11 +25,15 @@ const LARGE_POWER: f32 = 1.0;
 const LARGE_HIT: f32 = 6.0;
 const SMALL_HIT: f32 = 5.0;
 const SMALL_FIRE_TICKS: i32 = 100;
+/// The burst of a dragon fireball, with its sound (data 1).
+const LEVEL_EVENT_DRAGON_FIREBALL: i32 = 2006;
 
 pub struct Fireball {
     pos: [f64; 3],
     vel: [f64; 3],
     large: bool,
+    /// Spat by the ender dragon.
+    dragon: bool,
     /// Entity ID of whoever shot it last, and the name it is credited to.
     shooter: i32,
     by: &'static str,
@@ -61,7 +66,9 @@ fn spawn_packet(id: i32, f: &Fireball) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)
         .uuid(id as u128)
-        .varint(if f.large {
+        .varint(if f.dragon {
+            entity_type::DRAGON_FIREBALL
+        } else if f.large {
             entity_type::FIREBALL
         } else {
             entity_type::SMALL_FIREBALL
@@ -91,11 +98,28 @@ impl World {
         dir: [f64; 3],
         large: bool,
     ) {
+        self.launch(shooter, by, from, dir, (large, false));
+    }
+
+    /// The ender dragon spits a fireball.
+    pub(super) fn shoot_dragon_fireball(&mut self, dragon: i32, from: [f64; 3], dir: [f64; 3]) {
+        self.launch(dragon, "Ender Dragon", from, dir, (true, true));
+    }
+
+    fn launch(
+        &mut self,
+        shooter: i32,
+        by: &'static str,
+        from: [f64; 3],
+        dir: [f64; 3],
+        (large, dragon): (bool, bool),
+    ) {
         super::vibrations::shot(self, shooter, from);
         let fireball = Fireball {
             pos: from,
             vel: normalized(dir).map(|v| v * ACCELERATION),
             large,
+            dragon,
             shooter,
             by,
             age: 0,
@@ -124,7 +148,7 @@ impl World {
         let Some(f) = self.fireballs.get_mut(&target) else {
             return false;
         };
-        if f.large {
+        if f.large && !f.dragon {
             let speed = (f.vel[0] * f.vel[0] + f.vel[1] * f.vel[1] + f.vel[2] * f.vel[2])
                 .sqrt()
                 .max(ACCELERATION);
@@ -216,7 +240,10 @@ impl World {
                 f.pos = next;
                 return Some(Hit::Mob(id));
             }
-            if self.shoot_knot(next) || self.point_in_block(next) {
+            if (!f.dragon && (self.shoot_crystal(next, f.shooter) || self.dragon_at(next)))
+                || self.shoot_knot(next)
+                || self.point_in_block(next)
+            {
                 return Some(Hit::Block);
             }
             f.pos = next;
@@ -225,6 +252,21 @@ impl World {
     }
 
     fn fireball_hits(&mut self, f: &Fireball, before: [f64; 3], hit: Hit) {
+        if f.dragon {
+            // On the ground below, if there is any near.
+            let mut at = before;
+            for _ in 0..4 {
+                if self.point_in_block([at[0], at[1] - 1.0, at[2]]) {
+                    at[1] = at[1].floor();
+                    break;
+                }
+                at[1] -= 1.0;
+            }
+            let cell = super::block_index::cell_of(at);
+            self.level_event(LEVEL_EVENT_DRAGON_FIREBALL, cell, 1);
+            self.spawn_fireball_cloud(at);
+            return;
+        }
         let by_player = self.players.contains_key(&f.shooter).then_some(f.shooter);
         let damage = if f.large { LARGE_HIT } else { SMALL_HIT };
         match hit {

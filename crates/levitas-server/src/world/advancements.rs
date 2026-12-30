@@ -61,6 +61,8 @@ pub enum Trigger {
     FilledBucket(Stack),
     /// An entity of this type gave the player a status effect.
     EffectFrom(i32),
+    /// The player went into a block of this state (an End gateway).
+    EnteredBlock(u16),
     /// The player used this item on a block, which was `state` before.
     ItemUsedOnBlock {
         item: Stack,
@@ -87,6 +89,7 @@ impl Trigger {
             Trigger::SummonedEntity(_) => "minecraft:summoned_entity",
             Trigger::FilledBucket(_) => "minecraft:filled_bucket",
             Trigger::EffectFrom(_) => "minecraft:effects_changed",
+            Trigger::EnteredBlock(_) => "minecraft:enter_block",
             Trigger::ItemUsedOnBlock { .. } => "minecraft:item_used_on_block",
         }
     }
@@ -793,6 +796,9 @@ impl World {
                 }
                 ("from", Trigger::ChangedDimension { from, .. }) => value.as_str() == Some(from),
                 ("to", Trigger::ChangedDimension { to, .. }) => value.as_str() == Some(to),
+                ("blocks", Trigger::EnteredBlock(state)) => {
+                    value.as_str() == Some(BlockInfo::of(state).name)
+                }
                 ("location", Trigger::ItemUsedOnBlock { item, state }) => {
                     matches_use_condition(value, item, state)
                 }

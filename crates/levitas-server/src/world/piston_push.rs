@@ -236,7 +236,7 @@ impl World {
 
     /// Shows where a pushed entity went and how fast it goes, for the kinds that are
     /// otherwise only corrected now and then.
-    fn show_shoved(&mut self, id: i32, pos: [f64; 3], vel: [f64; 3]) {
+    pub(super) fn show_shoved(&mut self, id: i32, pos: [f64; 3], vel: [f64; 3]) {
         self.broadcast(
             Writer::packet(clientbound::ENTITY_POSITION_SYNC)
                 .varint(id)
@@ -411,5 +411,13 @@ pub fn push_entities(w: &mut World) {
         true,
         |e: &armor_stands::ArmorStand| Some((e.pos, [0.0; 3])),
         |e: &mut armor_stands::ArmorStand, to, _| e.pos = to
+    );
+    push!(
+        crystals,
+        1.0,
+        2.0,
+        true,
+        |e: &crystals::Crystal| Some((e.pos, [0.0; 3])),
+        |e: &mut crystals::Crystal, to, _| e.pos = to
     );
 }

@@ -312,7 +312,7 @@ impl LevelData {
 }
 
 /// The `data` compound of `data/minecraft/<name>.dat`, if the world has that file.
-fn saved_data(dir: &Path, name: &str) -> Option<Compound> {
+pub(super) fn saved_data(dir: &Path, name: &str) -> Option<Compound> {
     let path = dir
         .join("data")
         .join("minecraft")
@@ -328,7 +328,7 @@ fn saved_data(dir: &Path, name: &str) -> Option<Compound> {
 }
 
 /// Writes `data/minecraft/<name>.dat` as 26.3 does: the data, and its data version.
-fn save_data(dir: &Path, name: &str, data: Compound) -> io::Result<()> {
+pub(super) fn save_data(dir: &Path, name: &str, data: Compound) -> io::Result<()> {
     let path = dir
         .join("data")
         .join("minecraft")
@@ -484,7 +484,7 @@ pub struct KeptChunkData {
 fn is_mechanism(nbt: &Compound) -> bool {
     matches!(
         nbt.str("id"),
-        Some("minecraft:comparator" | "minecraft:piston")
+        Some("minecraft:comparator" | "minecraft:piston" | "minecraft:end_gateway")
     )
 }
 
@@ -825,7 +825,8 @@ impl World {
         }
     }
 
-    /// Restores a comparator's level or a block that a piston was moving.
+    /// Restores a comparator's level, a block that a piston was moving or where an End
+    /// gateway leads.
     fn load_mechanism(&mut self, nbt: &Compound, chunk: (i32, i32)) {
         let (Some(x), Some(y), Some(z)) = (nbt.int("x"), nbt.int("y"), nbt.int("z")) else {
             return;
@@ -837,6 +838,7 @@ impl World {
         match nbt.str("id") {
             Some("minecraft:comparator") => self.load_comparator(pos, nbt),
             Some("minecraft:piston") => self.load_mover(pos, nbt),
+            Some("minecraft:end_gateway") => self.load_gateway(pos, nbt),
             _ => {}
         }
     }
@@ -857,6 +859,7 @@ impl World {
             .collect();
         entities.extend(self.comparators_nbt((x, z)));
         entities.extend(self.movers_nbt((x, z)));
+        entities.extend(self.gateways_nbt((x, z)));
         if let Some(kept) = self.kept.get_mut(&(x, z)) {
             // Unknown block entities go back while their block is still there.
             kept.block_entities.retain(|(pos, block, _)| {
@@ -934,6 +937,7 @@ impl World {
             .players
             .values()
             .flat_map(|p| p.loaded.iter().copied())
+            .chain(self.fight_chunks())
             .collect();
         let unseen: Vec<(i32, i32)> = self
             .chunks
@@ -954,6 +958,7 @@ impl World {
             self.drop_scheduled_ticks(x, z);
             self.unload_circuits((x, z));
             self.unload_movers((x, z));
+            self.unload_gateways((x, z));
             self.drop_fluid_ticks(x, z);
         }
     }

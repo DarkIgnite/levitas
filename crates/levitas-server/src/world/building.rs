@@ -71,6 +71,7 @@ impl World {
         if self.place_minecart(id, slot, pos)
             || self.place_hanging(id, slot, pos, face)
             || self.place_armor_stand(id, slot, pos, face)
+            || self.place_crystal(id, slot, pos)
         {
             return self.ack(id, sequence);
         }

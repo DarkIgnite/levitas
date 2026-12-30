@@ -4,7 +4,9 @@
 //! A cloud holds potion effects or dragon's breath, lingers in an area for up to 30
 //! seconds, applies its effects to players and mobs entering its boundary every second
 //! (20-tick reapplication delay), and shrinks by 0.5 blocks per application until it
-//! dissipates. Players can scoop dragon's breath into an empty glass bottle.
+//! dissipates. Dragon's breath does not shrink when it hurts someone: what the ender dragon
+//! breathes from its perch lingers for three seconds, and what its fireballs leave grows
+//! until it is gone. Players can scoop either into an empty glass bottle.
 //!
 //! Portions of entity metadata and particle layout adapted from Pumpkin
 //! (`crates/pumpkin-core/src/entity/area_effect_cloud.rs`), Copyright the Pumpkin contributors, GPL-3.0.
@@ -29,6 +31,13 @@ pub const DEFAULT_WAIT_TIME: i32 = 20;
 pub const REAPPLICATION_DELAY: i32 = 20;
 /// Radius shrink on each application to an entity.
 pub const RADIUS_ON_USE: f32 = -0.5;
+/// What the dragon's breath takes a second, as a lingering potion of Harming, and what
+/// the cloud of its fireball takes, as one of Harming II.
+const BREATH_HARM: f32 = 3.0;
+const FIREBALL_HARM: f32 = 6.0;
+/// How much the radius of a fireball's cloud grows while it lasts. The wiki only says
+/// that it does.
+const FIREBALL_GROWTH: f32 = 4.0;
 
 pub struct AreaEffectCloud {
     pub pos: [f64; 3],
@@ -41,8 +50,9 @@ pub struct AreaEffectCloud {
     pub radius_per_tick: f32,
     pub potion: Option<u8>,
     pub is_dragon_breath: bool,
+    /// What dragon's breath takes each second.
+    pub harm: f32,
     pub color: i32,
-    #[allow(dead_code)]
     pub owner: Option<i32>,
     pub reapplication_map: HashMap<i32, i32>,
     pub last_sent_radius: f32,
@@ -62,6 +72,7 @@ impl AreaEffectCloud {
             radius_per_tick: -DEFAULT_RADIUS / DEFAULT_DURATION as f32,
             potion,
             is_dragon_breath: false,
+            harm: 0.0,
             color,
             owner,
             reapplication_map: HashMap::new(),
@@ -69,22 +80,31 @@ impl AreaEffectCloud {
         }
     }
 
-    pub fn new_dragon_breath(pos: [f64; 3]) -> Self {
+    /// The ender dragon's breath, taking `harm` a second in a circle that grows from
+    /// `radius` by `growth` over its life.
+    pub fn new_dragon_breath(
+        pos: [f64; 3],
+        harm: f32,
+        (radius, growth): (f32, f32),
+        duration: i32,
+        wait_time: i32,
+    ) -> Self {
         Self {
             pos,
-            radius: DEFAULT_RADIUS,
-            duration: DEFAULT_DURATION,
+            radius,
+            duration,
             age: 0,
-            wait_time: DEFAULT_WAIT_TIME,
+            wait_time,
             reapplication_delay: REAPPLICATION_DELAY,
-            radius_on_use: RADIUS_ON_USE,
-            radius_per_tick: -DEFAULT_RADIUS / DEFAULT_DURATION as f32,
+            radius_on_use: 0.0,
+            radius_per_tick: growth / duration as f32,
             potion: None,
             is_dragon_breath: true,
+            harm,
             color: 0xCC00CC,
             owner: None,
             reapplication_map: HashMap::new(),
-            last_sent_radius: DEFAULT_RADIUS,
+            last_sent_radius: radius,
         }
     }
 }
@@ -169,8 +189,29 @@ impl World {
         id
     }
 
-    pub(super) fn spawn_dragon_breath_cloud(&mut self, pos: [f64; 3]) -> i32 {
-        let cloud = AreaEffectCloud::new_dragon_breath(pos);
+    /// The breath of the dragon perched on its portal.
+    pub(super) fn spawn_breath(&mut self, pos: [f64; 3], radius: f32, ticks: i32) -> i32 {
+        self.add_breath(AreaEffectCloud::new_dragon_breath(
+            pos,
+            BREATH_HARM,
+            (radius, 0.0),
+            ticks,
+            0,
+        ))
+    }
+
+    /// What a dragon fireball leaves where it bursts.
+    pub(super) fn spawn_fireball_cloud(&mut self, pos: [f64; 3]) -> i32 {
+        self.add_breath(AreaEffectCloud::new_dragon_breath(
+            pos,
+            FIREBALL_HARM,
+            (DEFAULT_RADIUS, FIREBALL_GROWTH),
+            DEFAULT_DURATION,
+            DEFAULT_WAIT_TIME,
+        ))
+    }
+
+    fn add_breath(&mut self, cloud: AreaEffectCloud) -> i32 {
         let id = next_entity_id();
         self.broadcast(spawn_packet(id, &cloud), None);
         self.broadcast(data_packet(id, &cloud), None);
@@ -223,6 +264,11 @@ impl World {
                 *ticks > 0
             });
 
+            if cloud.potion.is_some() && cloud.age % REAPPLICATION_DELAY == 0 {
+                let radius = f64::from(cloud.radius);
+                self.harm_dragon(cloud.pos, radius, cloud.potion, cloud.owner, true);
+            }
+
             let radius_sq = f64::from(cloud.radius * cloud.radius);
             let mut affected = false;
 
@@ -244,7 +290,7 @@ impl World {
 
             for p_id in candidate_players {
                 if cloud.is_dragon_breath {
-                    self.damage(p_id, 3.0, Damage::Magic);
+                    self.damage(p_id, cloud.harm, Damage::Magic);
                 } else if let Some(pot) = cloud.potion {
                     let effects = potions::effects(pot);
                     for effect in &effects {
@@ -296,9 +342,9 @@ impl World {
                     if cloud.is_dragon_breath {
                         // Harming in a cloud: it heals the undead instead.
                         if is_undead {
-                            self.heal_mob(m_id, 2.0);
+                            self.heal_mob(m_id, cloud.harm * 2.0 / 3.0);
                         } else {
-                            self.hit_mob(m_id, 3.0, None, [0.0, 0.0], "minecraft:magic");
+                            self.hit_mob(m_id, cloud.harm, None, [0.0, 0.0], "minecraft:magic");
                         }
                     } else if let Some(pot) = cloud.potion {
                         let effects = potions::effects(pot);
@@ -383,7 +429,7 @@ mod tests {
         tail = tail.bytes(&((0xFFi32 << 24) | (cloud.color & 0xFF_FFFF)).to_be_bytes());
         let tail = tail.u8(0xFF).into_frame();
         assert!(d_pkt.ends_with(&tail[2..]), "entity effect colour");
-        let breath = data_packet(42, &AreaEffectCloud::new_dragon_breath([0.0; 3])).into_frame();
+        let breath = data_packet(42, &AreaEffectCloud::new_dragon_breath([0.0; 3], 3.0, (3.0, 0.0), 60, 0)).into_frame();
         let tail = Writer::packet(0)
             .varint(particle::DRAGON_BREATH)
             .f32(1.0)
@@ -473,17 +519,29 @@ mod tests {
             .insert(player_id, Player::new(profile, out, [5.0, -60.0, 5.0]));
         w.players.get_mut(&player_id).unwrap().health = 20.0;
 
-        let cloud_id = w.spawn_dragon_breath_cloud([5.0, -60.0, 5.0]);
+        let cloud_id = w.spawn_fireball_cloud([5.0, -60.0, 5.0]);
         // Advance 19 ticks (still waiting)
         for _ in 0..19 {
             w.tick_area_effect_clouds();
         }
         assert_eq!(w.players[&player_id].health, 20.0);
 
-        // 20th tick: wait expires and applies 3.0 magic damage
+        // 20th tick: wait expires and it takes 6 health, and goes on growing.
+        w.tick_area_effect_clouds();
+        assert_eq!(w.players[&player_id].health, 14.0);
+        assert!(w.area_effect_clouds[&cloud_id].radius > 3.0);
+        // The breath from the perch hurts at once, and is gone after three seconds.
+        w.area_effect_clouds.clear();
+        w.players.get_mut(&player_id).unwrap().health = 20.0;
+        w.players.get_mut(&player_id).unwrap().hurt_ticks = 0;
+        let cloud_id = w.spawn_breath([5.0, -60.0, 5.0], 2.0, 60);
         w.tick_area_effect_clouds();
         assert_eq!(w.players[&player_id].health, 17.0);
-        assert!(w.area_effect_clouds[&cloud_id].radius <= 2.5);
+        assert_eq!(w.area_effect_clouds[&cloud_id].radius, 2.0);
+        for _ in 0..60 {
+            w.tick_area_effect_clouds();
+        }
+        assert!(w.area_effect_clouds.is_empty());
     }
 
     #[test]
@@ -508,7 +566,7 @@ mod tests {
         let bottle_id = ItemInfo::id_of("minecraft:glass_bottle").unwrap();
         w.players.get_mut(&player_id).unwrap().inventory.slots[36] = Stack::new(bottle_id, 3);
 
-        let cloud_id = w.spawn_dragon_breath_cloud([0.5, -60.0, 0.5]);
+        let cloud_id = w.spawn_fireball_cloud([0.5, -60.0, 0.5]);
         assert_eq!(w.area_effect_clouds[&cloud_id].radius, 3.0);
 
         // Player uses glass bottle on the dragon breath cloud
