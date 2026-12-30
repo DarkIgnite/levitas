@@ -89,6 +89,7 @@ mod parrots;
 mod pathfinding;
 mod piglins;
 mod piston;
+mod player_spears;
 mod portal;
 mod rabbits;
 mod raids;
@@ -192,6 +193,9 @@ const ENTITY_EVENT_HEAD_BREAK: i8 = 49;
 const DROP_STACK: i32 = 3;
 const DROP_ITEM: i32 = 4;
 const RELEASE_USE_ITEM: i32 = 5;
+const SWAP_HANDS: i32 = 6;
+const STAB: i32 = 7;
+const SPECTATOR: u8 = 3;
 /// Creative clients set this slot to drop an item from the inventory screen.
 const CREATIVE_DROP_SLOT: i16 = -1;
 
@@ -583,6 +587,10 @@ struct Player {
     absorption: f32,
     /// Seeds what enchanting tables offer; changes with every enchanting.
     enchant_seed: i32,
+    /// A spear held lowered for a charge.
+    lowered: Option<Box<player_spears::Lowered>>,
+    /// The latest step the player took (or their mount, or boat), and when.
+    step: ([f64; 3], u64),
     /// Hand using a spyglass.
     pub using_spyglass: Option<i32>,
     /// The block being brushed, if any.
@@ -676,6 +684,8 @@ impl Player {
             effects: Vec::new(),
             absorption: 0.0,
             enchant_seed: profile_seed,
+            lowered: None,
+            step: ([0.0; 3], 0),
             using_spyglass: None,
             brushing: None,
             gliding: false,
@@ -1048,7 +1058,13 @@ impl World {
                 pos,
                 rot,
                 on_ground,
-            } => self.move_player(id, pos, rot, on_ground),
+            } => {
+                let before = self.players.get(&id).map(|p| p.pos);
+                self.move_player(id, pos, rot, on_ground);
+                if let Some(before) = before {
+                    player_spears::stepped(self, id, before);
+                }
+            }
             Event::Dig {
                 id,
                 status,
@@ -1113,6 +1129,7 @@ impl World {
                         stop_glass = p.using_spyglass.is_some_and(|hand| hand == 0);
                     }
                 }
+                player_spears::switched(self, id);
                 if lower {
                     self.lower_shield(id);
                 }
@@ -1176,6 +1193,7 @@ impl World {
                 }
             }
             Event::MoveVehicle { id, pos, yaw } => {
+                let before = self.players.get(&id).map(|p| p.pos);
                 match self.players.get(&id).and_then(|p| p.riding) {
                     Some(v)
                         if self
@@ -1189,6 +1207,9 @@ impl World {
                         self.horse_moved(id, horse, pos, yaw)
                     }
                     _ => self.boat_moved(id, pos, yaw),
+                }
+                if let Some(before) = before {
+                    player_spears::stepped(self, id, before);
                 }
             }
             Event::PaddleBoat { id, left, right } => self.paddle(id, left, right),
@@ -1675,14 +1696,39 @@ impl World {
                 }
                 self.lower_shield(id);
                 self.stop_spyglass(id);
+                player_spears::raise(self, id);
                 if !self.release_ranged(id) {
                     self.release_bow(id);
                 }
             }
+            SWAP_HANDS if alive => self.swap_hands(id),
+            STAB => player_spears::jab(self, id),
             _ => {}
         }
         if (DIG_START..=DIG_FINISH).contains(&status) {
             self.ack(id, sequence);
+        }
+    }
+
+    /// The items in the main hand and the off hand change places; whatever the player was
+    /// doing with them ends.
+    fn swap_hands(&mut self, id: i32) {
+        self.lower_shield(id);
+        self.stop_spyglass(id);
+        player_spears::raise(self, id);
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.mode != SPECTATOR) else {
+            return;
+        };
+        p.eating = None;
+        p.brushing = None;
+        p.drawing = None;
+        p.attack_reset = tick;
+        let main = p.hand_slot(0);
+        p.inventory.slots.swap(main, OFFHAND);
+        let updates = [main, OFFHAND].map(|slot| p.inventory.set_slot_packet(slot));
+        for update in updates {
+            self.send(id, update);
         }
     }
 
@@ -1921,6 +1967,7 @@ impl World {
         self.tick_falling_blocks();
         self.tick_tnt();
         self.tick_mobs();
+        player_spears::tick(self);
         self.tick_leads();
         anger::tick(self);
         self.tick_arrows();

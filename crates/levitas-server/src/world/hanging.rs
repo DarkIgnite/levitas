@@ -178,7 +178,7 @@ impl Hanging {
     }
 
     /// The blocks it takes up.
-    fn cells(&self) -> Vec<BlockPos> {
+    pub(super) fn cells(&self) -> Vec<BlockPos> {
         match self.what {
             What::Frame { .. } => vec![self.block],
             What::Painting { variant } => {

@@ -17,8 +17,7 @@
 //!
 //! The figures of each material come from the items' `minecraft:kinetic_weapon`. From how
 //! far off a mob charges, and how far it backs off, is not on the wiki; those are guesses.
-//! Players cannot use the charge attack of their spears yet; when they can, the figures
-//! and `Kinetic` are theirs too.
+//! Players' spears are in `player_spears.rs`, which shares how a strike lands.
 
 use levitas_registry::{Kinetic, KineticLimit};
 
@@ -29,6 +28,7 @@ use super::monsters::horizontal_distance;
 use super::survival::Damage;
 use super::*;
 use crate::blocks::fluid::fluid_at;
+use crate::enchanting::Enchantments;
 
 /// It lowers its spear this far from its target, and backs off first when nearer than
 /// `ROOM` (distances between the middles of the two).
@@ -44,13 +44,13 @@ const MOB_SPEEDS: f64 = 0.2;
 const REACH: (f64, f64) = (1.0, 2.25);
 const MARGIN: f64 = 0.125;
 /// Ticks until a charge strikes the same thing again, and shows and sounds a strike.
-const AGAIN: u64 = 10;
+pub(super) const AGAIN: u64 = 10;
 /// How often it looks for mobs it might run into, and how far.
 const LOOK_TICKS: u64 = 10;
 const LOOK_RANGE: f64 = 8.0;
 const KNOCKBACK: f64 = 0.4;
 const SPECTATOR: u8 = 3;
-const TICKS_A_SECOND: f64 = 20.0;
+pub(super) const TICKS_A_SECOND: f64 = 20.0;
 const ENTITY_EVENT_SPEAR_HIT: i8 = 2;
 const TNT_HALF: f64 = 0.49;
 const TNT_HEIGHT: f64 = 0.98;
@@ -83,13 +83,41 @@ pub struct Charge {
 }
 
 /// What a spear may run into.
-struct Body {
+pub(super) struct Body {
     pos: [f64; 3],
     half: f64,
     height: f64,
     eye: f64,
     /// Blocks a tick.
-    vel: [f64; 3],
+    pub vel: [f64; 3],
+}
+
+impl Body {
+    pub(super) fn still(pos: [f64; 3], half: f64, height: f64) -> Self {
+        Body {
+            pos,
+            half,
+            height,
+            eye: 0.0,
+            vel: [0.0; 3],
+        }
+    }
+}
+
+/// A strike of a charging spear.
+pub(super) struct Blow {
+    pub by: i32,
+    /// The kind of the mob that strikes, or none for a player.
+    pub kind: Option<MobKind>,
+    /// Where the attacker stands.
+    pub from: [f64; 3],
+    pub enchants: Enchantments,
+    /// What it hurts by, before enchantments; none if it is too slow to.
+    pub damage: Option<f32>,
+    /// Whether it pushes back, and throws off mounts.
+    pub pushes: bool,
+    pub throws: bool,
+    pub away: [f64; 2],
 }
 
 /// The spear a mob charges with, if it is of a kind that does.
@@ -156,9 +184,25 @@ pub(super) fn makes_room(mob: &mut Mob, target: [f64; 3]) -> bool {
     true
 }
 
-/// The sound of a jab.
-pub(super) fn jabbed(w: &mut World, mob: &Mob) {
-    w.play_sound_at("minecraft:item.spear.attack", mob.pos, 1.0, 1.0, None);
+/// The sound of a jab, and Lunge throwing the mob forwards (not from a mount or in water).
+pub(super) fn jabbed(w: &mut World, mob: &mut Mob) {
+    let Some(k) = held(mob) else {
+        return;
+    };
+    w.play_sound_at(k.jab_sound, mob.pos, 1.0, 1.0, None);
+    let level = super::equipment::get(mob, MAIN_HAND)
+        .enchants
+        .level_of("minecraft:lunge");
+    let rides = mob.vehicle.is_some() || super::jockeys::mount_of(mob).is_some();
+    if level == 0 || rides || w.in_water(mob.pos) {
+        return;
+    }
+    let yaw = f64::from(mob.head_yaw).to_radians();
+    let push = super::player_spears::LUNGE_PUSH * f64::from(level);
+    mob.knockback[0] -= yaw.sin() * push;
+    mob.knockback[1] += yaw.cos() * push;
+    let sound = format!("minecraft:item.spear.lunge_{}", level.clamp(1, 3));
+    w.play_sound_at(&sound, mob.pos, 1.0, 1.0, None);
 }
 
 /// The packet showing a new viewer a lowered spear.
@@ -295,7 +339,7 @@ fn too_close(mob: &Mob, at: &Body) -> bool {
     let (from, dir) = aim(mob, at);
     // Above its target, on a mount, it goes past before it turns.
     horizontal_distance(at.pos, mob.pos) < 1.0
-        || (super::jockeys::mount_of(mob).is_none() && enters(at, from, dir) < REACH.0)
+        || (super::jockeys::mount_of(mob).is_none() && enters_at(at, from, dir) < REACH.0)
 }
 
 /// The mob's eye and the way it points its spear: at its target's eyes.
@@ -310,12 +354,12 @@ fn aim(mob: &Mob, at: &Body) -> ([f64; 3], [f64; 3]) {
     (from, d.map(|v| v / length))
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(super) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
 }
 
 /// How far along `dir` the box around `at` begins (0 inside it), or infinity.
-fn enters(at: &Body, from: [f64; 3], dir: [f64; 3]) -> f64 {
+pub(super) fn enters_at(at: &Body, from: [f64; 3], dir: [f64; 3]) -> f64 {
     let side = at.half + MARGIN;
     let lo = [at.pos[0] - side, at.pos[1] - MARGIN, at.pos[2] - side];
     let hi = [
@@ -376,28 +420,31 @@ fn watch_players(w: &World, mob: &Mob, c: &mut Charge) {
 }
 
 fn body(w: &World, c: &Charge, id: i32) -> Option<Body> {
+    let vel = |pid: i32| {
+        c.players
+            .iter()
+            .find(|&&(known, ..)| known == pid)
+            .map_or([0.0; 3], |&(_, _, vel)| vel)
+    };
+    body_of(w, &vel, id)
+}
+
+/// The body of a player or mob, `player_vel` telling how fast players move.
+pub(super) fn body_of(w: &World, player_vel: &dyn Fn(i32) -> [f64; 3], id: i32) -> Option<Body> {
     if let Some(p) = w.players.get(&id).filter(|p| p.alive) {
         return Some(Body {
             pos: p.pos,
             half: 0.3,
             height: 1.8,
             eye: 1.62,
-            vel: c
-                .players
-                .iter()
-                .find(|&&(pid, ..)| pid == id)
-                .map_or([0.0; 3], |&(_, _, vel)| vel),
+            vel: player_vel(id),
         });
     }
     let m = w.mobs.get(&id).filter(|m| m.alive())?;
     let (width, height) = m.size();
     // One that rides goes as fast as its mount, minecart or boat (which its player moves).
     let carried = m.vehicle.and_then(|v| match w.boats.get(&v) {
-        Some(b) => {
-            let by = b.rider?;
-            let (_, _, vel) = c.players.iter().find(|&&(p, ..)| p == by)?;
-            Some(*vel)
-        }
+        Some(b) => b.rider.map(player_vel),
         None => w.carts.get(&v).map(|cart| cart.vel),
     });
     let mover = w
@@ -456,9 +503,8 @@ fn back_off(w: &mut World, mob: &Mob, foe: [f64; 3]) -> Phase {
     Phase::BackOff(to.unwrap_or(mob.pos), BACK_OFF_TICKS)
 }
 
-/// The damage of a charge at `speed` blocks a second towards each other, `extra` coming
-/// from the spear's enchantments.
-fn charge_damage(kind: MobKind, k: Kinetic, speed: f64, extra: f32) -> f32 {
+/// The damage of a mob's charge at `speed` blocks a second towards each other.
+fn charge_damage(kind: MobKind, k: Kinetic, speed: f64) -> f32 {
     // Bare-handed, and the least a spear does as the pages of the two piglins have it
     // (more than they get from the formula at their pace).
     let (own, least) = match kind {
@@ -467,7 +513,7 @@ fn charge_damage(kind: MobKind, k: Kinetic, speed: f64, extra: f32) -> f32 {
         other => (other.attack_damage(), 0.0),
     };
     let ran = (speed.max(0.0) * f64::from(k.damage_multiplier)).floor() as f32;
-    (own + ran).max(least) + extra
+    (own + ran).max(least)
 }
 
 /// Whether an effect of the charge still works `t` ticks after the delay, at `speed`
@@ -504,10 +550,7 @@ fn strike(
     let mount = super::jockeys::root(w, id, super::jockeys::mount_of(mob));
     let pace = dot(own, dir) * TICKS_A_SECOND;
     let (pushes, throws) = (works(k.knockback, t, pace), works(k.dismount, t, pace));
-    let away = {
-        let flat = dir[0].hypot(dir[2]).max(1e-6);
-        [dir[0] / flat, dir[2] / flat]
-    };
+    let away = away_of(dir);
     let mut hit = false;
     let near: Vec<i32> = c
         .players
@@ -520,7 +563,7 @@ fn strike(
         let Some(b) = body(w, c, victim) else {
             continue;
         };
-        let reach = enters(&b, from, dir);
+        let reach = enters_at(&b, from, dir);
         if !(REACH.0..=REACH.1).contains(&reach) {
             continue;
         }
@@ -537,16 +580,21 @@ fn strike(
         let speed = pace - dot(b.vel, dir) * TICKS_A_SECOND;
         let hurts = works(k.damage, t, speed);
         if hurts || pushes || throws {
-            let speed = hurts.then_some(speed);
-            hit |= if w.players.contains_key(&victim) {
-                strike_player(w, id, mob, victim, k, speed, (pushes, throws), away)
-            } else {
-                strike_mob(w, id, mob, victim, k, speed, (pushes, throws), away)
+            let blow = Blow {
+                by: id,
+                kind: Some(mob.kind),
+                from: mob.pos,
+                enchants: super::equipment::get(mob, MAIN_HAND).enchants,
+                damage: hurts.then(|| charge_damage(mob.kind, k, speed)),
+                pushes,
+                throws,
+                away,
             };
+            hit |= land(w, victim, &blow);
         }
     }
     if pushes {
-        hit |= push_tnt(w, c, from, dir, away);
+        hit |= push_tnt(w, &mut c.struck, REACH, from, dir, away);
     }
     if hit && now >= c.shown + AGAIN {
         c.shown = now;
@@ -555,34 +603,48 @@ fn strike(
     }
 }
 
-/// Runs a player through, with the damage of `speed`, if any. Returns whether anything
-/// came of it: a shield stops it all.
-#[allow(clippy::too_many_arguments)]
-fn strike_player(
-    w: &mut World,
-    id: i32,
-    mob: &Mob,
-    player: i32,
-    k: Kinetic,
-    speed: Option<f64>,
-    (pushes, throws): (bool, bool),
-    away: [f64; 2],
-) -> bool {
-    let enchants = super::equipment::get(mob, MAIN_HAND).enchants;
+/// The way along the ground of a direction.
+pub(super) fn away_of(dir: [f64; 3]) -> [f64; 2] {
+    let flat = dir[0].hypot(dir[2]).max(1e-6);
+    [dir[0] / flat, dir[2] / flat]
+}
+
+/// A strike lands on a player or mob. Returns whether anything came of it.
+pub(super) fn land(w: &mut World, victim: i32, blow: &Blow) -> bool {
+    if w.players.contains_key(&victim) {
+        strike_player(w, victim, blow)
+    } else {
+        strike_mob(w, victim, blow)
+    }
+}
+
+/// Runs a player through. Returns whether anything came of it: a shield stops it all.
+fn strike_player(w: &mut World, player: i32, blow: &Blow) -> bool {
+    let &Blow {
+        by,
+        pushes,
+        throws,
+        away,
+        ..
+    } = blow;
+    let enchants = blow.enchants;
     if !w.players[&player].survival() {
         return false;
     }
-    if let Some(speed) = speed {
-        let extra = w.enchant_damage(&enchants, Target::Player(player));
-        let damage = charge_damage(mob.kind, k, speed, extra);
-        if !w.damage_from(player, damage, Damage::Spear(mob.kind.display()), Some(id)) {
+    if let Some(damage) = blow.damage {
+        let target = Target::Player(player);
+        let damage = damage + w.enchant_damage(&enchants, target);
+        let kind = blow
+            .kind
+            .map_or(Damage::Stab(by), |k| Damage::Spear(k.display()));
+        if !w.damage_from(player, damage, kind, Some(by)) {
             return false;
         }
-        let fire = enchants.level_of("minecraft:fire_aspect");
-        if fire > 0 {
-            w.ignite_player(player, 80 * fire as i32);
+        w.sets_alight(target, &enchants);
+        if blow.kind.is_none() {
+            w.dealt(by, damage);
         }
-    } else if w.shield_blocks(player, 0.0, mob.pos, false) {
+    } else if w.shield_blocks(player, 0.0, blow.from, false) {
         return false;
     }
     let Some(p) = w.players.get(&player).filter(|p| p.alive) else {
@@ -593,28 +655,26 @@ fn strike_player(
         if throws {
             w.get_off(player);
         }
-        return throws || speed.is_some();
+        return throws || blow.damage.is_some();
     }
     if pushes {
         let push = KNOCKBACK + 0.5 * f64::from(enchants.level_of("minecraft:knockback"));
         w.push_player(player, [away[0] * push, KNOCKBACK, away[1] * push]);
     }
-    pushes || speed.is_some()
+    pushes || blow.damage.is_some()
 }
 
 /// Runs a mob through, as `strike_player`: it turns on the attacker for it.
-#[allow(clippy::too_many_arguments)]
-fn strike_mob(
-    w: &mut World,
-    id: i32,
-    mob: &Mob,
-    victim: i32,
-    k: Kinetic,
-    speed: Option<f64>,
-    (pushes, throws): (bool, bool),
-    away: [f64; 2],
-) -> bool {
-    let enchants = super::equipment::get(mob, MAIN_HAND).enchants;
+fn strike_mob(w: &mut World, victim: i32, blow: &Blow) -> bool {
+    let &Blow {
+        by,
+        pushes,
+        throws,
+        away,
+        ..
+    } = blow;
+    let enchants = blow.enchants;
+    let player = blow.kind.is_none().then_some(by);
     let Some(m) = w.mobs.get(&victim) else {
         return false;
     };
@@ -622,29 +682,30 @@ fn strike_mob(
     let (kind, health, up, push_before) = (m.kind, m.health, m.vel[1], m.knockback);
     let (smarting, last) = (m.hurt_ticks > 0, m.last_damage);
     let mut hurt = false;
-    if let Some(speed) = speed {
-        let extra = w.enchant_damage(&enchants, Target::Mob(victim));
-        let damage = charge_damage(mob.kind, k, speed, extra);
+    if let Some(damage) = blow.damage {
+        let target = Target::Mob(victim);
+        let damage = damage + w.enchant_damage(&enchants, target);
         // While it still smarts from another blow only what exceeds that one counts.
         let dealt = if smarting { damage - last } else { damage };
-        if dealt > 0.0 && health - dealt <= 0.0 && w.infects(mob.kind, kind) {
+        let kills = dealt > 0.0 && health - dealt <= 0.0;
+        if kills && blow.kind.is_some_and(|k| w.infects(k, kind)) {
             if let Some(villager) = w.mobs.remove(&victim) {
                 w.infect(victim, villager);
             }
             return true;
         }
-        hurt = w.hit_mob(victim, damage, None, away, "minecraft:spear");
+        hurt = w.hit_mob(victim, damage, player, away, "minecraft:spear");
         // `hit_mob` also pushes it and makes it hop: the push below is all there is.
         if let Some(m) = w.mobs.get_mut(&victim).filter(|_| hurt) {
             m.vel[1] = up;
             m.knockback = push_before;
         }
-        let fire = enchants.level_of("minecraft:fire_aspect");
-        if hurt && fire > 0 {
-            w.ignite_mob(victim, 80 * fire as i32);
-        }
         if hurt {
-            super::grudges::provoke(w, victim, id);
+            w.sets_alight(target, &enchants);
+            match player {
+                Some(p) => w.dealt(p, damage),
+                None => super::grudges::provoke(w, victim, by),
+            }
         }
     }
     let unmoved = matches!(
@@ -699,18 +760,18 @@ fn throw_off(w: &mut World, id: i32) -> bool {
 }
 
 /// Pushes the primed TNT in the way of the spear along the ground.
-fn push_tnt(w: &mut World, c: &mut Charge, from: [f64; 3], dir: [f64; 3], away: [f64; 2]) -> bool {
+pub(super) fn push_tnt(
+    w: &mut World,
+    struck: &mut Vec<(i32, u64)>,
+    (near, far): (f64, f64),
+    from: [f64; 3],
+    dir: [f64; 3],
+    away: [f64; 2],
+) -> bool {
     let mut moved = Vec::new();
     for (&id, tnt) in &mut w.tnt {
-        let b = Body {
-            pos: tnt.pos(),
-            half: TNT_HALF,
-            height: TNT_HEIGHT,
-            eye: 0.0,
-            vel: [0.0; 3],
-        };
-        if (REACH.0..=REACH.1).contains(&enters(&b, from, dir))
-            && !c.struck.iter().any(|&(s, _)| s == id)
+        let b = Body::still(tnt.pos(), TNT_HALF, TNT_HEIGHT);
+        if (near..=far).contains(&enters_at(&b, from, dir)) && !struck.iter().any(|&(s, _)| s == id)
         {
             tnt.push([away[0] * KNOCKBACK, 0.0, away[1] * KNOCKBACK]);
             moved.push((id, tnt.velocity()));
@@ -718,7 +779,7 @@ fn push_tnt(w: &mut World, c: &mut Charge, from: [f64; 3], dir: [f64; 3], away: 
     }
     let any = !moved.is_empty();
     for (id, vel) in moved {
-        c.struck.push((id, w.tick));
+        struck.push((id, w.tick));
         w.broadcast(
             Writer::packet(clientbound::SET_ENTITY_MOTION)
                 .varint(id)
@@ -841,16 +902,13 @@ mod tests {
     #[test]
     fn damage_grows_with_speed_and_effects_end_by_stage() {
         let iron = kinetic(IRON);
-        assert_eq!(charge_damage(MobKind::Zombie, iron, 0.95, 0.0), 3.0);
-        assert_eq!(charge_damage(MobKind::Zombie, iron, 5.612, 0.0), 8.0);
-        assert_eq!(charge_damage(MobKind::Husk, iron, 5.612, 1.5), 9.5);
+        assert_eq!(charge_damage(MobKind::Zombie, iron, 0.95), 3.0);
+        assert_eq!(charge_damage(MobKind::Zombie, iron, 5.612), 8.0);
+        assert_eq!(charge_damage(MobKind::Husk, iron, 5.612), 8.0);
         let gold = kinetic(GOLD);
-        assert_eq!(charge_damage(MobKind::Piglin, gold, 1.0, 0.0), 11.0);
-        assert_eq!(
-            charge_damage(MobKind::ZombifiedPiglin, gold, 1.0, 0.0),
-            10.0
-        );
-        assert_eq!(charge_damage(MobKind::Piglin, gold, 20.1, 0.0), 19.0);
+        assert_eq!(charge_damage(MobKind::Piglin, gold, 1.0), 11.0);
+        assert_eq!(charge_damage(MobKind::ZombifiedPiglin, gold, 1.0), 10.0);
+        assert_eq!(charge_damage(MobKind::Piglin, gold, 20.1), 19.0);
         // A fifth of the speeds players need.
         assert!(!works(iron.damage, 0, 0.91) && works(iron.damage, 0, 0.93));
         assert!(!works(iron.knockback, 0, 1.0) && works(iron.knockback, 0, 1.03));

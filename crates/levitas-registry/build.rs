@@ -813,7 +813,10 @@ pub static NAMES: &[&str] = &[{}];",
         let equip_slot = c["minecraft:equippable"]["slot"].as_str();
         let trim_material = c["minecraft:provides_trim_material"].as_str();
         let compost = compost_chance(data, &c["minecraft:compostable"]["layers"]);
-        let kinetic = kinetic_weapon(&c["minecraft:kinetic_weapon"]);
+        let kinetic = kinetic_weapon(
+            &c["minecraft:kinetic_weapon"],
+            &c["minecraft:piercing_weapon"],
+        );
         // Main-hand attack modifiers: a player's base damage is 1 and speed 4.
         let modifier_in = |kind: &str, mainhand: bool| {
             c["minecraft:attribute_modifiers"]
@@ -846,8 +849,9 @@ pub static NAMES: &[&str] = &[{}];",
     out.push_str("];\n\n");
 }
 
-/// A spear's charge attack, from its `minecraft:kinetic_weapon` component.
-fn kinetic_weapon(k: &Value) -> String {
+/// A spear's charge attack, from its `minecraft:kinetic_weapon` component, and the sound
+/// of its jabs.
+fn kinetic_weapon(k: &Value, piercing: &Value) -> String {
     if k.is_null() {
         return "None".to_owned();
     }
@@ -860,7 +864,7 @@ fn kinetic_weapon(k: &Value) -> String {
     };
     format!(
         "Some(Kinetic {{ delay: {}, damage_multiplier: {:?}, damage: {}, knockback: {}, \
-         dismount: {}, sound: {:?}, hit_sound: {:?} }})",
+         dismount: {}, sound: {:?}, hit_sound: {:?}, jab_sound: {:?} }})",
         k["delay_ticks"].as_u64().unwrap_or(0),
         k["damage_multiplier"].as_f64().unwrap_or(1.0) as f32,
         limit("damage_conditions", "min_relative_speed"),
@@ -868,6 +872,7 @@ fn kinetic_weapon(k: &Value) -> String {
         limit("dismount_conditions", "min_speed"),
         k["sound"].as_str().unwrap_or(""),
         k["hit_sound"].as_str().unwrap_or(""),
+        piercing["sound"].as_str().unwrap_or(""),
     )
 }
 

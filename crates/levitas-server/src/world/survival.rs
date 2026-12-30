@@ -65,6 +65,8 @@ pub enum Damage {
     Mob(&'static str),
     /// Run through by the spear of a mob, named as in death messages.
     Spear(&'static str),
+    /// Run through by the spear of a player.
+    Stab(i32),
     /// Caught in an explosion caused by what is named.
     Explosion(&'static str),
     /// Shot by an arrow from what is named.
@@ -101,7 +103,7 @@ impl Damage {
             Damage::FallingBlock => "minecraft:falling_block",
             Damage::FallingStalactite => "minecraft:falling_stalactite",
             Damage::Mob(_) => "minecraft:mob_attack",
-            Damage::Spear(_) => "minecraft:spear",
+            Damage::Spear(_) | Damage::Stab(_) => "minecraft:spear",
             Damage::Explosion(_) => "minecraft:explosion",
             Damage::Arrow(_) => "minecraft:arrow",
             Damage::Drown => "minecraft:drown",
@@ -127,6 +129,7 @@ impl Damage {
             Damage::Mob(_)
                 | Damage::Spear(_)
                 | Damage::Player(_)
+                | Damage::Stab(_)
                 | Damage::Arrow(_)
                 | Damage::Fireball(_)
                 | Damage::Explosion(_)
@@ -153,6 +156,7 @@ impl Damage {
             Damage::OnFire => format!("{name} burned to death"),
             Damage::HotFloor => format!("{name} discovered the floor was lava"),
             Damage::Player(_) => format!("{name} was slain by a player"),
+            Damage::Stab(_) => format!("{name} was speared by a player"),
             Damage::Campfire => format!("{name} went up in flames"),
             Damage::Fireball(by) => format!("{name} was fireballed by {by}"),
             Damage::Magic => format!("{name} was killed by magic"),
@@ -171,6 +175,7 @@ impl Damage {
             Damage::Mob(_)
                 | Damage::Spear(_)
                 | Damage::Player(_)
+                | Damage::Stab(_)
                 | Damage::Explosion(_)
                 | Damage::Arrow(_)
                 | Damage::Lava
@@ -275,8 +280,10 @@ impl World {
         if let Some((from, axe)) = source.and_then(|s| self.attacker(s)) {
             let axe = axe && matches!(kind, Damage::Player(_));
             if kind.blockable() && self.shield_blocks(id, amount, from, axe) {
-                if let (Some(attacker), Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_)) =
-                    (source, kind)
+                if let (
+                    Some(attacker),
+                    Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_) | Damage::Stab(_),
+                ) = (source, kind)
                 {
                     self.shield_knockback(id, attacker);
                 }
@@ -316,6 +323,7 @@ impl World {
                 Damage::Mob(_)
                     | Damage::Spear(_)
                     | Damage::Player(_)
+                    | Damage::Stab(_)
                     | Damage::Arrow(_)
                     | Damage::Fireball(_)
             )
@@ -374,9 +382,12 @@ impl World {
             self.send_absorption(id);
         }
         // Thorns hurts whoever struck in melee.
-        if let Some(attacker) =
-            source.filter(|_| matches!(kind, Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_)))
-        {
+        if let Some(attacker) = source.filter(|_| {
+            matches!(
+                kind,
+                Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_) | Damage::Stab(_)
+            )
+        }) {
             self.thorns(id, attacker);
         }
         if dead {
@@ -484,6 +495,7 @@ impl World {
         self.close_container(id);
         self.lower_shield(id);
         self.stop_spyglass(id);
+        super::player_spears::raise(self, id);
         let p = self.players.get_mut(&id).expect("player exists");
         p.alive = false;
         p.eating = None;
@@ -496,7 +508,7 @@ impl World {
         );
         // Killed by a mob, or by another player: both sides count it.
         let killer_kind = match kind {
-            Damage::Player(_) => Some(entity_type::PLAYER),
+            Damage::Player(_) | Damage::Stab(_) => Some(entity_type::PLAYER),
             // Only a mob that hit them in the last five seconds killed them.
             _ => p
                 .hurt_by
@@ -507,7 +519,7 @@ impl World {
         if let Some(kind) = killer_kind {
             p.stats.add(levitas_registry::stat_type::KILLED_BY, kind, 1);
         }
-        if let Damage::Player(killer) = kind {
+        if let Damage::Player(killer) | Damage::Stab(killer) = kind {
             self.stat(
                 killer,
                 levitas_registry::stat_type::KILLED,
@@ -535,10 +547,15 @@ impl World {
         };
         p.last_death = Some((death_dim, death_pos));
         let mut message = kind.death_message(&p.profile.name);
-        if let Damage::Player(killer) = kind {
+        if let Damage::Player(killer) | Damage::Stab(killer) = kind {
             if let Some(k) = self.players.get(&killer) {
+                let how = if matches!(kind, Damage::Stab(_)) {
+                    "speared"
+                } else {
+                    "slain"
+                };
                 message = format!(
-                    "{} was slain by {}",
+                    "{} was {how} by {}",
                     self.players[&id].profile.name, k.profile.name
                 );
             }
@@ -817,6 +834,7 @@ impl World {
             || self.fill_bottle(id, hand)
             || self.boost_with_rocket(id, hand)
             || self.start_ranged(id, hand)
+            || super::player_spears::lower(self, id, hand)
             || self.open_book(id, hand)
             || self.start_drawing(id, hand)
             || self.throw_held(id, hand)

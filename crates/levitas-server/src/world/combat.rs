@@ -36,14 +36,13 @@ pub(super) enum Target {
 impl World {
     /// A player hits an entity with what they hold.
     pub(super) fn attack(&mut self, attacker: i32, target: i32) {
-        if self.deflect_fireball(attacker, target)
-            || self.hit_bullet(target)
+        // Spears strike by jabs and charges only (`player_spears.rs`).
+        if self
+            .players
+            .get(&attacker)
+            .is_some_and(super::player_spears::holds_spear)
             || self.attack_dragon_or_crystal(attacker, target)
-            || self.hit_boat(attacker, target)
-            || self.hit_cart(attacker, target)
-            || self.hit_hanging(attacker, target)
-            || self.hit_knot(attacker, target)
-            || self.hit_armor_stand(attacker, target)
+            || self.hit_thing(attacker, target)
         {
             return;
         }
@@ -98,18 +97,11 @@ impl World {
         let knockback = KNOCKBACK
             + if sprint_hit { SPRINT_KNOCKBACK } else { 0.0 }
             + 0.5 * f64::from(enchants.level_of("minecraft:knockback"));
-        if !self.hit_target(target, damage, attacker, away, knockback) {
+        if !self.hit_target(target, damage, attacker, away, knockback, false) {
             self.attack_sound(attacker_pos, "minecraft:entity.player.attack.nodamage");
             return;
         }
-        let fire_aspect = enchants.level_of("minecraft:fire_aspect");
-        if fire_aspect > 0 {
-            let ticks = 80 * fire_aspect as i32;
-            match target {
-                Target::Mob(id) => self.ignite_mob(id, ticks),
-                Target::Player(id) => self.ignite_player(id, ticks),
-            }
-        }
+        self.sets_alight(target, &enchants);
         if sprint_hit {
             // A knockback hit ends the sprint.
             if let Some(p) = self.players.get_mut(&attacker) {
@@ -150,6 +142,29 @@ impl World {
         }
     }
 
+    /// Hits something that is neither a mob nor a player. Returns whether it is one.
+    pub(super) fn hit_thing(&mut self, attacker: i32, target: i32) -> bool {
+        self.deflect_fireball(attacker, target)
+            || self.hit_bullet(target)
+            || self.hit_boat(attacker, target)
+            || self.hit_cart(attacker, target)
+            || self.hit_hanging(attacker, target)
+            || self.hit_knot(attacker, target)
+            || self.hit_armor_stand(attacker, target)
+    }
+
+    /// Fire aspect sets who was hit alight.
+    pub(super) fn sets_alight(&mut self, target: Target, enchants: &Enchantments) {
+        let level = enchants.level_of("minecraft:fire_aspect");
+        if level > 0 {
+            let ticks = 80 * level as i32;
+            match target {
+                Target::Mob(id) => self.ignite_mob(id, ticks),
+                Target::Player(id) => self.ignite_player(id, ticks),
+            }
+        }
+    }
+
     /// Where an entity stands and how tall it is.
     fn target_body(&self, target: Target) -> Option<([f64; 3], f64)> {
         match target {
@@ -166,23 +181,30 @@ impl World {
         }
     }
 
-    /// Hurts and knocks back what was hit. Returns whether the hit did anything.
-    fn hit_target(
+    /// Hurts and knocks back what was hit, by a jab of a spear or any other blow. Returns
+    /// whether the hit did anything.
+    pub(super) fn hit_target(
         &mut self,
         target: Target,
         damage: f32,
         attacker: i32,
         away: [f64; 2],
         knockback: f64,
+        jab: bool,
     ) -> bool {
+        let (kind, by) = if jab {
+            (Damage::Stab(attacker), "minecraft:spear")
+        } else {
+            (Damage::Player(attacker), "minecraft:player_attack")
+        };
         let hit = match target {
             Target::Mob(id) => {
                 // `hit_mob` pushes by the base knockback along `away`.
                 let away = away.map(|v| v * knockback / KNOCKBACK);
-                self.hit_mob(id, damage, Some(attacker), away, "minecraft:player_attack")
+                self.hit_mob(id, damage, Some(attacker), away, by)
             }
             Target::Player(id) => {
-                if !self.damage_from(id, damage, Damage::Player(attacker), Some(attacker)) {
+                if !self.damage_from(id, damage, kind, Some(attacker)) {
                     return false;
                 }
                 self.push_player(id, [away[0] * knockback, KNOCKBACK, away[1] * knockback]);
@@ -190,16 +212,19 @@ impl World {
             }
         };
         if hit {
-            // Damage statistics count tenths of a heart point.
-            let tenths = (damage * 10.0).round() as i32;
-            self.stat(
-                attacker,
-                levitas_registry::stat_type::CUSTOM,
-                levitas_registry::custom_stat::DAMAGE_DEALT,
-                tenths,
-            );
+            self.dealt(attacker, damage);
         }
         hit
+    }
+
+    /// Damage statistics count tenths of a health point.
+    pub(super) fn dealt(&mut self, attacker: i32, damage: f32) {
+        self.stat(
+            attacker,
+            levitas_registry::stat_type::CUSTOM,
+            levitas_registry::custom_stat::DAMAGE_DEALT,
+            (damage * 10.0).round() as i32,
+        );
     }
 
     /// A sweeping blow: everything else close to the target takes a light hit.
@@ -233,7 +258,7 @@ impl World {
                 .map(|(&id, _)| Target::Player(id)),
         );
         for other in hit.into_iter().filter(|&t| t != target) {
-            self.hit_target(other, damage, attacker, away, KNOCKBACK);
+            self.hit_target(other, damage, attacker, away, KNOCKBACK, false);
         }
 
         let at = [

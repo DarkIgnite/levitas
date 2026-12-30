@@ -242,6 +242,8 @@ pub struct Kinetic {
     pub dismount: KineticLimit,
     pub sound: &'static str,
     pub hit_sound: &'static str,
+    /// The sound of a jab, from `minecraft:piercing_weapon`.
+    pub jab_sound: &'static str,
 }
 
 /// For how many ticks past the delay one effect of a charge lasts, and the speed in

@@ -36,6 +36,12 @@ pub struct Fireball {
     sent_pos: [f64; 3],
 }
 
+impl Fireball {
+    pub(super) fn pos(&self) -> [f64; 3] {
+        self.pos
+    }
+}
+
 enum Hit {
     Block,
     Player(i32),

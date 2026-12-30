@@ -234,7 +234,11 @@ Known gaps are listed under each phase instead of being hidden.
       damage and speed from the data generator, charge, critical hits, sprint knockback,
       sweeping sword blows, weapon wear, attack sounds. Players get vanilla's short
       invulnerability after a hit.
-      Missing: spears in players' hands (charging, their reach, several targets, Lunge).
+      Spears (`world/player_spears.rs`): jabs strike everything in line from 2 to 4.5
+      blocks once fully recharged, a lowered spear hurts by speed, pushes and throws riders
+      off by stage, in either hand; Lunge throws the player forwards. How fast a player goes
+      is taken from their client's latest step; how a strike wears the spear is a guess.
+      F swaps the items in the two hands.
 - [x] Armor and armor toughness, shields, damage types and immunities. Worn armor
       reduces mob and explosion damage by the wiki's formula and wears down;
       protection enchantments work. Shields (`world/shields.rs`) block hits, arrows,
