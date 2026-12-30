@@ -109,13 +109,6 @@ fn break_crystal(w: &mut World, player: i32, id: i32) {
     assert!(!w.crystals.contains_key(&id));
 }
 
-/// The end stone of the floor's surface around the exit portal.
-fn ground_near_portal(w: &World) -> usize {
-    let near = (-12..=12).flat_map(|x| (-12..=12).map(move |z| BlockPos::new(x, 60, z)));
-    let stone = state("minecraft:end_stone");
-    near.filter(|&at| w.loaded_block(at) == Some(stone)).count()
-}
-
 fn gateways(w: &World) -> Vec<BlockPos> {
     (0..20)
         .map(gateway_spot)
@@ -210,18 +203,23 @@ fn the_dragon_dies_leaves_its_treasures_and_comes_back_for_four_crystals() {
     let player = join(&mut w, [60.5, 61.0, 0.5]);
     w.players.get_mut(&player).unwrap().mode = GAME_MODE_CREATIVE;
     let mut ticks = 300;
-    let ground = ground_near_portal(&w);
+    let glass = Dir::HORIZONTAL.map(|d| {
+        let [dx, _, dz] = d.step();
+        BlockPos::new(5 * dx, p.y + 1, 5 * dz)
+    });
+    for at in glass {
+        w.set_block(at, state("minecraft:glass"));
+    }
     while killed_or_new(&w) {
         w.tick_dragon_fight();
         ticks += 1;
         assert!(ticks < 700);
     }
     assert!((600..=606).contains(&ticks), "{ticks}");
-    assert_eq!(
-        ground_near_portal(&w),
-        ground,
-        "the four spare the ground as they burst"
-    );
+    for at in glass {
+        let here = name(w.block(at));
+        assert_eq!(here, "minecraft:glass", "the four burst, sparing blocks");
+    }
     assert_eq!(dragon(&w).health, MAX_HEALTH);
     assert_eq!(
         w.crystals.len(),
