@@ -3,7 +3,8 @@
 //! hitting them, which drops them as items. While a player rides one, their client
 //! moves the boat and reports where it went, as in vanilla; the server checks the move
 //! and shows it to everyone else. A boat no one rides floats up to the water's surface
-//! and falls when there is nothing under it. Chest boats are not placed yet.
+//! and falls when there is nothing under it. Leads tie, tow and lift boats (`leads.rs`,
+//! `towing.rs`); which mobs get in, and how those aboard are saved, is in `vehicles.rs`.
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::entity_type;
@@ -46,12 +47,19 @@ pub struct Boat {
     damage: f32,
     hurt_direction: i32,
     sent_pos: [f64; 3],
+    sent_yaw: f32,
+    /// What holds it on a lead (`leads.rs`), how hard that pulls this tick, and the
+    /// speed it has from being pulled (`towing.rs`).
+    pub leash: Option<super::leads::Leash>,
+    pub(super) tension: Option<[f64; 3]>,
+    pub(super) vel: [f64; 3],
 }
 
 /// Slots of a chest boat.
 const CHEST_SLOTS: usize = 27;
-/// Mobs wider than this do not fit in a boat.
-const BOAT_WIDTH: f64 = 1.375;
+/// A boat's size; mobs as wide as it do not fit in.
+pub(super) const BOAT_WIDTH: f64 = 1.375;
+pub(super) const BOAT_HEIGHT: f64 = 0.5625;
 
 /// The boat a placed item makes, if it is one this server places.
 fn boat_kind(item: &str) -> Option<&'static str> {
@@ -86,7 +94,34 @@ impl Boat {
             damage: 0.0,
             hurt_direction: 1,
             sent_pos: pos,
+            sent_yaw: yaw,
+            leash: None,
+            tension: None,
+            vel: [0.0; 3],
         }
+    }
+
+    pub(super) fn uuid(&self) -> u128 {
+        self.uuid
+    }
+
+    /// The middle of its body, where leads are tied.
+    pub(super) fn middle(&self) -> [f64; 3] {
+        [self.pos[0], self.pos[1] + BOAT_HEIGHT / 2.0, self.pos[2]]
+    }
+
+    pub(super) fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    /// Turns it to `yaw`, pulled by a lead.
+    pub(super) fn turn_to(&mut self, yaw: f32) {
+        self.yaw = yaw;
+    }
+
+    /// Picks up falling at `speed`, the lead no longer holding it.
+    pub(super) fn falls_at(&mut self, speed: f64) {
+        self.fall = speed;
     }
 
     /// Seats: two, one in a chest boat.
@@ -125,7 +160,7 @@ impl Boat {
             (self.uuid >> 32) as i32,
             self.uuid as i32,
         ];
-        Compound::new()
+        let mut nbt = Compound::new()
             .with("id", self.kind)
             .with("UUID", uuid.to_vec())
             .with(
@@ -140,7 +175,9 @@ impl Boat {
                     .as_ref()
                     .map(|c| crate::inventory::items_to_nbt(c.iter().copied().enumerate()))
                     .unwrap_or_default(),
-            )
+            );
+        super::leads::write_leash(self.leash, &mut nbt);
+        nbt
     }
 
     pub fn from_nbt(nbt: &Compound, rng: &mut Rng) -> Option<Boat> {
@@ -163,6 +200,7 @@ impl Boat {
                 }
             }
         }
+        boat.leash = super::leads::read_leash(nbt);
         if let Some(&[a, b, c, d]) = nbt.int_array("UUID") {
             boat.uuid = (u128::from(a as u32) << 96)
                 | (u128::from(b as u32) << 64)
@@ -188,6 +226,9 @@ pub fn spawn_packets(id: i32, boat: &Boat) -> Vec<Writer> {
         .varint(0)];
     if boat.taken() > 0 {
         packets.push(passengers(id, boat));
+    }
+    if let Some(holder) = boat.leash.and_then(super::leads::Leash::holder) {
+        packets.push(super::leads::link(id, holder));
     }
     packets
 }
@@ -426,6 +467,9 @@ impl World {
             self.get_off(player);
         }
         self.close_cart_viewers(boat_id);
+        // Its lead drops, and so do those tied to it.
+        self.unleash_mob(boat_id, drop, "minecraft:item.lead.untied");
+        self.let_go_of_leads(boat_id, drop);
         let Some(boat) = self.boats.remove(&boat_id) else {
             return;
         };
@@ -453,13 +497,21 @@ impl World {
         for id in ids {
             let mut boat = self.boats.remove(&id).expect("listed");
             boat.damage = (boat.damage - 1.0).max(0.0);
-            if boat.rider.is_none() && self.chunks.contains_key(&boat.chunk()) {
+            if boat.rider.is_some() {
+                // Its driver's client moves it; a lead has no say.
+                boat.tension = None;
+                boat.vel = [0.0; 3];
+            } else if self.chunks.contains_key(&boat.chunk()) && !self.tow(&mut boat) {
                 self.drift(&mut boat);
             }
-            // Mobs that wander in sit down, while there is a seat.
-            if boat.taken() < boat.seats() && self.tick.is_multiple_of(4) {
-                let boarding = self.mob_boarding(boat.pos, BOAT_WIDTH, &boat.mobs);
-                if let Some(mob_id) = boarding {
+            // Mobs that wander in sit down, while there is a seat and no player steers.
+            let mut boarded = None;
+            if boat.rider.is_none()
+                && boat.taken() < boat.seats()
+                && self.tick.is_multiple_of(4)
+            {
+                boarded = self.mob_boarding(boat.pos, false);
+                if let Some(mob_id) = boarded {
                     boat.mobs.push(mob_id);
                     if let Some(m) = self.mobs.get_mut(&mob_id) {
                         m.vehicle = Some(id);
@@ -476,12 +528,17 @@ impl World {
                 self.broadcast(items::remove_entity(id), None);
                 continue;
             }
-            let moved = (0..3).any(|i| (boat.pos[i] - boat.sent_pos[i]).abs() > 1e-4);
+            let moved = (0..3).any(|i| (boat.pos[i] - boat.sent_pos[i]).abs() > 1e-4)
+                || (boat.yaw - boat.sent_yaw).abs() > 0.5;
             if moved && boat.rider.is_none() {
                 boat.sent_pos = boat.pos;
+                boat.sent_yaw = boat.yaw;
                 self.broadcast(position_sync(id, &boat), None);
             }
             self.boats.insert(id, boat);
+            if let Some(mob_id) = boarded {
+                self.got_in_vehicle(mob_id);
+            }
         }
     }
 
@@ -535,24 +592,6 @@ impl World {
             y = next;
         }
         boat.pos[1] = y;
-    }
-
-    /// A mob close enough to `at` to get in (narrower than `width`, not swimming or
-    /// flying, not a golem, not already riding).
-    pub(super) fn mob_boarding(&self, at: [f64; 3], width: f64, aboard: &[i32]) -> Option<i32> {
-        self.mobs.iter().find_map(|(&id, m)| {
-            let (w, _) = m.size();
-            let near =
-                (m.pos[0] - at[0]).hypot(m.pos[2] - at[2]) < 0.9 && (m.pos[1] - at[1]).abs() < 0.7;
-            let fits = w < width
-                && !m.kind.swims()
-                && !m.kind.flies()
-                && m.kind != super::mobs::MobKind::IronGolem
-                && m.alive()
-                && m.vehicle.is_none()
-                && m.villager.as_ref().is_none_or(|v| v.customer.is_none());
-            (near && fits && !aboard.contains(&id)).then_some(id)
-        })
     }
 
     pub(super) fn boat_packets(&self) -> Vec<Writer> {

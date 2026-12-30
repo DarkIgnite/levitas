@@ -26,6 +26,20 @@
 //!   lead reaches as far as a player's, and snaps or drops as theirs does; while a
 //!   happy ghast holds any, its "is leash holder" flag is set, and its leads hang from
 //!   its underside. A holder whose chunk unloads is waited for as a saved one is.
+//! - Boats, rafts and boats with chests are leashed, tied and cut as mobs are, and hold
+//!   leads as mobs do (Lead, "Leashing mobs"; Boat, "Lead"); `towing.rs` pulls them, and
+//!   hangs them and mobs too big for one below a happy ghast. Using a boat tied to a
+//!   fence or a mob without a lead gets in it as usual.
+//! - A mob put on a lead gets out of its boat or minecart, and one that gets in a boat
+//!   or minecart loses its lead (Riding).
+//! - A player using a firework rocket while gliding loses all the leads they hold, and
+//!   a projectile that hits a knot unties it.
+//! - A wandering trader holds its llamas on real leads: those drop when either dies,
+//!   when they get too far apart, when the llama is sheared off, or when either gets in
+//!   a boat. The llama then no longer leaves with the trader (Trader Llama).
+//! - A mob led by a player who goes to another dimension stays on its lead until they
+//!   come back. When a player logs out, what they lead leaves the world with them, and
+//!   is back once they are; until then it is saved with the chunk it was in.
 //! - Camel husks, zombie horses and zombie nautiluses cannot be leashed while a mob
 //!   rides them.
 //! - A trader llama leashed by a player leaves its wandering trader and no longer
@@ -56,12 +70,24 @@ const BREAK: f64 = 12.0;
 const HAPPY_GHAST_BREAK: f64 = 16.0;
 /// How far from a fence a player's leashed mobs may be to be tied to it.
 const TIE_RANGE: f64 = 7.0;
+/// How far away a player can use a boat.
+const BOAT_REACH: f64 = 6.0;
 /// Ticks a loaded mob waits for its holder to turn up before dropping its lead.
 const HOLDER_WAIT_TICKS: u32 = 100;
+/// In place of the ticks waited: the holder is a player in another dimension, whose
+/// return is waited for as long as it takes.
+const AWAY: u32 = u32::MAX;
+/// Ticks between looks at whether a missing holder is a player who is not here.
+const LOOK_EVERY: u32 = 20;
+/// A mob tied to a fence tends to stay this close to it.
+const FENCE_ROAM: f64 = 5.0;
 /// The strongest pull a stretched lead gives in one tick, in blocks per tick.
 const MAX_PULL: f64 = 0.4;
-/// A knot sits this high in its fence block.
+/// A knot sits this high in its fence block, and is this wide and tall.
 const KNOT_HEIGHT: f64 = 0.375;
+const KNOT_SIZE: (f64, f64) = (0.375, 0.5);
+/// How far around a knot a projectile still hits it.
+const SHOT_MARGIN: f64 = 0.15;
 
 /// What holds a leashed mob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,10 +96,10 @@ pub enum Leash {
     Player { id: i32, uuid: u128 },
     /// A leash knot, by entity ID, on the fence at `pos`.
     Knot { id: i32, pos: BlockPos },
-    /// Another mob, by entity ID, and its UUID (what is saved).
+    /// Another mob or a boat, by entity ID, and its UUID (what is saved).
     Mob { id: i32, uuid: u128 },
     /// As read from a save, until the holder is found: an entity by UUID, with the
-    /// ticks waited for it so far...
+    /// ticks waited for it so far ([`AWAY`] for a player in another dimension)...
     Uuid { uuid: u128, waited: u32 },
     /// ... or the fence a knot ties it to.
     Fence(BlockPos),
@@ -81,7 +107,7 @@ pub enum Leash {
 
 impl Leash {
     /// The holder's entity ID, once known.
-    fn holder(self) -> Option<i32> {
+    pub(super) fn holder(self) -> Option<i32> {
         match self {
             Leash::Player { id, .. } | Leash::Knot { id, .. } | Leash::Mob { id, .. } => Some(id),
             _ => None,
@@ -150,6 +176,15 @@ struct Leads {
     goals: HashMap<i32, BlockPos>,
     /// The happy ghasts shown holding leads.
     ghast_holders: HashSet<i32>,
+    /// What left the world with the player who led it.
+    away: Vec<Stowed>,
+}
+
+/// A mob or boat out of the world while the player leading it is logged out.
+struct Stowed {
+    player: u128,
+    chunk: (i32, i32),
+    nbt: Compound,
 }
 
 fn state(w: &World) -> Option<&Leads> {
@@ -234,6 +269,22 @@ fn holds_shears(stack: Stack) -> bool {
     ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:shears")
 }
 
+fn chunk_of(at: [f64; 3]) -> (i32, i32) {
+    (
+        (at[0].floor() as i32).div_euclid(16),
+        (at[2].floor() as i32).div_euclid(16),
+    )
+}
+
+/// The block someone standing at `at` has their feet in.
+fn feet_of(at: [f64; 3]) -> BlockPos {
+    BlockPos::new(
+        at[0].floor() as i32,
+        (at[1] + 0.01).floor() as i32,
+        at[2].floor() as i32,
+    )
+}
+
 /// How far apart two block positions are, block by block.
 fn blocks_apart(a: BlockPos, b: BlockPos) -> i32 {
     (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs()
@@ -244,7 +295,7 @@ fn is_fence(state: u16) -> bool {
 }
 
 /// The Link Entities packet: `mob` held by `holder`, or let go (-1).
-fn link(mob: i32, holder: i32) -> Writer {
+pub(super) fn link(mob: i32, holder: i32) -> Writer {
     Writer::packet(clientbound::SET_ENTITY_LINK)
         .i32(mob)
         .i32(holder)
@@ -286,7 +337,12 @@ fn holder_data(id: i32, holds: bool) -> Writer {
 }
 
 pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
-    match mob.leash {
+    write_leash(mob.leash, nbt);
+}
+
+/// The `leash` tag of a mob or a boat.
+pub(super) fn write_leash(leash: Option<Leash>, nbt: &mut Compound) {
+    match leash {
         Some(Leash::Player { uuid, .. } | Leash::Mob { uuid, .. } | Leash::Uuid { uuid, .. }) => {
             nbt.insert("leash", Compound::new().with("UUID", uuid_ints(uuid)));
         }
@@ -298,37 +354,93 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
 }
 
 pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
-    mob.leash = if let Some(&[x, y, z]) = nbt.int_array("leash") {
+    mob.leash = read_leash(nbt);
+}
+
+pub(super) fn read_leash(nbt: &Compound) -> Option<Leash> {
+    if let Some(&[x, y, z]) = nbt.int_array("leash") {
         Some(Leash::Fence(BlockPos::new(x, y, z)))
     } else {
         nbt.compound("leash")
             .and_then(|c| c.int_array("UUID"))
             .and_then(uuid_of)
             .map(|uuid| Leash::Uuid { uuid, waited: 0 })
-    };
+    }
 }
 
 impl World {
-    /// Adds a mob that came with a lead (loaded from its chunk) to those the tick looks
-    /// after.
-    pub(super) fn track_leash(&mut self, mob: i32) {
-        if let Some(pos) = self
-            .mobs
-            .get(&mob)
-            .filter(|m| m.leash.is_some())
-            .map(|m| m.pos)
-        {
-            state_mut(self).leashed.insert(mob, pos);
+    /// What holds the mob or boat `id` on a lead.
+    fn leash_of(&self, id: i32) -> Option<Leash> {
+        match self.mobs.get(&id) {
+            Some(m) => m.leash,
+            None => self.boats.get(&id)?.leash,
         }
     }
 
-    /// Puts `mob` on a lead held by `holder`, telling its viewers.
+    /// Where the mob or boat `id` is.
+    fn led_pos(&self, id: i32) -> Option<[f64; 3]> {
+        match self.mobs.get(&id) {
+            Some(m) => Some(m.pos),
+            None => self.boats.get(&id).map(|b| b.pos),
+        }
+    }
+
+    /// Whether a trader llama is on a lead of someone other than a trader.
+    pub(super) fn llama_led_away(&self, llama: &Mob) -> bool {
+        match llama.leash {
+            Some(Leash::Mob { id, .. }) => self
+                .mobs
+                .get(&id)
+                .is_some_and(|m| m.kind != MobKind::WanderingTrader),
+            leash => leash.is_some(),
+        }
+    }
+
+    /// Adds a mob or boat that came with a lead (loaded from its chunk) to those the
+    /// tick looks after.
+    pub(super) fn track_leash(&mut self, id: i32) {
+        if self.leash_of(id).is_some() {
+            if let Some(pos) = self.led_pos(id) {
+                state_mut(self).leashed.insert(id, pos);
+            }
+        }
+    }
+
+    /// Lets go of a lead that vanishes with its mob, so that nothing drops.
+    pub(super) fn forget_lead(&mut self, id: i32) {
+        if state(self).is_some_and(|s| s.leashed.contains_key(&id)) {
+            state_mut(self).leashed.remove(&id);
+        }
+    }
+
+    /// Ties a new wandering trader's llama to it.
+    pub(super) fn leash_to_trader(&mut self, llama: i32, trader: i32) {
+        if let Some(uuid) = self.mobs.get(&trader).map(|t| t.uuid) {
+            self.leash_mob(llama, Leash::Mob { id: trader, uuid });
+        }
+    }
+
+    /// Puts the mob or boat `mob` on a lead held by `holder`, telling its viewers. A mob
+    /// gets out of the boat or minecart it sits in.
     fn leash_mob(&mut self, mob: i32, holder: Leash) {
+        if let Some(boat) = self.boats.get_mut(&mob) {
+            boat.leash = Some(holder);
+            let pos = boat.pos;
+            state_mut(self).leashed.insert(mob, pos);
+            if let Some(h) = holder.holder() {
+                self.broadcast(link(mob, h), None);
+            }
+            return;
+        }
+        self.take_out_of_vehicle(mob);
         let Some(m) = self.mobs.get_mut(&mob) else {
             return;
         };
         m.leash = Some(holder);
-        if m.kind == MobKind::TraderLlama && holder.holder().is_some() {
+        if m.kind == MobKind::TraderLlama
+            && holder.holder().is_some()
+            && holder.holder() != m.leader
+        {
             // Taken from its trader: it stays (Trader Llama, "Despawning").
             m.leader = None;
             m.persistent = true;
@@ -344,23 +456,39 @@ impl World {
         }
     }
 
-    /// Takes the lead off `mob`, dropping it as an item if `drop`.
-    fn unleash_mob(&mut self, mob: i32, drop: bool, sound: &str) {
-        let Some(m) = self.mobs.get_mut(&mob) else {
-            return;
+    /// Takes the lead off the mob or boat `mob`, dropping it as an item if `drop`.
+    pub(super) fn unleash_mob(&mut self, mob: i32, drop: bool, sound: &str) {
+        let pos = if let Some(boat) = self.boats.get_mut(&mob) {
+            if boat.leash.take().is_none() {
+                return;
+            }
+            let pos = boat.pos;
+            self.broadcast(link(mob, -1), None);
+            pos
+        } else {
+            let Some(m) = self.mobs.get_mut(&mob) else {
+                return;
+            };
+            let Some(leash) = m.leash.take() else {
+                return;
+            };
+            m.leash_pull = false;
+            if m.kind == MobKind::TraderLlama && leash.holder() == m.leader {
+                m.leader = None; // its trader's no more
+            }
+            if m.kind == MobKind::HappyGhast {
+                super::happy_ghasts::lead_off(m);
+            }
+            let pos = m.pos;
+            let viewers: Vec<i32> = m.viewers.iter().copied().collect();
+            for v in viewers {
+                self.send(v, link(mob, -1));
+            }
+            pos
         };
-        if m.leash.take().is_none() {
-            return;
-        }
-        m.leash_pull = false;
-        let pos = m.pos;
-        let viewers: Vec<i32> = m.viewers.iter().copied().collect();
         let leads = state_mut(self);
         leads.leashed.remove(&mob);
         leads.goals.remove(&mob);
-        for v in viewers {
-            self.send(v, link(mob, -1));
-        }
         self.play_sound_at(sound, pos, 1.0, 1.0, None);
         if drop {
             self.drop_lead(pos);
@@ -373,7 +501,33 @@ impl World {
         }
     }
 
-    /// The mobs `holder` holds directly.
+    /// Lets go of everything the mob, boat or player `holder` holds, the leads dropping
+    /// if `drop`.
+    pub(super) fn let_go_of_leads(&mut self, holder: i32, drop: bool) {
+        for id in self.held_by(holder) {
+            self.unleash_mob(id, drop, "minecraft:item.lead.untied");
+        }
+    }
+
+    /// A gliding player used a firework rocket: all their leads come off.
+    pub(super) fn rocket_breaks_leads(&mut self, player: i32) {
+        let drop = self.players.get(&player).is_some_and(pays);
+        self.let_go_of_leads(player, drop);
+    }
+
+    /// The mob `id` got in a boat or minecart: its lead drops, and those of a wandering
+    /// trader's llamas unless they sit in there too.
+    pub(super) fn got_in_vehicle(&mut self, id: i32) {
+        self.unleash_mob(id, true, "minecraft:item.lead.untied");
+        let Some(m) = self.mobs.get(&id) else {
+            return;
+        };
+        if m.kind == MobKind::WanderingTrader {
+            self.let_go_of_leads(id, true);
+        }
+    }
+
+    /// The mobs and boats `holder` holds directly.
     fn held_by(&self, holder: i32) -> Vec<i32> {
         let Some(leads) = state(self) else {
             return Vec::new();
@@ -382,12 +536,48 @@ impl World {
             .leashed
             .keys()
             .copied()
-            .filter(|id| {
-                self.mobs
-                    .get(id)
-                    .is_some_and(|m| m.leash.and_then(Leash::holder) == Some(holder))
-            })
+            .filter(|&id| self.leash_of(id).and_then(Leash::holder) == Some(holder))
             .collect()
+    }
+
+    /// A player uses a boat with `hand`: leashing it, letting it go, cutting its leads or
+    /// tying to it what they lead. Returns whether a lead was involved (they do not get
+    /// in then).
+    pub(super) fn use_lead_on_boat(&mut self, player: i32, target: i32, hand: i32) -> bool {
+        let (Some(p), Some(boat)) = (self.players.get(&player), self.boats.get(&target)) else {
+            return false;
+        };
+        let far = (0..3)
+            .map(|i| (p.pos[i] - boat.pos[i]).powi(2))
+            .sum::<f64>()
+            > BOAT_REACH * BOAT_REACH;
+        if !p.alive || far {
+            return false;
+        }
+        let (at, leash) = (boat.pos, boat.leash);
+        let slot = p.hand_slot(hand);
+        let stack = p.inventory.slots[slot];
+        let (drop, sneaking) = (pays(p), p.sneaking);
+        let uuid = p.profile.uuid;
+        if holds_shears(stack) && self.cut_leads(player, target, slot) {
+            return true;
+        }
+        if sneaking && self.tie_to_mob(player, target) {
+            return true;
+        }
+        match leash {
+            Some(Leash::Player { id, .. }) if id == player => {
+                self.unleash_mob(target, drop, "minecraft:item.lead.untied");
+                return true;
+            }
+            _ if !holds_lead(stack) => return false,
+            Some(_) => self.unleash_mob(target, true, "minecraft:item.lead.break"),
+            None => {}
+        }
+        self.take_lead(player, slot);
+        self.leash_mob(target, Leash::Player { id: player, uuid });
+        self.play_sound_at("minecraft:item.lead.tied", at, 1.0, 1.0, None);
+        true
     }
 
     /// A player uses `slot`'s item on a mob: leashing, unleashing or taking over its
@@ -417,8 +607,11 @@ impl World {
                 self.unleash_mob(target, drop, "minecraft:item.lead.untied");
                 true
             }
-            // With something in hand it is fed, sheared, ridden ... as usual.
-            Some(Leash::Knot { .. } | Leash::Mob { .. }) if stack.is_empty() => {
+            // With something in hand it is fed, sheared, ridden ... as usual. A trader's
+            // llama takes shears, or a lead of one's own.
+            Some(Leash::Knot { .. } | Leash::Mob { .. })
+                if stack.is_empty() && mob.leader.is_none() =>
+            {
                 self.unleash_mob(target, drop, "minecraft:item.lead.untied");
                 true
             }
@@ -451,7 +644,14 @@ impl World {
         };
         let drop = pays(p);
         let survival = p.survival();
-        let own = self.mobs.get(&target).is_some_and(|m| m.leash.is_some());
+        let own = self.leash_of(target).is_some();
+        let trader = self
+            .mobs
+            .get(&target)
+            .is_some_and(|m| m.kind == MobKind::WanderingTrader);
+        if trader {
+            return false; // its llamas' leads are cut at the llamas
+        }
         let held = self.held_by(target);
         if !own && held.is_empty() {
             return false;
@@ -459,7 +659,7 @@ impl World {
         for mob in held.into_iter().chain(own.then_some(target)) {
             self.unleash_mob(mob, drop, "minecraft:item.lead.untied");
         }
-        if let Some(at) = self.mobs.get(&target).map(|m| m.pos) {
+        if let Some(at) = self.led_pos(target) {
             self.play_sound_at("minecraft:item.shears.snip", at, 1.0, 1.0, None);
         }
         if survival {
@@ -472,7 +672,7 @@ impl World {
     fn holds_through(&self, mob: i32, target: i32) -> bool {
         let mut at = target;
         for _ in 0..64 {
-            match self.mobs.get(&at).and_then(|m| m.leash) {
+            match self.leash_of(at) {
                 Some(Leash::Mob { id, .. }) if id == mob => return true,
                 Some(Leash::Mob { id, .. }) => at = id,
                 _ => return false,
@@ -481,10 +681,14 @@ impl World {
         true // a chain this long: better not add to it
     }
 
-    /// Ties the mobs `player` leads to the mob `target`. Returns whether there were
-    /// any.
+    /// Ties the mobs and boats `player` leads to the mob or boat `target`. Returns
+    /// whether there were any.
     fn tie_to_mob(&mut self, player: i32, target: i32) -> bool {
-        let Some(uuid) = self.mobs.get(&target).map(|m| m.uuid) else {
+        let uuid = match self.mobs.get(&target) {
+            Some(m) => Some(m.uuid),
+            None => self.boats.get(&target).map(|b| b.uuid()),
+        };
+        let Some(uuid) = uuid else {
             return false;
         };
         let mobs: Vec<i32> = self
@@ -498,8 +702,9 @@ impl World {
         for &mob in &mobs {
             self.leash_mob(mob, Leash::Mob { id: target, uuid });
         }
-        let at = self.mobs[&target].pos;
-        self.play_sound_at("minecraft:item.lead.tied", at, 1.0, 1.0, None);
+        if let Some(at) = self.led_pos(target) {
+            self.play_sound_at("minecraft:item.lead.tied", at, 1.0, 1.0, None);
+        }
         true
     }
 
@@ -549,9 +754,11 @@ impl World {
         let mobs: Vec<i32> = self
             .held_by(player)
             .into_iter()
-            .filter(|id| {
-                let at = self.mobs[id].pos;
-                (0..3).map(|i| (at[i] - centre[i]).powi(2)).sum::<f64>() <= TIE_RANGE * TIE_RANGE
+            .filter(|&id| {
+                self.led_pos(id).is_some_and(|at| {
+                    (0..3).map(|i| (at[i] - centre[i]).powi(2)).sum::<f64>()
+                        <= TIE_RANGE * TIE_RANGE
+                })
             })
             .collect();
         if mobs.is_empty() {
@@ -644,6 +851,26 @@ impl World {
         true
     }
 
+    /// A projectile at `at`: a knot there comes undone, its leads dropping. Returns
+    /// whether it hit one.
+    pub(super) fn shoot_knot(&mut self, at: [f64; 3]) -> bool {
+        let hit = state(self).and_then(|s| {
+            s.knots.iter().find_map(|(&id, k)| {
+                let c = k.centre();
+                let beside = KNOT_SIZE.0 / 2.0 + SHOT_MARGIN;
+                let up = at[1] - c[1];
+                ((at[0] - c[0]).abs() <= beside
+                    && (at[2] - c[2]).abs() <= beside
+                    && (-SHOT_MARGIN..=KNOT_SIZE.1 + SHOT_MARGIN).contains(&up))
+                .then_some(id)
+            })
+        });
+        if let Some(id) = hit {
+            self.break_knot(id, true);
+        }
+        hit.is_some()
+    }
+
     fn break_knot(&mut self, id: i32, drop: bool) {
         for mob in self.held_by(id) {
             self.unleash_mob(mob, drop, "minecraft:item.lead.untied");
@@ -657,10 +884,14 @@ impl World {
     /// leashed mobs are kept near what holds them. Only the leashed mobs are looked at.
     pub(super) fn tick_leads(&mut self) {
         if state(self).is_none_or(|s| {
-            s.leashed.is_empty() && s.knots.is_empty() && s.ghast_holders.is_empty()
+            s.leashed.is_empty()
+                && s.knots.is_empty()
+                && s.ghast_holders.is_empty()
+                && s.away.is_empty()
         }) {
             return; // nothing on a lead, no knots, no happy ghast shown holding leads
         }
+        self.bring_back_led();
         // Knots whose fence is gone break.
         let fenceless: Vec<i32> = state(self)
             .map(|s| {
@@ -679,36 +910,25 @@ impl World {
             .map(|s| s.leashed.iter().map(|(&id, &at)| (id, at)).collect())
             .unwrap_or_default();
         for (id, at) in leashed {
-            let Some(m) = self.mobs.get(&id) else {
+            let Some(now) = self.led_pos(id) else {
                 // Gone without being unloaded (into a hive, converted away, ...): the
                 // lead drops where it was. One unloaded with its chunk comes back with it.
                 let leads = state_mut(self);
                 leads.leashed.remove(&id);
                 leads.goals.remove(&id);
-                let chunk = (
-                    (at[0].floor() as i32).div_euclid(16),
-                    (at[2].floor() as i32).div_euclid(16),
-                );
-                if self.chunks.contains_key(&chunk) {
+                if self.chunks.contains_key(&chunk_of(at)) {
                     self.drop_lead(at);
                 }
                 continue;
             };
-            if m.leash.is_none() {
+            if self.leash_of(id).is_none() {
                 state_mut(self).leashed.remove(&id);
                 continue;
             }
-            if self.chunks.contains_key(&m.chunk()) {
+            if self.chunks.contains_key(&chunk_of(now)) {
                 self.tick_leashed(id);
             }
-            if let Some(pos) = self
-                .mobs
-                .get(&id)
-                .filter(|m| m.leash.is_some())
-                .map(|m| m.pos)
-            {
-                state_mut(self).leashed.insert(id, pos);
-            }
+            self.track_leash(id);
         }
 
         self.show_ghast_holders();
@@ -717,7 +937,7 @@ impl World {
         let mut used = HashSet::new();
         let mut fences = HashSet::new();
         for id in state(self).into_iter().flat_map(|s| s.leashed.keys()) {
-            match self.mobs.get(id).and_then(|m| m.leash) {
+            match self.leash_of(*id) {
                 Some(Leash::Knot { id: knot, .. }) => {
                     used.insert(knot);
                 }
@@ -746,13 +966,11 @@ impl World {
     }
 
     fn tick_leashed(&mut self, id: i32) {
-        let Some(mob) = self.mobs.get(&id) else {
+        let Some(leash) = self.leash_of(id) else {
             return;
         };
-        let Some(leash) = mob.leash else {
-            return;
-        };
-        if !mob.alive() {
+        let kind = self.mobs.get(&id).map(|m| m.kind);
+        if self.mobs.get(&id).is_some_and(|m| !m.alive()) {
             self.unleash_mob(id, true, "minecraft:item.lead.untied");
             return;
         }
@@ -764,46 +982,68 @@ impl World {
                     .iter()
                     .find(|(_, p)| p.alive && p.profile.uuid == uuid)
                     .map(|(&pid, _)| pid);
-                // A mob holder (looked for now and then: it takes a walk over all mobs).
-                let by_mob = if found.is_none() && waited.is_multiple_of(20) {
-                    self.mobs
-                        .iter()
-                        .find(|(_, m)| m.uuid == uuid && m.alive())
-                        .map(|(&hid, m)| (hid, m.kind))
+                let look = found.is_none()
+                    && if waited == AWAY {
+                        self.tick.is_multiple_of(u64::from(LOOK_EVERY))
+                    } else {
+                        waited.is_multiple_of(LOOK_EVERY)
+                    };
+                // A mob or boat holding it (looked for now and then: it takes a walk
+                // over all of them).
+                let by_mob = if look && waited != AWAY {
+                    let boat = self.boats.iter().find(|(_, b)| b.uuid() == uuid);
+                    boat.map(|(&hid, _)| (hid, None)).or_else(|| {
+                        self.mobs
+                            .iter()
+                            .find(|(_, m)| m.uuid == uuid && m.alive())
+                            .map(|(&hid, m)| (hid, Some(m.kind)))
+                    })
                 } else {
                     None
                 };
+                // A player who is in another dimension is waited for; one who is logged
+                // out takes it out of the world.
+                if look && by_mob.is_none() {
+                    if self.tab.has(uuid) {
+                        self.set_leash(
+                            id,
+                            Leash::Uuid {
+                                uuid,
+                                waited: AWAY,
+                            },
+                        );
+                        return;
+                    }
+                    if self.player_known(uuid) && self.stow_led(uuid, id) {
+                        return;
+                    }
+                }
                 match (found, by_mob) {
                     (Some(pid), _) => {
                         let holder = Leash::Player { id: pid, uuid };
                         self.leash_mob(id, holder);
                         holder
                     }
-                    (None, Some((trader, MobKind::WanderingTrader)))
-                        if mob.kind == MobKind::TraderLlama =>
-                    {
-                        // Back with its trader, which leads it as Levitas's traders do.
-                        let m = self.mobs.get_mut(&id).expect("checked above");
-                        m.leash = None;
-                        m.leader = Some(trader);
-                        state_mut(self).leashed.remove(&id);
-                        return;
-                    }
-                    (None, Some((hid, _))) => {
+                    (None, Some((hid, by))) => {
+                        if by == Some(MobKind::WanderingTrader)
+                            && kind == Some(MobKind::TraderLlama)
+                        {
+                            // Back with its trader.
+                            let m = self.mobs.get_mut(&id).expect("has a kind");
+                            m.leader = Some(hid);
+                        }
                         let holder = Leash::Mob { id: hid, uuid };
                         self.leash_mob(id, holder);
                         holder
                     }
+                    (None, None) if waited == AWAY => return,
                     (None, None) if waited >= HOLDER_WAIT_TICKS => {
                         self.unleash_mob(id, true, "minecraft:item.lead.break");
                         return;
                     }
                     (None, None) => {
-                        let m = self.mobs.get_mut(&id).expect("checked above");
-                        m.leash = Some(Leash::Uuid {
-                            uuid,
-                            waited: waited + 1,
-                        });
+                        let waited = waited + 1;
+                        self.set_leash(id, Leash::Uuid { uuid, waited });
                         return;
                     }
                 }
@@ -824,35 +1064,30 @@ impl World {
             held => held,
         };
         // Where the lead is held, and the block to walk back to (the holder's feet).
+        let mut ghast = None;
         let at = match leash {
-            Leash::Player { id: pid, .. } => self.players.get(&pid).filter(|p| p.alive).map(|p| {
-                let feet = BlockPos::new(
-                    p.pos[0].floor() as i32,
-                    p.pos[1].floor() as i32,
-                    p.pos[2].floor() as i32,
-                );
-                ([p.pos[0], p.pos[1] + 1.0, p.pos[2]], feet)
-            }),
+            Leash::Player { id: pid, .. } => self
+                .players
+                .get(&pid)
+                .filter(|p| p.alive)
+                .map(|p| ([p.pos[0], p.pos[1] + 1.0, p.pos[2]], feet_of(p.pos))),
             Leash::Knot { id: knot, pos } => state(self)
                 .and_then(|s| s.knots.get(&knot))
                 .map(|k| (k.centre(), pos)),
             Leash::Mob { id: hid, uuid } => match self.mobs.get(&hid) {
                 Some(h) if h.alive() => {
-                    let feet = BlockPos::new(
-                        h.pos[0].floor() as i32,
-                        (h.pos[1] + 0.01).floor() as i32,
-                        h.pos[2].floor() as i32,
-                    );
-                    Some((hold_point(h), feet))
+                    ghast = (h.kind == MobKind::HappyGhast).then_some(h.yaw);
+                    Some((hold_point(h), feet_of(h.pos)))
                 }
                 Some(_) => None,
-                None => {
-                    // Unloaded with its chunk, maybe: waited for as a saved holder is.
-                    let m = self.mobs.get_mut(&id).expect("checked above");
-                    m.leash = Some(Leash::Uuid { uuid, waited: 0 });
-                    m.leash_pull = false;
-                    return;
-                }
+                None => match self.boats.get(&hid) {
+                    Some(b) => Some((b.middle(), feet_of(b.pos))),
+                    None => {
+                        // Unloaded with its chunk, maybe: waited for as a saved holder is.
+                        self.set_leash(id, Leash::Uuid { uuid, waited: 0 });
+                        return;
+                    }
+                },
             },
             _ => None,
         };
@@ -861,7 +1096,15 @@ impl World {
             self.unleash_mob(id, true, "minecraft:item.lead.break");
             return;
         };
-        let mut mob = self.mobs.remove(&id).expect("checked above");
+        if self.boats.contains_key(&id) {
+            if !self.pull_boat(id, at, (FREE, BREAK), ghast) {
+                self.unleash_mob(id, true, "minecraft:item.lead.break");
+            }
+            return;
+        }
+        let Some(mut mob) = self.mobs.remove(&id) else {
+            return;
+        };
         let (free, snap) = reach_of(mob.kind);
         let d = [0, 1, 2].map(|i| at[i] - mob.pos[i]);
         let distance = d.iter().map(|v| v * v).sum::<f64>().sqrt();
@@ -870,9 +1113,14 @@ impl World {
             self.unleash_mob(id, true, "minecraft:item.lead.break");
             return;
         }
-        // Wandering stays within the lead.
+        // Wandering stays within the lead, and close to a fence.
+        let roam = if matches!(leash, Leash::Knot { .. }) {
+            FENCE_ROAM
+        } else {
+            free
+        };
         if let Some((t, _)) = mob.target {
-            if (t[0] - at[0]).hypot(t[1] - at[2]) > free {
+            if (t[0] - at[0]).hypot(t[1] - at[2]) > roam {
                 mob.target = None;
                 mob.path.clear();
             }
@@ -897,6 +1145,11 @@ impl World {
             if d[1] > 1.0 {
                 mob.vel[1] = mob.vel[1].max(d[1] * pull);
             }
+            // Held back like this, it does not land hard.
+            mob.fall_distance = mob.fall_distance.min(1.0);
+            if let Some(yaw) = ghast.filter(|_| super::towing::hangs_from_four(&mob)) {
+                super::towing::hang(&mut mob, yaw);
+            }
         } else if mob.leash_pull {
             // Back within the lead: its own ways again.
             mob.leash_pull = false;
@@ -914,7 +1167,7 @@ impl World {
         let holding: HashSet<i32> = leads
             .leashed
             .keys()
-            .filter_map(|id| match self.mobs.get(id).and_then(|m| m.leash) {
+            .filter_map(|&id| match self.leash_of(id) {
                 Some(Leash::Mob { id: hid, .. }) => Some(hid),
                 _ => None,
             })
@@ -945,6 +1198,89 @@ impl World {
         state_mut(self).ghast_holders = holding;
     }
 
+    fn set_leash(&mut self, id: i32, leash: Leash) {
+        if let Some(m) = self.mobs.get_mut(&id) {
+            m.leash = Some(leash);
+            m.leash_pull = false;
+        } else if let Some(b) = self.boats.get_mut(&id) {
+            b.leash = Some(leash);
+        }
+    }
+
+    /// A player leaves this dimension: logged out, what they lead goes with them;
+    /// otherwise it waits on its lead for them to come back.
+    pub(super) fn holder_leaves(&mut self, player: i32, logged_out: bool) {
+        let Some(uuid) = self
+            .players
+            .get(&player)
+            .filter(|p| p.alive)
+            .map(|p| p.profile.uuid)
+        else {
+            return; // the dead hold nothing
+        };
+        for id in self.held_by(player) {
+            if !(logged_out && self.stow_led(uuid, id)) {
+                self.set_leash(
+                    id,
+                    Leash::Uuid {
+                        uuid,
+                        waited: AWAY,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Takes what the player `uuid` leads (`id`, and all it holds in turn) out of the
+    /// world until they are back. Nothing another player rides goes. Returns whether it
+    /// went.
+    fn stow_led(&mut self, uuid: u128, id: i32) -> bool {
+        let mut chain = vec![id];
+        let mut next = 0;
+        while let Some(&at) = chain.get(next) {
+            chain.extend(self.held_by(at));
+            next += 1;
+        }
+        chain.retain(|&at| !self.ridden_by_player(at));
+        if chain.first() != Some(&id) {
+            return false;
+        }
+        for at in chain {
+            let Some((chunk, nbt)) = self.take_saved(at) else {
+                continue;
+            };
+            let leads = state_mut(self);
+            leads.leashed.remove(&at);
+            leads.goals.remove(&at);
+            leads.away.push(Stowed {
+                player: uuid,
+                chunk,
+                nbt,
+            });
+            self.mob_chunks.insert(chunk);
+        }
+        true
+    }
+
+    /// Players who are back have what they led brought back too.
+    fn bring_back_led(&mut self) {
+        let here = |w: &World, uuid: u128| {
+            w.players
+                .values()
+                .any(|p| p.alive && p.profile.uuid == uuid)
+        };
+        if !state(self).is_some_and(|s| s.away.iter().any(|a| here(self, a.player))) {
+            return;
+        }
+        let away = std::mem::take(&mut state_mut(self).away);
+        let (back, away): (Vec<Stowed>, Vec<Stowed>) =
+            away.into_iter().partition(|a| here(self, a.player));
+        state_mut(self).away = away;
+        for a in back {
+            self.load_vehicle_or_mob(&a.nbt, a.chunk);
+        }
+    }
+
     /// What players joining are sent: the knots.
     pub(super) fn knot_packets(&self) -> Vec<Writer> {
         state(self)
@@ -952,7 +1288,8 @@ impl World {
             .unwrap_or_default()
     }
 
-    /// The saved forms of the knots in chunk (`cx`, `cz`).
+    /// The saved forms of the knots in chunk (`cx`, `cz`), and of what was led there by
+    /// players now logged out.
     pub(super) fn saved_knots(&self, cx: i32, cz: i32) -> Vec<Compound> {
         state(self)
             .map(|s| {
@@ -960,21 +1297,35 @@ impl World {
                     .values()
                     .filter(|k| k.chunk() == (cx, cz))
                     .map(Knot::to_nbt)
+                    .chain(
+                        s.away
+                            .iter()
+                            .filter(|a| a.chunk == (cx, cz))
+                            .map(|a| a.nbt.clone()),
+                    )
                     .collect()
             })
             .unwrap_or_default()
     }
 
-    /// Chunks with knots in them.
+    /// Chunks with any of those in them.
     pub(super) fn knot_chunks(&self) -> Vec<(i32, i32)> {
         state(self)
-            .map(|s| s.knots.values().map(Knot::chunk).collect())
+            .map(|s| {
+                let away = s.away.iter().map(|a| a.chunk);
+                s.knots.values().map(Knot::chunk).chain(away).collect()
+            })
             .unwrap_or_default()
     }
 
     /// Takes the knots of an unloading chunk out of the world: mobs still about that
     /// are tied to them wait for the fence to be loaded again.
     pub(super) fn unload_knots(&mut self, cx: i32, cz: i32) -> bool {
+        let stowed = state(self).is_some_and(|s| s.away.iter().any(|a| a.chunk == (cx, cz)));
+        if stowed {
+            // Saved with the chunk, and stowed again if it loads before they are back.
+            state_mut(self).away.retain(|a| a.chunk != (cx, cz));
+        }
         let gone: Vec<(i32, BlockPos)> = state(self)
             .map(|s| {
                 s.knots
@@ -986,13 +1337,11 @@ impl World {
             .unwrap_or_default();
         for &(id, pos) in &gone {
             for mob in self.held_by(id) {
-                if let Some(m) = self.mobs.get_mut(&mob) {
-                    m.leash = Some(Leash::Fence(pos));
-                }
+                self.set_leash(mob, Leash::Fence(pos));
             }
             self.remove_knot(id);
         }
-        !gone.is_empty()
+        stowed || !gone.is_empty()
     }
 
     /// Brings back a knot from a loaded chunk. Returns whether `nbt` was one.
@@ -1432,7 +1781,8 @@ mod tests {
         w.track_leash(llama);
         w.tick_leads();
         assert_eq!(w.mobs[&llama].leader, Some(trader));
-        assert!(w.mobs[&llama].leash.is_none());
+        assert!(matches!(w.mobs[&llama].leash, Some(Leash::Mob { id, .. }) if id == trader));
+        assert!(!w.mobs[&llama].persistent, "still leaves with it");
         assert_eq!(leads_on_ground(&w), 0);
     }
 
