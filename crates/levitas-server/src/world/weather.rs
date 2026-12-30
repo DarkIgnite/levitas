@@ -317,6 +317,11 @@ impl World {
     /// A lightning bolt at `at`: shown and heard, setting fires, hurting and changing
     /// what it hits, powering the rod it lands on.
     pub(super) fn strike_lightning(&mut self, at: [f64; 3]) {
+        self.game_event(
+            super::vibrations::Event::LightningStrike,
+            at,
+            super::vibrations::Cause::NONE,
+        );
         let id = next_entity_id();
         let uuid = (u128::from(self.rng.next_u64()) << 64) | u128::from(self.rng.next_u64());
         self.broadcast(

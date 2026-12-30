@@ -210,7 +210,7 @@ impl Who {
         if w.players.contains_key(&id) {
             Some(Who::Player(id))
         } else {
-            w.mobs.contains_key(&id).then_some(Who::Mob(id))
+            w.known_mob(id).map(|_| Who::Mob(id))
         }
     }
 }
@@ -478,6 +478,9 @@ struct Gait {
     /// How far it fell.
     fallen: f64,
     in_water: bool,
+    /// What a player rides, and the armour they wear.
+    riding: Option<i32>,
+    worn: Option<[i32; 4]>,
     seen: u64,
 }
 
@@ -491,6 +494,8 @@ pub(super) struct Vibrations {
     /// When a warden last had its turn.
     warden_seen: Option<u64>,
     gaits: HashMap<i32, Gait>,
+    /// How many events were raised while something listened.
+    raised: u64,
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -525,7 +530,11 @@ impl World {
         let sensors = !self.block_index.is_empty(Watch::Sensor) && event.frequency() > 0;
         let shriekers =
             event == Event::TendrilsClicking && !self.block_index.is_empty(Watch::Shrieker);
-        if !(warden || sensors || shriekers) || !self.makes_vibration(event, &cause) {
+        if !(warden || sensors || shriekers) {
+            return;
+        }
+        self.vibrations.raised += 1;
+        if !self.makes_vibration(event, &cause) {
             return;
         }
         if warden && event != Event::Flap {
@@ -944,6 +953,8 @@ impl World {
                             on_ground,
                             fallen: 0.0,
                             in_water,
+                            riding: None,
+                            worn: None,
                             seen: now,
                         },
                     );
@@ -1016,6 +1027,35 @@ impl World {
                     );
                 }
             }
+            // Getting on and off, and putting armour on or taking it off.
+            for (id, p) in &self.players {
+                let Some(g) = gaits.get_mut(id) else {
+                    continue;
+                };
+                let cause = Cause::player(*id);
+                if g.riding != p.riding {
+                    let event = if p.riding.is_some() {
+                        Event::EntityMount
+                    } else {
+                        Event::EntityDismount
+                    };
+                    events.push((event, p.pos, cause));
+                    g.riding = p.riding;
+                }
+                let worn = [5, 6, 7, 8].map(|s: usize| {
+                    let piece = p.inventory.slots[s];
+                    if piece.is_empty() { -1 } else { piece.item }
+                });
+                if let Some(old) = g.worn.replace(worn) {
+                    for (old, new) in old.into_iter().zip(worn) {
+                        if new >= 0 && old != new {
+                            events.push((Event::Equip, p.pos, cause));
+                        } else if new < 0 && old >= 0 {
+                            events.push((Event::Unequip, p.pos, cause));
+                        }
+                    }
+                }
+            }
             if now.is_multiple_of(GLIDE_TICKS) {
                 for (&id, p) in &self.players {
                     if p.alive && p.gliding {
@@ -1084,6 +1124,160 @@ pub(super) fn block_placed(w: &mut World, player: i32, pos: BlockPos, state: u16
     if let Some(BlockEntity::Listener(l)) = w.block_entities.get_mut(&pos) {
         l.deaf_until = now + COOLDOWN_TICKS;
     }
+}
+
+/// Runs `act`, a player using the block at `pos`, and lets a change of that block be
+/// heard when nothing about it was yet (a cake eaten, a lectern given a book, copper
+/// waxed, ...).
+pub(super) fn using_block(
+    w: &mut World,
+    player: i32,
+    hand: i32,
+    pos: BlockPos,
+    act: impl FnOnce(&mut World),
+) {
+    let before = (w.loaded_block(pos), w.vibrations.raised);
+    let bone_meal = w.players.get(&player).is_some_and(|p| {
+        ItemInfo::get(p.inventory.slots[p.hand_slot(hand)].item)
+            .is_some_and(|i| i.name == "minecraft:bone_meal")
+    });
+    act(w);
+    let (Some(old), Some(new)) = (before.0, w.loaded_block(pos)) else {
+        return;
+    };
+    if old == new || before.1 != w.vibrations.raised {
+        return;
+    }
+    let level = |s: u16| {
+        let name = blocks::name(s);
+        name.ends_with("cauldron").then(|| match prop(s, "level") {
+            Some(l) => l.parse::<i32>().unwrap_or(0),
+            None if name == "minecraft:cauldron" => 0,
+            None => 3,
+        })
+    };
+    // Repeaters and comparators change their setting unheard.
+    let event = match (blocks::name(old), level(old), level(new)) {
+        ("minecraft:repeater" | "minecraft:comparator", ..) => return,
+        (_, Some(a), Some(b)) if b > a => Event::FluidPlace,
+        (_, Some(_), Some(_)) => Event::FluidPickup,
+        _ if bone_meal => Event::ItemInteractFinish,
+        _ => Event::BlockChange,
+    };
+    w.block_event_heard(event, pos, Cause::player(player));
+}
+
+/// A player stopped using what they held: a bow, a shield, a spyglass.
+pub(super) fn item_let_go(w: &mut World, player: i32) {
+    let Some(p) = w.players.get(&player) else {
+        return;
+    };
+    if p.drawing.is_some() || p.blocking.is_some() || p.using_spyglass.is_some() {
+        let at = p.pos;
+        w.game_event(Event::ItemInteractFinish, at, Cause::player(player));
+    }
+}
+
+/// A player ate or drank up an item. Milk makes no vibration of its own.
+pub(super) fn consumed(w: &mut World, player: i32, item: i32) {
+    let Some(at) = w.players.get(&player).map(|p| p.pos) else {
+        return;
+    };
+    w.game_event(Event::ItemInteractFinish, at, Cause::player(player));
+    let event = match ItemInfo::get(item).map_or("", |i| i.name) {
+        "minecraft:milk_bucket" => return,
+        "minecraft:potion" | "minecraft:ominous_bottle" => Event::Drink,
+        _ => Event::Eat,
+    };
+    w.game_event(event, at, Cause::player(player));
+}
+
+/// A door, trapdoor or gate opened or closed.
+pub(super) fn opened(w: &mut World, player: Option<i32>, pos: BlockPos, open: bool) {
+    let event = if open {
+        Event::BlockOpen
+    } else {
+        Event::BlockClose
+    };
+    w.block_event_heard(event, pos, Cause::by(player.map(Who::Player)));
+}
+
+/// A player used a button or lever.
+pub(super) fn switched(w: &mut World, player: i32, pos: BlockPos, on: bool) {
+    let event = if on {
+        Event::BlockActivate
+    } else {
+        Event::BlockDeactivate
+    };
+    w.block_event_heard(event, pos, Cause::player(player));
+}
+
+/// A player opened or closed a chest, barrel or shulker box.
+pub(super) fn container_used(w: &mut World, player: i32, pos: Option<BlockPos>, open: bool) {
+    let Some((pos, state)) = pos.and_then(|p| Some((p, w.loaded_block(p)?))) else {
+        return;
+    };
+    let lid = blocks::is_chest(state)
+        || block_has_tag(state, "minecraft:shulker_boxes")
+        || matches!(blocks::name(state), "minecraft:barrel" | "minecraft:ender_chest");
+    if lid {
+        let event = if open {
+            Event::ContainerOpen
+        } else {
+            Event::ContainerClose
+        };
+        w.block_event_heard(event, pos, Cause::player(player));
+    }
+}
+
+/// A block lost its support. Rails and redstone on the floor go unheard.
+pub(super) fn popped(w: &mut World, pos: BlockPos, state: u16) {
+    if block_has_tag(state, "minecraft:rails")
+        || matches!(
+            blocks::name(state),
+            "minecraft:redstone_wire" | "minecraft:repeater" | "minecraft:comparator"
+        )
+    {
+        return;
+    }
+    w.block_event_heard(Event::BlockDestroy, pos, Cause::NONE.with_block(state));
+}
+
+/// `shooter` (0: nobody) shot or threw something from `at`.
+pub(super) fn shot(w: &mut World, shooter: i32, at: [f64; 3]) {
+    let who = Who::of(w, shooter);
+    w.game_event(Event::ProjectileShoot, at, Cause::by(who));
+}
+
+/// A mob did something worth hearing: it shook, rolled up, dug, roared.
+pub(super) fn acted(w: &mut World, mob: i32, at: [f64; 3]) {
+    w.game_event(Event::EntityAction, at, Cause::mob(mob));
+}
+
+/// A player (0: a dispenser) sheared something at `at`.
+pub(super) fn sheared(w: &mut World, player: i32, at: [f64; 3]) {
+    let who = Who::of(w, player);
+    w.game_event(Event::Shear, at, Cause::by(who));
+}
+
+/// A player fed or handled a mob at `at`.
+pub(super) fn interacted(w: &mut World, player: i32, at: [f64; 3]) {
+    w.game_event(Event::EntityInteract, at, Cause::player(player));
+}
+
+/// An entity was put into the world with an item.
+pub(super) fn entity_placed(w: &mut World, player: Option<i32>, at: [f64; 3]) {
+    w.game_event(Event::EntityPlace, at, Cause::by(player.map(Who::Player)));
+}
+
+/// A player filled or emptied a bucket or bottle at `pos`.
+pub(super) fn fluid_moved(w: &mut World, player: i32, pos: BlockPos, picked_up: bool) {
+    let event = if picked_up {
+        Event::FluidPickup
+    } else {
+        Event::FluidPlace
+    };
+    w.block_event_heard(event, pos, Cause::player(player));
 }
 
 /// A player broke a block.

@@ -295,6 +295,7 @@ impl World {
         }
         self.boats.insert(boat_id, boat);
         self.play_sound_at("minecraft:entity.boat.paddle_water", at, 1.0, 1.0, None);
+        super::vibrations::entity_placed(self, Some(id), at);
         if survival {
             let p = self.players.get_mut(&id).expect("player exists");
             p.inventory.take(slot, 1);

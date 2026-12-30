@@ -515,6 +515,7 @@ impl World {
                 };
                 self.set_block_updating(pos, taken);
                 self.play_sound(&format!("minecraft:item.bucket.{sound}"), pos, None);
+                super::vibrations::fluid_moved(self, id, pos, true);
                 self.exchange_held(id, slot, filled);
                 if let Some(bucket) = ItemInfo::id_of(filled) {
                     self.advance(
@@ -561,6 +562,7 @@ impl World {
                     Fluid::Lava => "empty_lava",
                 };
                 self.play_sound(&format!("minecraft:item.bucket.{sound}"), pos, None);
+                super::vibrations::fluid_moved(self, id, pos, false);
                 self.exchange_held(id, slot, "minecraft:bucket");
             }
         }

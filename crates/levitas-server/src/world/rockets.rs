@@ -72,6 +72,7 @@ impl World {
         attached: Option<i32>,
         angled: bool,
     ) {
+        super::vibrations::shot(self, shooter.unwrap_or(0), pos);
         let flight = u32::from(crate::fireworks::get(stack.firework).flight.max(1));
         let life = 10 * flight + self.rng.below(6) + self.rng.below(7);
         let rocket = Rocket {

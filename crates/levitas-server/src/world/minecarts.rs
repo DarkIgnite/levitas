@@ -461,6 +461,7 @@ impl World {
             self.broadcast(packet, None);
         }
         self.carts.insert(cart_id, cart);
+        super::vibrations::entity_placed(self, Some(id), at);
         if survival {
             let p = self.players.get_mut(&id).expect("checked above");
             p.inventory.take(slot, 1);

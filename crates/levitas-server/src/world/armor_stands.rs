@@ -323,6 +323,7 @@ impl World {
         }
         self.armor_stands.insert(sid, stand);
         self.play_sound("minecraft:entity.armor_stand.place", foot, None);
+        super::vibrations::entity_placed(self, Some(id), super::block_index::centre(foot));
         if survival {
             let p = self.players.get_mut(&id).expect("checked above");
             p.inventory.take(slot, 1);

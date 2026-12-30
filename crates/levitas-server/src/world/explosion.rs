@@ -42,6 +42,11 @@ impl World {
         power: f32,
         by: &'static str,
     ) -> Vec<BlockPos> {
+        self.game_event(
+            super::vibrations::Event::Explode,
+            centre,
+            super::vibrations::Cause::NONE,
+        );
         // Mobs' explosions (creepers, fireballs) leave blocks alone without `mobGriefing`.
         let by_mob = !matches!(by, "TNT" | "End Crystal" | "[Intentional Game Design]");
         let destroyed = if by_mob && !crate::rules::bool("mob_griefing") {

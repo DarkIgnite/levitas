@@ -148,6 +148,7 @@ impl World {
         self.thrown.insert(t_id, thrown);
         let pitch = 0.4 / (self.rng.f64() as f32 * 0.4 + 0.8);
         self.play_sound_at(kind.sound(), eye, 0.5, pitch, None);
+        super::vibrations::shot(self, id, eye);
         let p = self.players.get_mut(&id).expect("player exists");
         if survival {
             p.inventory.take(slot, 1);
@@ -185,6 +186,7 @@ impl World {
         self.broadcast(spawn_packet(t_id, &thrown), None);
         self.broadcast(item_data(t_id, &thrown), None);
         self.thrown.insert(t_id, thrown);
+        super::vibrations::shot(self, thrower, pos);
     }
 
     /// Throws a splash potion from an entity (like a witch).
@@ -211,6 +213,7 @@ impl World {
         self.broadcast(item_data(t_id, &thrown), None);
         self.thrown.insert(t_id, thrown);
         self.play_sound_at("minecraft:entity.splash_potion.throw", pos, 0.5, 1.0, None);
+        super::vibrations::shot(self, thrower, pos);
     }
 
     /// Thrown things in flight, for a player who just arrived.
@@ -352,6 +355,12 @@ impl World {
                     return;
                 };
                 self.play_sound_at("minecraft:entity.player.teleport", t.pos, 1.0, 1.0, None);
+                let from = self.players[&id].pos;
+                self.game_event(
+                    super::vibrations::Event::Teleport,
+                    from,
+                    super::vibrations::Cause::player(id),
+                );
                 self.teleport(id, t.pos);
                 self.damage(id, PEARL_DAMAGE, Damage::Fall);
                 // One pearl in twenty brings an endermite along.

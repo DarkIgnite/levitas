@@ -299,6 +299,7 @@ impl World {
     }
 
     fn play_open_sound(&mut self, pos: BlockPos, state: u16, open: bool) {
+        super::vibrations::opened(self, None, pos, open);
         let n = blocks::name(state);
         let kind = if n.contains("iron") {
             "iron"

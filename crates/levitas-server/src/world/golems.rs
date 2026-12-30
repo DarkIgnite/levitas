@@ -295,6 +295,7 @@ impl World {
         mob.sheared = true;
         self.send_to_viewers(&mob, snow_golem_data(target, false));
         self.play_sound_at("minecraft:entity.snow_golem.shear", mob.pos, 1.0, 1.0, None);
+        super::vibrations::sheared(self, id, mob.pos);
         if let Some(item) = ItemInfo::id_of("minecraft:carved_pumpkin") {
             self.scatter_item(
                 [mob.pos[0], mob.pos[1] + 1.7, mob.pos[2]],

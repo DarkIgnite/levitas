@@ -4,6 +4,7 @@
 
 use levitas_registry::entity_type;
 
+use super::vibrations::{Cause, Event};
 use super::*;
 
 /// Ticks a lit TNT block burns before it explodes.
@@ -87,6 +88,7 @@ impl World {
             self.broadcast(packet, None);
         }
         self.play_sound("minecraft:entity.tnt.primed", pos, None);
+        self.block_event_heard(Event::PrimeFuse, pos, Cause::NONE);
         self.tnt.insert(id, tnt);
     }
 

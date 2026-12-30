@@ -8,6 +8,7 @@
 
 use levitas_registry::{block_entity_type, STATE_BLOCK};
 
+use super::vibrations::{Cause, Event};
 use super::*;
 use crate::blocks::{self, offset, prop, with, with_bool, Dir};
 
@@ -75,6 +76,7 @@ impl World {
         self.block_event(pos, state, 0, 0);
         // Allays near it hear it.
         super::allays::note_played(self, pos);
+        self.block_event_heard(Event::NoteBlockPlay, pos, Cause::NONE);
     }
 
     /// Using a note block raises its note and plays it.
@@ -110,6 +112,7 @@ impl World {
         let state = self.block(pos);
         self.block_event(pos, state, BELL_RING, from.face() as u8);
         self.play_sound("minecraft:block.bell.use", pos, None);
+        self.block_event_heard(Event::BlockChange, pos, Cause::NONE);
         // Villagers within 32 blocks run home for a while.
         let until = self.tick + BELL_ALARM_TICKS;
         self.bell_alarms.retain(|&(p, _)| p != pos);

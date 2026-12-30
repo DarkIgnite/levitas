@@ -230,6 +230,11 @@ impl World {
                 mob.fuse = Some(0);
                 self.send_to_viewers(mob, creeper_swell(id, true));
                 self.play_sound_at("minecraft:entity.creeper.primed", mob.pos, 1.0, 0.5, None);
+                self.game_event(
+                    super::vibrations::Event::PrimeFuse,
+                    mob.pos,
+                    super::vibrations::Cause::mob(id),
+                );
             } else if mob.fuse.is_some() && distance > FUSE_CANCEL_DISTANCE {
                 mob.fuse = None;
                 self.send_to_viewers(mob, creeper_swell(id, false));

@@ -430,6 +430,7 @@ impl World {
             What::Painting { .. } => "minecraft:entity.painting.place",
         };
         self.play_sound(sound, block, None);
+        super::vibrations::entity_placed(self, Some(id), super::block_index::centre(block));
         self.hanging.insert(hid, hanging);
         if survival {
             let p = self.players.get_mut(&id).expect("checked above");

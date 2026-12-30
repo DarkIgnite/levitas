@@ -91,6 +91,7 @@ impl World {
         dir: [f64; 3],
         large: bool,
     ) {
+        super::vibrations::shot(self, shooter, from);
         let fireball = Fireball {
             pos: from,
             vel: normalized(dir).map(|v| v * ACCELERATION),

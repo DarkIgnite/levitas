@@ -2660,6 +2660,11 @@ impl World {
                 mob.target = None;
                 self.play_sound_at("minecraft:entity.enderman.teleport", from, 1.0, 1.0, None);
                 self.play_sound_at("minecraft:entity.enderman.teleport", at, 1.0, 1.0, None);
+                self.game_event(
+                    super::vibrations::Event::Teleport,
+                    from,
+                    super::vibrations::Cause::NONE,
+                );
                 return true;
             }
         }
@@ -3287,6 +3292,13 @@ impl World {
                 .varint(cause)
                 .bool(false),
         );
+        if mob.kind != MobKind::Warden {
+            self.game_event(
+                super::vibrations::Event::EntityDamage,
+                mob.pos,
+                super::vibrations::Cause::mob(target),
+            );
+        }
         if mob.health <= 0.0 {
             super::foxes::totem(self, target, &mut mob, damage_type);
         }
@@ -3369,6 +3381,13 @@ impl World {
         }
         mob.dying = Some(0);
         mob.health = 0.0;
+        if mob.kind != MobKind::Warden {
+            self.game_event(
+                super::vibrations::Event::EntityDie,
+                mob.pos,
+                super::vibrations::Cause::mob(id),
+            );
+        }
         mob.effects.clear();
         self.send_to_viewers(mob, entity_event(id, ENTITY_EVENT_MOB_DEATH));
         // A big magma cube breaks into two to four smaller ones.
@@ -3521,6 +3540,7 @@ impl World {
                     self.scatter_item(mob.pos, Stack::new(item, count));
                 }
                 self.mob_sound(&mob, "minecraft:entity.sheep.shear");
+                super::vibrations::sheared(self, id, mob.pos);
                 self.send_to_viewers(&mob, mob.wool_data(target));
                 self.mobs.insert(target, mob);
                 if self.players[&id].survival() {
@@ -3569,6 +3589,7 @@ impl World {
             self.send_to_viewers(&cow, p);
         }
         self.play_sound_at("minecraft:entity.mooshroom.shear", cow.pos, 1.0, 1.0, None);
+        super::vibrations::sheared(self, id, cow.pos);
         if let Some(item) = ItemInfo::id_of(mushroom) {
             self.scatter_item(
                 [cow.pos[0], cow.pos[1] + 1.0, cow.pos[2]],

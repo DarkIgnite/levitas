@@ -105,6 +105,7 @@ impl World {
             super::natural_spawning::keep(&mut mob);
             let sound = format!("minecraft:entity.{}.ambient", super::kin::sound_name(&mob));
             self.play_sound_at(&sound, mob.pos, 1.0, 1.0, None);
+            super::vibrations::interacted(self, player, mob.pos);
         }
         self.mobs.insert(target, mob);
         let held = self

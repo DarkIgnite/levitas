@@ -763,6 +763,7 @@ impl World {
         // The screen first, then the sound, as vanilla orders them.
         if first_viewer {
             self.container_opened(view, true);
+            super::vibrations::container_used(self, id, view.parts().first().map(|p| p.0), true);
         }
     }
 
@@ -1394,6 +1395,8 @@ impl World {
                 }
                 if last_viewer {
                     self.container_opened(open.view, false);
+                    let first = open.view.parts().first().map(|p| p.0);
+                    super::vibrations::container_used(self, id, first, false);
                 }
             }
             View::Inventory | View::CartChest(..) | View::Lectern(_) | View::Horse(..) => {}

@@ -1101,7 +1101,9 @@ impl World {
                 face,
                 cursor,
                 sequence,
-            } => self.use_item_on(id, hand, pos, face, cursor, sequence),
+            } => vibrations::using_block(self, id, hand, pos, |w| {
+                w.use_item_on(id, hand, pos, face, cursor, sequence)
+            }),
             Event::UseItem { id, hand, sequence } => self.use_item(id, hand, sequence),
             Event::CreativeSlot { id, slot, stack } => self.creative_slot(id, slot, stack),
             Event::ContainerClick {
@@ -1716,6 +1718,7 @@ impl World {
             }
             DROP_STACK | DROP_ITEM if alive => self.drop_held(id, status == DROP_STACK),
             RELEASE_USE_ITEM => {
+                vibrations::item_let_go(self, id);
                 if let Some(p) = self.players.get_mut(&id) {
                     p.eating = None;
                     p.brushing = None;

@@ -202,6 +202,7 @@ impl World {
                 self.set_block_updating(pos, with_bool(state, "powered", true));
                 self.schedule(pos, state, delay);
                 self.play_sound(&button_sound(name, true), pos, Some(id));
+                super::vibrations::switched(self, id, pos, true);
             }
             return true;
         }
@@ -243,6 +244,7 @@ impl World {
                 Some(id),
                 if on { 0.6 } else { 0.5 },
             );
+            super::vibrations::switched(self, id, pos, on);
             return true;
         }
         // Doors keep their open state on the lower half; the upper half follows it.
@@ -263,6 +265,7 @@ impl World {
         }
         self.set_block_updating(pos, new);
         self.play_sound(&toggle_sound(state, opening), pos, Some(id));
+        super::vibrations::opened(self, Some(id), pos, opening);
         true
     }
 
@@ -328,6 +331,7 @@ impl World {
 
     /// A block knocked off by an update: it disappears and drops its loot.
     pub(super) fn pop_block(&mut self, pos: BlockPos, state: u16) {
+        super::vibrations::popped(self, pos, state);
         self.set_block(pos, block::AIR);
         self.remove_block_entity(pos);
         self.broadcast(

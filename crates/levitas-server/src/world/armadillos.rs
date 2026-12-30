@@ -523,6 +523,7 @@ impl World {
         mob.panic = 0;
         let pitch = self.armadillo_pitch(mob);
         self.play_sound_at("minecraft:entity.armadillo.roll", mob.pos, 1.0, pitch, None);
+        super::vibrations::acted(self, id, mob.pos);
     }
 
     /// Starts unrolling.
@@ -531,6 +532,7 @@ impl World {
             return;
         }
         self.set_posture(id, mob, a, Posture::Unrolling);
+        super::vibrations::acted(self, id, mob.pos);
         self.play_sound_at(
             "minecraft:entity.armadillo.unroll_start",
             mob.pos,

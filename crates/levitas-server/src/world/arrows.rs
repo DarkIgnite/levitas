@@ -112,6 +112,7 @@ impl World {
             *v += spread * 0.0075 * inaccuracy;
         }
         let vel = d.map(|v| v * speed);
+        super::vibrations::shot(self, shooter, from);
         let id = next_entity_id();
         let arrow = Arrow {
             pos: from,
