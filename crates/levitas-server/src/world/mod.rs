@@ -99,6 +99,8 @@ mod rabbits;
 mod raids;
 mod ranged;
 mod redstone;
+#[cfg(test)]
+mod redstone_machines;
 mod riding_input;
 mod rockets;
 mod saved_entities;
