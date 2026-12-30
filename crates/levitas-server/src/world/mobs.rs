@@ -1166,7 +1166,7 @@ pub struct Mob {
     pub health: f32,
     pub(super) fall_distance: f64,
     pub(super) hurt_ticks: u32,
-    last_damage: f32,
+    pub(super) last_damage: f32,
     dying: Option<u32>,
     pub(super) panic: u32,
     /// Where the mob is walking to, and for how many more ticks it tries.

@@ -169,11 +169,13 @@ pub(super) fn play(w: &mut World, id: i32, mob: &mut Mob, scan: bool) {
         return;
     };
     if let Some(onto) = onto {
-        // Taken in the meantime, by one of the others?
+        // Taken in the meantime, by one of the others, or no longer on a hoglin itself?
+        let under = jockeys::root(w, onto, w.mobs.get(&onto).and_then(jockeys::mount_of));
+        let stands = w.mobs.get(&under).is_some_and(bears_piglins);
         let open = w
             .mobs
             .get(&onto)
-            .filter(|m| m.alive() && !jockeys::has_riders(m))
+            .filter(|m| stands && m.alive() && !jockeys::has_riders(m))
             .map(|m| m.pos);
         let Some(to) = open else {
             super::piglins::play(mob).onto = None;
@@ -351,6 +353,25 @@ mod tests {
         w.mobs.get_mut(&hoglin).unwrap().age = 0;
         run(&mut w, 2, |_| false);
         assert_eq!(w.mobs[&riders[0]].vehicle, None);
+    }
+
+    #[test]
+    fn nobody_climbs_on_a_piglin_that_just_got_off() {
+        let mut w = nether();
+        let hoglin = baby(&mut w, MobKind::Hoglin, [2.5, -60.0, 0.5]);
+        let other = baby(&mut w, MobKind::Piglin, [1.0, -60.0, 0.5]);
+        let id = baby(&mut w, MobKind::Piglin, [0.5, -60.0, 0.5]);
+        let mut mob = w.mobs.remove(&id).unwrap();
+        let p = super::super::piglins::play(&mut mob);
+        (p.hoglin, p.onto) = (Some(hoglin), Some(other));
+        play(&mut w, id, &mut mob, false);
+        assert_eq!(mob.vehicle, None);
+        // On the hoglin again it may.
+        jockeys::link(&mut w, other, hoglin);
+        w.mobs.get_mut(&other).unwrap().pos = [1.0, -60.0, 0.5];
+        super::super::piglins::play(&mut mob).onto = Some(other);
+        play(&mut w, id, &mut mob, false);
+        assert_eq!(mob.vehicle, Some(other));
     }
 
     #[test]

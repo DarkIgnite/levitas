@@ -1253,9 +1253,7 @@ impl World {
         for p in new.spawn_packets(id) {
             self.send_to_viewers(&new, p);
         }
-        if let Some(p) = super::jockeys::seated_packet(self, &new) {
-            self.send_to_viewers(&new, p);
-        }
+        super::jockeys::show_seated(self, &new);
         let sound = format!(
             "minecraft:entity.{}.converted_to_zombified",
             mob.kind.sound()

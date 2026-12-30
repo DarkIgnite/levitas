@@ -212,6 +212,8 @@ impl World {
             mob.target = Some(([target[0], target[2]], 20));
         } else if mob.kind.family() == MobKind::MagmaCube || mob.kind.flies() {
             // Magma cubes hop towards their prey, ghasts and blazes fly.
+        } else if super::spears::makes_room(mob, target) {
+            // Too near to strike with its spear.
         } else {
             let goal = BlockPos::new(
                 target[0].floor() as i32,
@@ -337,14 +339,25 @@ impl World {
                         if will_kill && self.infects(mob.kind, target_mob.kind) {
                             self.infect(mid, target_mob);
                         } else {
-                            self.hurt_mob(mid, &mut target_mob, damage, "mob");
+                            let by = if jab.is_some() {
+                                "minecraft:spear"
+                            } else {
+                                "mob"
+                            };
+                            self.hurt_mob(mid, &mut target_mob, damage, by);
                             // Dead ones too: their death plays out and clients drop them.
                             self.mobs.insert(mid, target_mob);
                         }
                     }
                 }
             } else if let Some(pid) = mob.hunting {
-                let hurt = self.damage_from(pid, damage, Damage::Mob(mob.kind.display()), Some(id));
+                let name = mob.kind.display();
+                let by = if jab.is_some() {
+                    Damage::Spear(name)
+                } else {
+                    Damage::Mob(name)
+                };
+                let hurt = self.damage_from(pid, damage, by, Some(id));
                 // A blocked blow pushes nobody.
                 if hurt {
                     let yaw = f64::from(yaw_towards(mob.pos, target)).to_radians();
@@ -384,11 +397,15 @@ impl World {
         zv.name = target_mob.name;
         zv.age = target_mob.age;
         zv.yaw = target_mob.yaw;
+        // It stays in its boat or minecart, or on its mount.
+        zv.vehicle = target_mob.vehicle;
+        zv.jockey = target_mob.jockey.take();
         zv.viewers = std::mem::take(&mut target_mob.viewers);
         self.send_to_viewers(&zv, items::remove_entity(mid));
         for p in zv.spawn_packets(mid) {
             self.send_to_viewers(&zv, p);
         }
+        super::jockeys::show_seated(self, &zv);
         self.play_sound_at(
             "minecraft:entity.zombie_villager.converted",
             pos,
@@ -1004,10 +1021,7 @@ impl World {
 
     /// Tries to spawn monster groups in the dark around each player.
     pub(super) fn tick_monster_spawning(&mut self) {
-        if !crate::rules::bool("spawn_mobs")
-            || !crate::rules::bool("spawn_monsters")
-            || crate::rules::difficulty() == crate::rules::Difficulty::Peaceful
-        {
+        if !crate::rules::bool("spawn_mobs") || !crate::rules::bool("spawn_monsters") {
             return;
         }
         let players: Vec<([f64; 3], (i32, i32))> = self
@@ -1063,6 +1077,12 @@ impl World {
         let Some((kind, size)) = picked else {
             return;
         };
+        // In Peaceful there are zombie horses only.
+        if kind != MobKind::ZombieHorse
+            && crate::rules::difficulty() == crate::rules::Difficulty::Peaceful
+        {
+            return;
+        }
         // Outpost pillagers and monument guardians do not need the dark.
         let any_light =
             matches!(kind, MobKind::Pillager | MobKind::Guardian) && structure.is_some();

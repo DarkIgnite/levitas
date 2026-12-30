@@ -74,8 +74,9 @@ pub struct Charge {
     pos: [f64; 3],
     /// Players near it: where they were a tick ago, and how fast they move.
     players: Vec<(i32, [f64; 3], [f64; 3])>,
-    /// Mobs near it, as of the last look around.
+    /// Mobs near it, as of the last look around, and when that was.
     mobs: Vec<i32>,
+    looked: Option<u64>,
     /// What it struck lately, and when.
     struck: Vec<(i32, u64)>,
     shown: u64,
@@ -136,6 +137,25 @@ pub(super) fn jab_range(mob: &Mob) -> Option<(f64, f64)> {
     Some((REACH.0, REACH.1 + 0.3 + MARGIN))
 }
 
+/// A mob that jabs steps back from a target too near for its spear. Returns whether it
+/// does.
+pub(super) fn makes_room(mob: &mut Mob, target: [f64; 3]) -> bool {
+    let (dx, dz) = (mob.pos[0] - target[0], mob.pos[2] - target[2]);
+    let distance = dx.hypot(dz);
+    if jab_range(mob).is_none_or(|(near, _)| distance >= near + 0.2) {
+        return false;
+    }
+    let (dx, dz) = if distance < 0.01 {
+        let yaw = f64::from(mob.yaw).to_radians();
+        (yaw.sin(), -yaw.cos())
+    } else {
+        (dx / distance, dz / distance)
+    };
+    mob.path.clear();
+    mob.target = Some(([mob.pos[0] + dx * 2.0, mob.pos[2] + dz * 2.0], 5));
+    true
+}
+
 /// The sound of a jab.
 pub(super) fn jabbed(w: &mut World, mob: &Mob) {
     w.play_sound_at("minecraft:item.spear.attack", mob.pos, 1.0, 1.0, None);
@@ -173,6 +193,7 @@ pub(super) fn fight(w: &mut World, id: i32, mob: &mut Mob, foe: i32) -> bool {
             pos: mob.pos,
             players: Vec::new(),
             mobs: Vec::new(),
+            looked: None,
             struck: Vec::new(),
             shown: 0,
         })
@@ -370,7 +391,15 @@ fn body(w: &World, c: &Charge, id: i32) -> Option<Body> {
     }
     let m = w.mobs.get(&id).filter(|m| m.alive())?;
     let (width, height) = m.size();
-    // One that rides goes as fast as its mount.
+    // One that rides goes as fast as its mount, minecart or boat (which its player moves).
+    let carried = m.vehicle.and_then(|v| match w.boats.get(&v) {
+        Some(b) => {
+            let by = b.rider?;
+            let (_, _, vel) = c.players.iter().find(|&&(p, ..)| p == by)?;
+            Some(*vel)
+        }
+        None => w.carts.get(&v).map(|cart| cart.vel),
+    });
     let mover = w
         .mobs
         .get(&super::jockeys::root(w, id, super::jockeys::mount_of(m)))?;
@@ -379,7 +408,7 @@ fn body(w: &World, c: &Charge, id: i32) -> Option<Body> {
         half: width / 2.0,
         height,
         eye: height * 0.85,
-        vel: [
+        vel: carried.unwrap_or([
             mover.vel[0] + mover.knockback[0],
             // Standing on the ground gravity still tugs at it.
             if mover.on_ground_now() {
@@ -388,7 +417,7 @@ fn body(w: &World, c: &Charge, id: i32) -> Option<Body> {
                 mover.vel[1]
             },
             mover.vel[2] + mover.knockback[1],
-        ],
+        ]),
     })
 }
 
@@ -461,7 +490,8 @@ fn strike(
 ) {
     let now = w.tick;
     c.struck.retain(|&(_, when)| now < when + AGAIN);
-    if c.mobs.is_empty() || (now + id as u64).is_multiple_of(LOOK_TICKS) {
+    if c.looked.is_none_or(|at| now >= at + LOOK_TICKS) {
+        c.looked = Some(now);
         c.mobs.clear();
         c.mobs.extend(
             w.mobs
@@ -590,18 +620,21 @@ fn strike_mob(
     };
     let rides = m.vehicle.is_some();
     let (kind, health, up, push_before) = (m.kind, m.health, m.vel[1], m.knockback);
+    let (smarting, last) = (m.hurt_ticks > 0, m.last_damage);
     let mut hurt = false;
     if let Some(speed) = speed {
         let extra = w.enchant_damage(&enchants, Target::Mob(victim));
         let damage = charge_damage(mob.kind, k, speed, extra);
-        if health - damage <= 0.0 && w.infects(mob.kind, kind) {
+        // While it still smarts from another blow only what exceeds that one counts.
+        let dealt = if smarting { damage - last } else { damage };
+        if dealt > 0.0 && health - dealt <= 0.0 && w.infects(mob.kind, kind) {
             if let Some(villager) = w.mobs.remove(&victim) {
                 w.infect(victim, villager);
             }
             return true;
         }
-        hurt = w.hit_mob(victim, damage, None, [0.0; 2], "minecraft:spear");
-        // `hit_mob` also makes it hop and slows it: the push below is all there is.
+        hurt = w.hit_mob(victim, damage, None, away, "minecraft:spear");
+        // `hit_mob` also pushes it and makes it hop: the push below is all there is.
         if let Some(m) = w.mobs.get_mut(&victim).filter(|_| hurt) {
             m.vel[1] = up;
             m.knockback = push_before;
@@ -935,6 +968,7 @@ mod tests {
             pos: mob.pos,
             players: Vec::new(),
             mobs: Vec::new(),
+            looked: None,
             struck: Vec::new(),
             shown: 0,
         };
@@ -1016,6 +1050,98 @@ mod tests {
         assert!(standing > 0.0);
         assert!(hurt(-5.0) > standing + 3.0);
         assert_eq!(hurt(3.0), 0.0);
+    }
+
+    #[test]
+    fn a_drowned_with_a_spear_goes_on_jabbing_somebody_who_stands_still() {
+        let mut w = flat_world();
+        let alice = join(&mut w, [0.5, -60.0, 0.5]);
+        armed(&mut w, MobKind::Drowned, IRON, [5.5, -60.0, 0.5]);
+        let mut hits = 0;
+        run(&mut w, 400, |w| {
+            hits += i32::from(w.players[&alice].health < 20.0);
+            false
+        });
+        assert!(hits > 0);
+        // Jab after jab, not one on its way in.
+        let mut jabs = 0;
+        for _ in 0..400 {
+            let p = w.players.get_mut(&alice).unwrap();
+            (p.health, p.hurt_ticks) = (20.0, 0);
+            run(&mut w, 1, |_| false);
+            jabs += i32::from(w.players[&alice].health < 20.0);
+        }
+        assert!(jabs >= 5, "{jabs}");
+    }
+
+    #[test]
+    fn a_zombie_on_foot_throws_a_player_off_a_horse() {
+        let mut w = flat_world();
+        let alice = join(&mut w, [0.5, -60.0, 0.5]);
+        let horse = add(&mut w, MobKind::Horse, [0.5, -60.0, 0.5]);
+        let h = w.mobs.get_mut(&horse).unwrap();
+        // Tame, or it bucks her off itself, and saddled, or it bolts with her when struck.
+        h.owner = Some(11);
+        let state = h.horse.as_mut().unwrap();
+        state.saddled = true;
+        state.rider = Some(alice);
+        w.players.get_mut(&alice).unwrap().riding = Some(horse);
+        armed(&mut w, MobKind::Zombie, IRON, [5.5, -60.0, 0.5]);
+        assert!(run(&mut w, 300, |w| w.players[&alice].health < 20.0));
+        assert!(w.players[&alice].riding.is_none(), "by the same blow");
+    }
+
+    #[test]
+    fn a_villager_run_through_in_a_minecart_turns_and_stays_in_it() {
+        let mut w = flat_world();
+        crate::rules::set_difficulty(crate::rules::Difficulty::Hard);
+        let cart = next_entity_id();
+        let new = super::super::minecarts::Cart::new([2.5, -60.0, 0.5], &mut w.rng);
+        w.carts.insert(cart, new);
+        let id = armed(&mut w, MobKind::Zombie, IRON, [0.5, -60.0, 0.5]);
+        let villager = add(&mut w, MobKind::Villager, [2.5, -60.0, 0.5]);
+        w.carts.get_mut(&cart).unwrap().mob = Some(villager);
+        let m = w.mobs.get_mut(&villager).unwrap();
+        m.vehicle = Some(cart);
+        // Just struck as hard by something else: this blow does nothing.
+        (m.health, m.hurt_ticks, m.last_damage) = (1.0, 10, 50.0);
+        one_strike(&mut w, id, villager, 60, 2.4);
+        assert_eq!(w.mobs[&villager].kind, MobKind::Villager);
+        assert_eq!(w.mobs[&villager].health, 1.0);
+        w.mobs.get_mut(&villager).unwrap().hurt_ticks = 0;
+        one_strike(&mut w, id, villager, 60, 2.4);
+        assert_eq!(w.mobs[&villager].kind, MobKind::ZombieVillager);
+        assert_eq!(w.mobs[&villager].vehicle, Some(cart));
+    }
+
+    #[test]
+    fn a_minecart_rolling_into_the_spear_makes_it_worse() {
+        let mut w = flat_world();
+        let cart = next_entity_id();
+        let new = super::super::minecarts::Cart::new([2.5, -60.0, 0.5], &mut w.rng);
+        w.carts.insert(cart, new);
+        w.carts.get_mut(&cart).unwrap().vel = [-0.4, 0.0, 0.0];
+        let id = armed(&mut w, MobKind::Zombie, IRON, [0.5, -60.0, 0.5]);
+        let golem = add(&mut w, MobKind::Ravager, [2.8, -60.0, 0.5]);
+        w.mobs.get_mut(&golem).unwrap().vehicle = Some(cart);
+        let full = w.mobs[&golem].health;
+        one_strike(&mut w, id, golem, 60, 0.0);
+        // 8 blocks a second: 3 and 7.
+        assert!(full - w.mobs[&golem].health > 8.0);
+    }
+
+    #[test]
+    fn it_looks_for_mobs_around_it_only_now_and_then() {
+        let mut w = flat_world();
+        let alice = join(&mut w, [6.5, -60.0, 0.5]);
+        let id = armed(&mut w, MobKind::Zombie, IRON, [0.5, -60.0, 0.5]);
+        let mut looks = std::collections::HashSet::new();
+        run(&mut w, 60, |w| {
+            looks.extend(w.mobs[&id].spear.as_ref().and_then(|c| c.looked));
+            false
+        });
+        assert!(w.players.contains_key(&alice));
+        assert!((1..=7).contains(&looks.len()), "{looks:?}");
     }
 
     #[test]

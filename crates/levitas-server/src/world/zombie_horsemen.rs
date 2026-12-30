@@ -1,7 +1,8 @@
 //! Zombie horsemen, following the Minecraft Wiki (Zombie Horse, Zombie):
 //! - A zombie horse that spawns naturally always carries a zombie holding an iron spear,
 //!   grown or a baby, which may wear armour. The horse itself is never a baby. They
-//!   spawn on grass blocks, in the dark as zombies do.
+//!   spawn on grass blocks, in the dark as zombies do. In Peaceful the horse spawns too,
+//!   without a rider.
 //! - The zombie steers (`jockeys.rs`) and charges with its spear (`spears.rs`). Off its
 //!   rider the horse is passive. It comes and goes as monsters do until a player uses
 //!   something on it (`camels::wild_husk`).
@@ -20,6 +21,10 @@ pub(super) fn place(w: &World, pos: BlockPos) -> bool {
 
 /// Puts a zombie with an iron spear on the zombie horse `horse`, which just spawned.
 pub(super) fn mount(w: &mut World, horse: i32) {
+    // In Peaceful they come alone.
+    if crate::rules::difficulty() == crate::rules::Difficulty::Peaceful {
+        return;
+    }
     let Some((pos, yaw)) = w.mobs.get(&horse).map(|h| (h.pos, h.yaw)) else {
         return;
     };
@@ -88,6 +93,49 @@ mod tests {
             w.mobs.clear();
         }
         assert!((15..110).contains(&babies), "{babies}");
+    }
+
+    #[test]
+    fn in_peaceful_the_horse_comes_alone_and_nothing_else_does() {
+        let mut w = flat_world();
+        for cx in -8..=8 {
+            for cz in -8..=8 {
+                w.chunk(cx, cz);
+            }
+        }
+        w.day_time = 18_000;
+        let (out, frames) = tokio::sync::mpsc::channel(100_000);
+        std::mem::forget(frames);
+        let profile = crate::connection::Profile {
+            name: "Alice".to_owned(),
+            uuid: 11,
+            properties: Vec::new(),
+        };
+        w.players
+            .insert(1, Player::new(profile, out, [0.5, -60.0, 0.5]));
+        crate::rules::set_difficulty(crate::rules::Difficulty::Peaceful);
+        // The dark falls as the world ticks.
+        for _ in 0..200_000 {
+            w.tick_monster_spawning();
+            if !w.mobs.is_empty() {
+                break;
+            }
+        }
+        assert!(!w.mobs.is_empty());
+        assert!(w
+            .mobs
+            .values()
+            .all(|m| m.kind == MobKind::ZombieHorse && m.age >= 0));
+        // Near one of them, or it is too far from her to stay.
+        w.mobs.retain({
+            let mut first = true;
+            move |_, _| std::mem::take(&mut first)
+        });
+        let at = w.mobs.values().next().unwrap().pos;
+        w.players.get_mut(&1).unwrap().pos = at;
+        let before = w.mobs.len();
+        w.tick_mobs();
+        assert_eq!(w.mobs.len(), before, "they stay");
     }
 
     #[test]

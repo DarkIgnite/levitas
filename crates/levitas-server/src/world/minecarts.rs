@@ -41,7 +41,7 @@ const SERIALIZER_BOOLEAN: i32 = 8;
 pub struct Cart {
     uuid: u128,
     pub pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) vel: [f64; 3],
     yaw: f32,
     pub rider: Option<i32>,
     /// A mob riding it.
@@ -207,7 +207,7 @@ fn shape_of(state: u16) -> &'static str {
 }
 
 impl Cart {
-    fn new(pos: [f64; 3], rng: &mut Rng) -> Self {
+    pub(super) fn new(pos: [f64; 3], rng: &mut Rng) -> Self {
         Cart {
             uuid: (u128::from(rng.next_u64()) << 64) | u128::from(rng.next_u64()),
             pos,

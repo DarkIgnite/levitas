@@ -195,6 +195,23 @@ pub(super) fn seated_packet(w: &World, mob: &Mob) -> Option<Writer> {
     Some(passengers_packet(mount, riders))
 }
 
+/// Shows the viewers of a mob that was just spawned anew for them (it turned into
+/// another kind) what it still rides: a mob, boat or minecart.
+pub(super) fn show_seated(w: &mut World, mob: &Mob) {
+    let Some(v) = mob.vehicle else {
+        return;
+    };
+    let packet = seated_packet(w, mob)
+        .or_else(|| w.boats.get(&v).map(|b| super::boats::passengers(v, b)))
+        .or_else(|| {
+            let cart = w.carts.get(&v)?;
+            Some(super::minecarts::passengers(v, cart.rider.or(cart.mob)))
+        });
+    if let Some(p) = packet {
+        w.send_to_viewers(mob, p);
+    }
+}
+
 /// Whether a mob rides the mob (a player cannot get on then).
 pub(super) fn has_riders(mob: &Mob) -> bool {
     mob.jockey
