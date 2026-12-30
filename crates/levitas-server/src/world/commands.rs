@@ -62,6 +62,7 @@ impl World {
                 src.dimension = Dimension::Overworld;
                 self.relay(src, &words, None)
             }
+            "worldborder" => self.worldborder_command(src, args),
             "weather" => match args {
                 [kind, rest @ ..] => {
                     let ticks = rest
@@ -507,7 +508,34 @@ pub(super) fn command_tree(op: bool) -> Writer {
         let node = t.literal(weather, kind, true);
         t.argument(node, "duration", integer, at_least(0));
     }
+    border_tree(&mut t, root);
     t.packet()
+}
+
+fn border_tree(t: &mut Tree, root: usize) {
+    const DOUBLE: i32 = command_argument::BRIGADIER_DOUBLE;
+    const TIME: i32 = command_argument::TIME;
+    let no_time = || 0i32.to_be_bytes().to_vec();
+    let border = t.literal(root, "worldborder", false);
+    t.literal(border, "get", true);
+    for what in ["add", "set"] {
+        let node = t.literal(border, what, false);
+        let distance = t.argument(node, "distance", DOUBLE, vec![0]);
+        t.argument(distance, "time", TIME, no_time());
+    }
+    let center = t.literal(border, "center", false);
+    t.argument(center, "pos", command_argument::VEC2, Vec::new());
+    let damage = t.literal(border, "damage", false);
+    for what in ["amount", "buffer"] {
+        let node = t.literal(damage, what, false);
+        t.argument(node, "value", DOUBLE, vec![0]);
+    }
+    let warning = t.literal(border, "warning", false);
+    let distance = t.literal(warning, "distance", false);
+    let integer = command_argument::BRIGADIER_INTEGER;
+    t.argument(distance, "distance", integer, at_least(0));
+    let time = t.literal(warning, "time", false);
+    t.argument(time, "time", TIME, no_time());
 }
 
 /// The syntax of `/execute`: every part leads back to its start, until `run` leads to

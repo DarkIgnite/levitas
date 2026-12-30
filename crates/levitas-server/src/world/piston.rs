@@ -252,6 +252,9 @@ impl World {
             }
             // Pistons move nothing out of the world or out of loaded chunks.
             let state = state?;
+            if !self.border.contains(at.x, at.z) {
+                return None;
+            }
             match reaction(state) {
                 Reaction::Empty => {}
                 Reaction::Destroy => plan.broken.push(at),

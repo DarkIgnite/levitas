@@ -89,6 +89,8 @@ pub enum Damage {
     Lightning,
     /// A warden's sonic boom.
     SonicBoom,
+    /// Too far out of the world border.
+    OutsideBorder,
     /// Hit by a wither skull from what is named.
     WitherSkull(&'static str),
 }
@@ -98,6 +100,7 @@ impl Damage {
         match self {
             Damage::Fall => "minecraft:fall",
             Damage::Void => "minecraft:out_of_world",
+            Damage::OutsideBorder => "minecraft:outside_border",
             Damage::Starve => "minecraft:starve",
             Damage::Kill => "minecraft:generic_kill",
             Damage::FallingAnvil => "minecraft:falling_anvil",
@@ -142,6 +145,7 @@ impl Damage {
         match self {
             Damage::Fall => format!("{name} hit the ground too hard"),
             Damage::Void => format!("{name} fell out of the world"),
+            Damage::OutsideBorder => format!("{name} left the confines of this world"),
             Damage::Starve => format!("{name} starved to death"),
             Damage::Kill => format!("{name} was killed"),
             Damage::FallingAnvil => format!("{name} was squashed by a falling anvil"),
@@ -495,6 +499,10 @@ impl World {
         let keep = crate::rules::bool("keep_inventory");
         if !keep {
             self.drop_xp_on_death(id);
+        }
+        if crate::rules::bool("ender_pearls_vanish_on_death") {
+            self.pearls_vanish(id);
+            self.post_all(|_| super::Event::PearlsVanish { thrower: id });
         }
         self.close_container(id);
         self.lower_shield(id);

@@ -2296,6 +2296,7 @@ impl World {
                 self.mobs.insert(id, mob);
                 continue;
             }
+            let from = mob.pos;
             self.acting = Some(Acting::new(id, &mob));
             self.think(&mut mob);
             if mob.kind == MobKind::Villager {
@@ -2444,6 +2445,9 @@ impl World {
             } else {
                 self.step(&mut mob);
                 super::spiders::after_step(self, id, &mut mob);
+            }
+            if !matches!(mob.kind, MobKind::Enderman | MobKind::Pillager) {
+                self.border.keep_in(from, &mut mob.pos);
             }
             self.burn_in_daylight(id, &mut mob);
             self.animal_chores(id, &mut mob);

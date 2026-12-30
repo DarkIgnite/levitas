@@ -61,7 +61,7 @@ impl World {
         let Some(BlockEntity::Chest(c)) = self.block_entities.get(&pos) else {
             return;
         };
-        if c.cooldown > 0 {
+        if c.cooldown > 0 || !self.border.contains(pos.x, pos.z) {
             return;
         }
         let (Ok(slots), Some(state)) = (

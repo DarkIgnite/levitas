@@ -125,6 +125,20 @@ pub(super) fn item_data(id: i32, t: &Thrown) -> Writer {
 }
 
 impl World {
+    /// The ender pearls player `thrower` has in flight here are gone.
+    pub(super) fn pearls_vanish(&mut self, thrower: i32) {
+        let gone: Vec<i32> = self
+            .thrown
+            .iter()
+            .filter(|(_, t)| t.thrower == thrower && t.kind == ThrownKind::EnderPearl)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in gone {
+            self.thrown.remove(&id);
+            self.broadcast(items::remove_entity(id), None);
+        }
+    }
+
     /// Throws what player `id` holds in `hand`, if it is something thrown. Returns
     /// whether it was.
     pub(super) fn throw_held(&mut self, id: i32, hand: i32) -> bool {

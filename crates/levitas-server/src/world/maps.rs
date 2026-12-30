@@ -285,7 +285,25 @@ fn water_shade(depth: i32, odd: bool) -> u8 {
     }
 }
 
+/// Maps of the Nether show nothing but a red and grey pattern, whatever is there. How
+/// the wiki does not say; the colours are netherrack's and stone's, about evenly spread.
+fn nether_static(x: i32, z: i32) -> u8 {
+    const NETHERRACK: u8 = 35;
+    const STONE: u8 = 11;
+    let mixed = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77);
+    let mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0xC2B2_AE35);
+    let color = if mixed >> 31 == 0 { NETHERRACK } else { STONE };
+    color * 4 + 1
+}
+
 impl World {
+    /// Forgets the maps of other dimensions, which may have been drawn further there:
+    /// they are read again when needed.
+    pub(super) fn forget_foreign_maps(&mut self) {
+        let here = self.dimension.name();
+        self.maps.retain(|_, m| m.unsaved || m.dimension == here);
+    }
+
     /// A map's data, loaded from disk the first time it is needed here.
     pub(super) fn map_data(&mut self, id: i32) -> Option<&mut MapData> {
         if !self.maps.contains_key(&id) {
@@ -520,10 +538,20 @@ impl World {
             let last = (pz + radius).min(SIZE - 1);
             // The pixel to the north decides the first one's shade.
             let (_, z) = map.block_of(column, first);
-            let mut north_height = self.area_column(x, z - step, step).map(|c| c.1);
+            let mut north_height = if nether {
+                None
+            } else {
+                self.area_column(x, z - step, step).map(|c| c.1)
+            };
             for row in first..=last {
                 let (dx, dz) = (column - px, row - pz);
                 let (_, z) = map.block_of(column, row);
+                if nether {
+                    if dx * dx + dz * dz <= radius * radius {
+                        pixels.push((column, row, nether_static(x, z)));
+                    }
+                    continue;
+                }
                 let here = self.area_column(x, z, step);
                 if dx * dx + dz * dz <= radius * radius {
                     if let Some((color, height, depth)) = here {
@@ -876,5 +904,20 @@ mod tests {
         assert_eq!(w.maps[&zoomed].scale, 1);
         assert_eq!(w.maps[&zoomed].center, [64, 64]);
         assert!(water_shade(1, false) > water_shade(12, false));
+    }
+
+    #[test]
+    fn nether_maps_show_a_red_and_grey_pattern() {
+        let mut red = 0;
+        for x in 0..64 {
+            for z in 0..64 {
+                match nether_static(x, z) / 4 {
+                    35 => red += 1,
+                    11 => {}
+                    other => panic!("colour {other}"),
+                }
+            }
+        }
+        assert!((1600..2500).contains(&red), "{red}");
     }
 }

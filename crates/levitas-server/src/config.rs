@@ -24,6 +24,8 @@ pub struct Config {
     pub level_name: String,
     pub level_seed: Option<i64>,
     pub level_type: String,
+    /// Within how many blocks of the world spawn only operators may build.
+    pub spawn_protection: i32,
     pub online_mode: bool,
     /// `peaceful`, `easy`, `normal` or `hard`.
     pub difficulty: String,
@@ -47,6 +49,7 @@ impl Default for Config {
             level_name: "world".to_owned(),
             level_seed: None,
             level_type: "minecraft:normal".to_owned(),
+            spawn_protection: if cfg!(test) { 0 } else { 16 },
             online_mode: false,
             // Vanilla's default; Levitas's own tests are written for Normal.
             difficulty: if cfg!(test) { "normal" } else { "easy" }.to_owned(),
@@ -97,6 +100,7 @@ pub fn load(dir: &Path) -> &'static Config {
     let level_name = get_or("level-name", defaults.level_name.clone());
     let seed = get_or("level-seed", String::new());
     let level_type = get_or("level-type", defaults.level_type.clone());
+    let protection = get_or("spawn-protection", defaults.spawn_protection.to_string());
     let online = get_or("online-mode", "false".to_owned());
     let difficulty = get_or("difficulty", defaults.difficulty.clone());
     let mut region_compression = get_or(
@@ -125,6 +129,7 @@ pub fn load(dir: &Path) -> &'static Config {
         level_name,
         level_seed: seed_from(&seed),
         level_type,
+        spawn_protection: number("spawn-protection", protection, 16).clamp(0, 30_000_000) as i32,
         online_mode: online.trim() == "true",
         difficulty,
         region_file_compression: region_compression.trim().to_owned(),

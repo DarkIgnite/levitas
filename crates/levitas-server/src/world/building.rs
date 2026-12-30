@@ -38,6 +38,11 @@ impl World {
             return self.ack(id, sequence);
         };
 
+        if self.is_off_limits(id, pos) {
+            self.resync_around(id, offset(pos, face));
+            return self.ack(id, sequence);
+        }
+
         // Using a container or a door works unless sneaking with something in hand.
         let clicked = self.block(pos);
         let may_use = hand == 0 && !(sneaking && !stack.is_empty());

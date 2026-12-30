@@ -719,3 +719,58 @@ async fn respawn_anchors_work_from_everywhere_until_they_are_empty() {
         }
     }
 }
+
+#[tokio::test]
+async fn piglins_and_hoglins_turn_after_the_trip_to_the_overworld() {
+    // One at a time: together they would fight.
+    for (kind, becomes) in [
+        (MobKind::Piglin, MobKind::ZombifiedPiglin),
+        (MobKind::Hoglin, MobKind::Zoglin),
+    ] {
+        let mut realm = Realm::new(temp_dir(), 256);
+        // Somebody who keeps the chunks in memory.
+        let (anna, _frames, _) = realm.player(Dimension::Overworld, "Anna", [12.5, -60.0, 12.5]);
+        let w = realm.at(Dimension::Overworld);
+        w.players.get_mut(&anna).unwrap().mode = GAME_MODE_CREATIVE;
+        w.chunk(0, 0);
+        let w = realm.at(Dimension::Nether);
+        w.chunk(0, 0);
+        let mut mob = Mob::new(kind, [5.5, -60.0, 5.5], &mut w.rng);
+        mob.persistent = true;
+        let id = next_entity_id();
+        w.mobs.insert(id, mob);
+        assert!(w.send_mob(id, Dimension::Overworld, [5.5, -60.0, 5.5]));
+        realm.deliver().await;
+        assert!(realm.at(Dimension::Nether).mobs.is_empty());
+        let w = realm.at(Dimension::Overworld);
+        let kinds = |w: &World| w.mobs.values().map(|m| m.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(w), [kind]);
+        for _ in 0..320 {
+            w.tick();
+        }
+        assert!(kinds(w).contains(&becomes), "{:?}", kinds(w));
+    }
+}
+
+#[tokio::test]
+async fn pearls_vanish_when_their_thrower_dies_elsewhere() {
+    let mut realm = Realm::new(temp_dir(), 256);
+    let (anna, _frames, _) = realm.player(Dimension::End, "Anna", [0.5, -60.0, 0.5]);
+    let w = realm.at(Dimension::Nether);
+    w.chunk(0, 0);
+    w.throw_from_block(
+        thrown::ThrownKind::EnderPearl,
+        stack("minecraft:ender_pearl", 1),
+        [5.5, 100.0, 5.5],
+        [0.0; 3],
+    );
+    for t in w.thrown.values_mut() {
+        t.thrown_by(anna);
+    }
+    assert_eq!(w.thrown.len(), 1);
+    realm
+        .at(Dimension::End)
+        .damage(anna, f32::MAX, survival::Damage::Kill);
+    realm.deliver().await;
+    assert!(realm.at(Dimension::Nether).thrown.is_empty());
+}

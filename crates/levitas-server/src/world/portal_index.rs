@@ -163,7 +163,11 @@ impl World {
                 }
             }
         }
-        found.retain(|p| (p.x - target.x).abs() <= radius && (p.z - target.z).abs() <= radius);
+        found.retain(|p| {
+            (p.x - target.x).abs() <= radius
+                && (p.z - target.z).abs() <= radius
+                && self.border.contains(p.x, p.z)
+        });
         // Of those equally far away the lowest.
         found.sort_unstable_by_key(|p| {
             let away = |a: i32, b: i32| (i64::from(a) - i64::from(b)).pow(2);

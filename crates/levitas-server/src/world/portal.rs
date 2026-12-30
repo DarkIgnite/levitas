@@ -320,7 +320,7 @@ impl World {
     /// The portal a traveller that should come out near `near` comes out of: the
     /// closest one, or a new one running the way the one it went in does.
     pub(super) fn portal_exit(&mut self, near: [f64; 3], along_x: bool) -> Gate {
-        let target = block_index::cell_of(near);
+        let target = block_index::cell_of(self.border.within(near));
         match self.find_portal(target, true) {
             Search::Found(gate) => gate,
             _ => self.build_portal(target, along_x),
@@ -330,7 +330,7 @@ impl World {
     /// Whether what it takes to come out near `near` is in memory, asking for what is
     /// not: the chunk of the portal there, or all those a new one could be built in.
     pub(super) fn portal_exit_ready(&mut self, near: [f64; 3]) -> bool {
-        let target = block_index::cell_of(near);
+        let target = block_index::cell_of(self.border.within(near));
         match self.find_portal(target, false) {
             Search::Found(_) => true,
             Search::Wait => false,
@@ -451,6 +451,9 @@ impl World {
         for dx in -BUILD_RADIUS..=BUILD_RADIUS {
             for dz in -BUILD_RADIUS..=BUILD_RADIUS {
                 let (x, z) = (target.x + dx, target.z + dz);
+                if !self.border.contains(x, z) {
+                    continue;
+                }
                 let i = ((x - from.0) as usize) * SIDE + (z - from.1) as usize;
                 for &y in &columns[i] {
                     let away = |a: i32, b: i32| (i64::from(a) - i64::from(b)).pow(2);

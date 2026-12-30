@@ -19,6 +19,7 @@ mod bees;
 mod block_index;
 mod block_ticks;
 mod boats;
+mod border;
 mod breeding;
 mod breezes;
 mod brewing;
@@ -268,6 +269,10 @@ pub enum Event {
         thrower: i32,
         to: Dimension,
         pos: [f64; 3],
+    },
+    /// Whoever threw these ender pearls died.
+    PearlsVanish {
+        thrower: i32,
     },
     /// Something a command does to players or entities here, and what came of it in
     /// another dimension.
@@ -840,6 +845,7 @@ struct World {
     portals: portal_index::Portals,
     /// Who and what is on the way between this dimension and the others.
     crossing: crossing::Crossings,
+    border: border::Border,
     /// Commands other dimensions have a part in.
     orders: orders::Orders,
     /// The world folder: level.dat, data/, dimensions/ and players/.
@@ -1016,6 +1022,7 @@ impl World {
             forwarders: HashMap::new(),
             tab: tablist::TabList::default(),
             portals: portal_index::Portals::load(&folder),
+            border: border::Border::load(&folder),
             crossing: Default::default(),
             orders: Default::default(),
             storage: RegionStorage::new(folder.join("region")),
@@ -1143,6 +1150,7 @@ impl World {
             }),
             Event::Arrive(arrival) => self.player_comes(arrival),
             Event::Cross(traveller) => self.entity_comes(traveller),
+            Event::PearlsVanish { thrower } => self.pearls_vanish(thrower),
             Event::Pearl { thrower, to, pos } => self.pearl_calls(thrower, to, pos),
             Event::Errand(errand) => self.errand_comes(errand),
             Event::Answer {
@@ -1784,6 +1792,10 @@ impl World {
         let tool = p.inventory.held(p.held).item;
         let started = p.digging;
         match status {
+            DIG_START | DIG_FINISH if alive && self.is_off_limits(id, pos) => {
+                let state = self.block(pos);
+                self.send(id, block_update(pos, state));
+            }
             DIG_START | DIG_FINISH if alive => {
                 let state = self.block(pos);
                 if status == DIG_START
@@ -2148,6 +2160,7 @@ impl World {
         self.tick_potent_sulfur();
         self.tick_crossings();
         self.tick_orders();
+        self.tick_border();
         self.tick_portals();
         self.tick_end_portals();
         self.tick_dragon_fight();

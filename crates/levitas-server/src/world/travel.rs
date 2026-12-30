@@ -125,6 +125,7 @@ impl World {
         if !logging_in {
             self.get_off(id);
             self.wake_up(id);
+            self.save_maps(); // for the other dimension to read
             self.close_container(id);
             self.leave_fight(id);
             self.leave_raids(id);
@@ -195,6 +196,7 @@ impl World {
         player.shield_ready += self.tick;
         player.pearl_ready += self.tick;
         player.in_dimension = self.dimension;
+        self.forget_foreign_maps();
         self.players.insert(id, player);
         let exit = match via {
             _ if beside.is_some() => beside,

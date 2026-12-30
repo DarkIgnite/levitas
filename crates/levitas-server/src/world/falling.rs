@@ -115,6 +115,13 @@ impl World {
         landing_pos: BlockPos,
         in_water: bool,
     ) {
+        // Outside of the world border it comes down as an item.
+        if !self.border.contains(landing_pos.x, landing_pos.z) {
+            if let Some(item) = ItemInfo::id_of(blocks::name(falling.state)) {
+                self.drop_at_block(landing_pos, Stack::new(item, 1));
+            }
+            return;
+        }
         if in_water {
             let concrete = concrete_from_powder(falling.state).unwrap_or(falling.state);
             self.set_block_updating(landing_pos, concrete);

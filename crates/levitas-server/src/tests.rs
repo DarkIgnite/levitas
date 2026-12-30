@@ -1632,6 +1632,10 @@ async fn joining_players_get_the_command_tree() {
                     r.string(32767).unwrap(); // the registry
                 } else if parser == levitas_registry::command_argument::BRIGADIER_STRING {
                     r.varint().unwrap(); // word, quotable or greedy
+                } else if parser == levitas_registry::command_argument::BRIGADIER_DOUBLE {
+                    assert_eq!(r.u8().unwrap(), 0); // no limits
+                } else if parser == levitas_registry::command_argument::TIME {
+                    r.i32().unwrap(); // the least
                 } else if parser == levitas_registry::command_argument::ENTITY {
                     r.u8().unwrap(); // one only, players only
                 }
@@ -1647,6 +1651,7 @@ async fn joining_players_get_the_command_tree() {
     assert_eq!(
         top,
         [
+            "advancement",
             "ban",
             "clear",
             "clone",
@@ -1686,6 +1691,7 @@ async fn joining_players_get_the_command_tree() {
             "w",
             "weather",
             "whitelist",
+            "worldborder",
             "xp"
         ]
     );

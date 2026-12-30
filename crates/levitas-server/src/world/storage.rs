@@ -312,7 +312,7 @@ impl LevelData {
 }
 
 /// The `data` compound of `data/minecraft/<name>.dat`, if the world has that file.
-fn saved_data(dir: &Path, name: &str) -> Option<Compound> {
+pub(super) fn saved_data(dir: &Path, name: &str) -> Option<Compound> {
     let path = dir
         .join("data")
         .join("minecraft")
@@ -328,7 +328,7 @@ fn saved_data(dir: &Path, name: &str) -> Option<Compound> {
 }
 
 /// Writes `data/minecraft/<name>.dat` as 26.3 does: the data, and its data version.
-fn save_data(dir: &Path, name: &str, data: Compound) -> io::Result<()> {
+pub(super) fn save_data(dir: &Path, name: &str, data: Compound) -> io::Result<()> {
     let path = dir
         .join("data")
         .join("minecraft")
@@ -906,6 +906,7 @@ impl World {
             self.save_player(id);
         }
         self.save_portals();
+        self.save_border();
         self.save_fight();
         self.save_raids();
         if self.dimension != super::dimension::Dimension::Overworld {
