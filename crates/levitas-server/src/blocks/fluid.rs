@@ -146,7 +146,7 @@ pub fn fluid_at(state: u16) -> Option<FluidState> {
 
 /// Whether flowing fluid may wash this block away and take its place: blocks without
 /// collision, except those that keep fluid out (doors, signs, ladders, sugar cane,
-/// portals) and waterloggable blocks, which only a source can fill.
+/// portals, blocks a piston is moving) and waterloggable blocks, which only a source can fill.
 pub fn can_hold_fluid(state: u16) -> bool {
     if fluid_at(state).is_some() {
         return false;
@@ -162,6 +162,7 @@ pub fn can_hold_fluid(state: u16) -> bool {
                 | "minecraft:end_portal"
                 | "minecraft:end_gateway"
                 | "minecraft:structure_void"
+                | "minecraft:moving_piston"
         );
     // Cocoa pods burst when water flows into them, though they have a hitbox.
     if block == "minecraft:cocoa" {

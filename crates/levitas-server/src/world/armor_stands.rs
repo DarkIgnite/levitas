@@ -40,7 +40,7 @@ pub struct ArmorStand {
 }
 
 impl ArmorStand {
-    fn new(pos: [f64; 3], yaw: f32, rng: &mut Rng) -> Self {
+    pub(super) fn new(pos: [f64; 3], yaw: f32, rng: &mut Rng) -> Self {
         ArmorStand {
             uuid: (u128::from(rng.next_u64()) << 64) | u128::from(rng.next_u64()),
             pos,

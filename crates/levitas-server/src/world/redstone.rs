@@ -197,7 +197,6 @@ impl World {
     }
 
     /// Whether more was left to do than one tick allows.
-    #[cfg(test)]
     pub(super) fn redstone_waits(&self) -> bool {
         !self.circuits.work.is_empty()
     }

@@ -76,6 +76,7 @@ fn never_moves(state: u16) -> bool {
     let n = name(state).trim_start_matches("minecraft:");
     BlockInfo::of(state).hardness < 0.0
         || is_extended(state)
+        || block_has_tag(state, "minecraft:anvil")
         || block_has_tag(state, "minecraft:campfires")
         || block_has_tag(state, "minecraft:beehives")
         || block_has_tag(state, "minecraft:all_signs")
@@ -135,12 +136,14 @@ fn never_moves(state: u16) -> bool {
         )
 }
 
-/// Blocks without a full shape that are pushed all the same.
+/// Blocks without a full shape that are pushed all the same. Of the corals only the dead
+/// ones are.
 fn small_but_pushed(state: u16) -> bool {
-    let n = name(state);
+    let n = name(state).trim_start_matches("minecraft:");
     block_has_tag(state, "minecraft:wool_carpets")
         || block_has_tag(state, "minecraft:rails")
-        || (n.contains("coral") && !n.ends_with("_block"))
+        || n == "powder_snow"
+        || (n.starts_with("dead_") && n.contains("coral"))
 }
 
 /// Blocks a piston breaks.
@@ -160,7 +163,6 @@ fn breaks(state: u16) -> bool {
         || block_has_tag(state, "minecraft:shulker_boxes")
         || [
             "torch",
-            "lantern",
             "_skull",
             "_head",
             "copper_golem_statue",
@@ -168,12 +170,15 @@ fn breaks(state: u16) -> bool {
         ]
         .iter()
         .any(|end| n.ends_with(end))
+        || (n.ends_with("lantern") && n != "sea_lantern")
+        || (n.contains("_coral") && !n.starts_with("dead_") && !n.ends_with("_block"))
         || matches!(
             n,
             "amethyst_cluster"
                 | "small_amethyst_bud"
                 | "medium_amethyst_bud"
                 | "large_amethyst_bud"
+                | "azalea"
                 | "bamboo"
                 | "bamboo_sapling"
                 | "bell"
@@ -190,6 +195,7 @@ fn breaks(state: u16) -> bool {
                 | "comparator"
                 | "decorated_pot"
                 | "dragon_egg"
+                | "flowering_azalea"
                 | "frogspawn"
                 | "glow_lichen"
                 | "jack_o_lantern"
@@ -199,6 +205,7 @@ fn breaks(state: u16) -> bool {
                 | "melon"
                 | "moss_block"
                 | "pale_moss_block"
+                | "pitcher_crop"
                 | "pumpkin"
                 | "redstone_wire"
                 | "repeater"
@@ -206,6 +213,7 @@ fn breaks(state: u16) -> bool {
                 | "scaffolding"
                 | "sculk_vein"
                 | "sea_pickle"
+                | "shelf_mushroom"
                 | "snow"
                 | "sniffer_egg"
                 | "structure_void"
@@ -223,8 +231,11 @@ pub fn reaction(state: u16) -> Reaction {
     if is_air(state) {
         return Reaction::Empty;
     }
-    // Water and lava give way, and so do water plants, which break.
-    if matches!(name(state), "minecraft:water" | "minecraft:lava") {
+    // Water and lava give way. Water plants break.
+    if matches!(
+        name(state),
+        "minecraft:water" | "minecraft:lava" | "minecraft:bubble_column"
+    ) {
         return Reaction::Empty;
     }
     if never_moves(state) {
@@ -240,7 +251,7 @@ pub fn reaction(state: u16) -> Reaction {
     Reaction::Destroy
 }
 
-/// The state a moved block arrives in: it leaves water behind, and an observer that was
+/// The state a moved block arrives in: water in it is lost, and an observer that was
 /// giving off power stops.
 pub fn arrives_as(state: u16) -> u16 {
     let dry = super::with_bool(state, "waterlogged", false);
@@ -316,6 +327,10 @@ mod tests {
             "loom",
             "mushroom_stem",
             "sculk",
+            "sea_lantern",
+            "powder_snow",
+            "heavy_core",
+            "tube_coral_block",
         ] {
             assert_eq!(reaction(state(n)), Reaction::Push, "{n}");
         }
@@ -354,11 +369,17 @@ mod tests {
             "ladder",
             "vine",
             "sweet_berry_bush",
+            "azalea",
+            "shelf_mushroom",
+            "pitcher_crop",
+            "tube_coral_fan",
         ] {
             assert_eq!(reaction(state(n)), Reaction::Destroy, "{n}");
         }
         for n in [
             "bedrock",
+            "anvil",
+            "damaged_anvil",
             "obsidian",
             "crying_obsidian",
             "respawn_anchor",

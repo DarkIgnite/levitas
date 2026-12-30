@@ -358,14 +358,23 @@ impl World {
     /// Like [`World::schedule`], ahead of the ticks with a higher `priority`.
     pub(super) fn schedule_with(&mut self, pos: BlockPos, state: u16, delay: u64, priority: i8) {
         let block = BlockInfo::of(state).first_state;
-        if self.scheduled.add(self.tick + delay, priority, pos, block) {
+        // Never within the same tick, which could go on for ever.
+        let due = self.tick + delay.max(1);
+        if self.scheduled.add(due, priority, pos, block) {
             self.dirty.insert(pos.chunk());
         }
     }
 
     /// Runs the block ticks that are due. What each one powers settles before the next.
     pub(super) fn tick_scheduled(&mut self) {
-        for (pos, block) in self.scheduled.take_due(self.tick) {
+        for _ in 0..super::block_ticks::MAX_TICKS {
+            // A machine too big for one tick runs slower, rather than piling up work.
+            if self.redstone_waits() {
+                return;
+            }
+            let Some((pos, block)) = self.scheduled.pop_due(self.tick) else {
+                return;
+            };
             self.run_block_tick(pos, block);
             self.tick_redstone();
         }

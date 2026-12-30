@@ -216,6 +216,24 @@ impl World {
         })
     }
 
+    /// The upward speed of a mob stopped at `pos` while moving at `speed`: slime blocks
+    /// throw back what falls on them, except for the light and flying ones the wiki lists
+    /// (Slime Block, "Bouncing").
+    pub(super) fn bounce(&self, kind: mobs::MobKind, pos: [f64; 3], speed: f64) -> f64 {
+        use mobs::MobKind::{Bat, Bee, Chicken, Ghast, Parrot, Phantom, Vex};
+        // Gravity alone, on a mob standing still, is no fall.
+        if speed > -0.1 || matches!(kind, Bat | Bee | Chicken | Ghast | Parrot | Phantom | Vex) {
+            return 0.0;
+        }
+        let below = [pos[0], pos[1] - 0.1, pos[2]].map(|v| v.floor() as i32);
+        let ground = self.loaded_block(BlockPos::new(below[0], below[1], below[2]));
+        if ground.is_some_and(is_slime) {
+            -speed
+        } else {
+            0.0
+        }
+    }
+
     /// Shows where a pushed entity went and how fast it goes, for the kinds that are
     /// otherwise only corrected now and then.
     fn show_shoved(&mut self, id: i32, pos: [f64; 3], vel: [f64; 3]) {

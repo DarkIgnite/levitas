@@ -16,7 +16,7 @@
 //! the block is put in its place right away. Pushing entities along is up to
 //! [`super::piston_push`].
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use levitas_nbt::Compound;
 use levitas_registry::{block_entity_type, STATE_BLOCK};
@@ -28,7 +28,7 @@ use crate::blocks::piston::{
     arrives_as, can_be_pulled, drags, head, is_extended, is_head, is_moving, is_piston, is_sticky,
     moving, reaction, sticks_to, Reaction, PUSH_LIMIT,
 };
-use crate::blocks::{self, offset, with_bool, Dir};
+use crate::blocks::{self, offset, prop, with_bool, Dir};
 
 /// What a piston's block event tells clients: go out, go back, or go back without the
 /// block that was on its way.
@@ -85,7 +85,7 @@ impl Mover {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Action {
     Extend,
     Retract,
@@ -96,6 +96,8 @@ enum Action {
 pub struct Pistons {
     /// Block events waiting for their turn, each for a kind of piston at a position.
     events: VecDeque<(BlockPos, u16, Action)>,
+    /// The same, to look up.
+    asked: HashSet<(BlockPos, u16, Action)>,
     /// Moving blocks in the order they set off.
     pub movers: BTreeMap<u64, Mover>,
     /// The same by the place they go to, and by the place they leave.
@@ -176,7 +178,7 @@ impl World {
             return;
         };
         let event = (pos, BlockInfo::of(state).first_state, action);
-        if !self.pistons.events.contains(&event) {
+        if self.pistons.asked.insert(event) {
             self.pistons.events.push_back(event);
         }
     }
@@ -185,9 +187,14 @@ impl World {
     /// in the same tick.
     pub(super) fn tick_block_events(&mut self) {
         for _ in 0..MAX_EVENTS {
-            let Some((pos, kind, action)) = self.pistons.events.pop_front() else {
+            if self.redstone_waits() {
+                return; // once the pistons' power is worked out
+            }
+            let Some(event) = self.pistons.events.pop_front() else {
                 return;
             };
+            self.pistons.asked.remove(&event);
+            let (pos, kind, action) = event;
             let Some(state) = self.loaded_block(pos) else {
                 continue;
             };
@@ -337,6 +344,8 @@ impl World {
     fn retract(&mut self, pos: BlockPos, state: u16, facing: Dir) {
         let sticky = is_sticky(state);
         let front = offset(pos, facing);
+        // Loads the chunk in front if needed, with what is moving in it.
+        self.block(front);
         // A head still on its way out turns back at once. The block it was pushing is
         // put in its place, and a sticky piston leaves it there.
         let mut dropped = false;
@@ -350,7 +359,7 @@ impl World {
                 });
                 if let Some(id) = pushed.filter(|_| sticky) {
                     dropped = true;
-                    self.land(vec![id]);
+                    self.land(vec![id], true);
                 }
             }
         }
@@ -430,7 +439,7 @@ impl World {
             .map(|(&id, _)| id)
             .collect();
         if !arrived.is_empty() {
-            self.land(arrived);
+            self.land(arrived, false);
             self.tick_redstone();
         }
         if self.pistons.movers.is_empty() {
@@ -443,8 +452,9 @@ impl World {
     }
 
     /// Puts moving blocks in their places. They all arrive before any of them looks
-    /// around, so ones holding each other up stay together.
-    fn land(&mut self, ids: Vec<u64>) {
+    /// around, so ones holding each other up stay together. A block dropped on a short
+    /// pulse keeps its water.
+    fn land(&mut self, ids: Vec<u64>, dropped: bool) {
         let mut landed = Vec::with_capacity(ids.len());
         for id in ids {
             let Some(mover) = self.pistons.remove(id) else {
@@ -453,7 +463,11 @@ impl World {
             if !self.loaded_block(mover.pos).is_some_and(is_moving) {
                 continue;
             }
-            let state = arrives_as(mover.state);
+            let state = if dropped && prop(mover.state, "waterlogged") == Some("true") {
+                mover.state
+            } else {
+                arrives_as(mover.state)
+            };
             self.set_block(mover.pos, state);
             landed.push((mover.pos, state));
             // An observer sees that it moved; one caught pulsing just stops.
@@ -597,7 +611,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blocks::{prop, with};
+    use crate::blocks::with;
 
     fn world() -> World {
         let dir = std::env::temp_dir().join(format!(

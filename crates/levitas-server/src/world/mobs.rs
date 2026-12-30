@@ -2815,7 +2815,7 @@ impl World {
         let stopped = (dy - mob.vel[1]).abs() > 1e-9;
         mob.on_ground = stopped && mob.vel[1] < 0.0;
         if stopped {
-            mob.vel[1] = 0.0;
+            mob.vel[1] = self.bounce(mob.kind, pos, mob.vel[1]);
         }
         mob.blocked = false;
         for (axis, push) in [(0, 0), (2, 1)] {
@@ -2851,10 +2851,11 @@ impl World {
         }
 
         if mob.on_ground || in_water {
-            let below = [pos[0], pos[1] - 0.1, pos[2]].map(|v| v.floor() as i32);
-            let ground = self.block(BlockPos::new(below[0], below[1], below[2]));
-            let fallen = std::mem::take(&mut mob.fall_distance)
-                * super::piston_push::fall_felt(ground, false);
+            let mut fallen = std::mem::take(&mut mob.fall_distance);
+            if fallen > 0.5 {
+                let ground = self.loaded_state(feet([pos[0], pos[1] - 0.1, pos[2]]));
+                fallen *= super::piston_push::fall_felt(ground.unwrap_or(block::AIR), false);
+            }
             // Foxes fall further unharmed than most.
             let safe = if mob.kind == MobKind::Fox { 5.0 } else { 3.0 };
             if !in_water

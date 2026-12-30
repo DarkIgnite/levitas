@@ -52,20 +52,17 @@ impl BlockTicks {
         true
     }
 
-    /// Takes out the ticks due at `now`, in the order they run.
-    pub fn take_due(&mut self, now: u64) -> Vec<(BlockPos, u16)> {
-        let mut due = Vec::new();
-        while due.len() < MAX_TICKS {
-            match self.queue.first_entry() {
-                Some(e) if e.key().due <= now => {
-                    let tick = e.remove();
-                    self.waiting.remove(&tick);
-                    due.push(tick);
-                }
-                _ => break,
-            }
+    /// Takes out the first tick due at `now`. Taken one at a time, the ticks behind it
+    /// still count as waiting: a repeater about to switch does not ask for another tick
+    /// when one before it updates it.
+    pub fn pop_due(&mut self, now: u64) -> Option<(BlockPos, u16)> {
+        let first = self.queue.first_entry()?;
+        if first.key().due > now {
+            return None;
         }
-        due
+        let tick = first.remove();
+        self.waiting.remove(&tick);
+        Some(tick)
     }
 
     /// The ticks of a chunk in the vanilla `block_ticks` form, in the order they run.
@@ -117,6 +114,10 @@ mod tests {
     use super::*;
     use levitas_registry::block;
 
+    fn take_due(t: &mut BlockTicks, now: u64) -> Vec<(BlockPos, u16)> {
+        std::iter::from_fn(|| t.pop_due(now)).collect()
+    }
+
     #[test]
     fn ticks_run_by_time_then_priority_then_age() {
         let mut t = BlockTicks::default();
@@ -131,25 +132,15 @@ mod tests {
         let saved: Vec<Tag> = t.save((0, 0), 3).into_iter().map(Tag::Compound).collect();
         let mut t = BlockTicks::default();
         t.load(&saved, 100);
-        assert!(t.take_due(100).is_empty());
+        assert!(take_due(&mut t, 100).is_empty());
         let order = |due: Vec<(BlockPos, u16)>| due.iter().map(|d| d.0.x).collect::<Vec<_>>();
-        assert_eq!(order(t.take_due(101)), [3]);
-        assert_eq!(order(t.take_due(102)), [5, 2, 1, 4]);
+        assert_eq!(order(take_due(&mut t, 101)), [3]);
+        assert_eq!(order(take_due(&mut t, 102)), [5, 2, 1, 4]);
         assert!(
             t.add(9, 0, at(1), block::STONE),
             "it may be scheduled again"
         );
         t.drop_chunk((0, 0));
         assert!(!t.contains(at(1), block::STONE));
-    }
-
-    #[test]
-    fn too_many_ticks_wait_for_the_next_turn() {
-        let mut t = BlockTicks::default();
-        for i in 0..MAX_TICKS as i32 + 10 {
-            t.add(1, 0, BlockPos::new(i, 0, 0), block::STONE);
-        }
-        assert_eq!(t.take_due(1).len(), MAX_TICKS);
-        assert_eq!(t.take_due(2).len(), 10);
     }
 }

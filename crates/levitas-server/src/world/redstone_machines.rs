@@ -1204,3 +1204,272 @@ fn dust_in_a_line_feeds_no_sides_and_lies_on_hoppers() {
     run(&mut w, 2);
     assert_eq!(name(w.block(at(4, 1, 0))), "minecraft:redstone_wire");
 }
+
+#[test]
+fn a_repeater_updated_just_before_it_turns_off_stays_off() {
+    let mut w = world();
+    // The first repeater leads into another, so it switches ahead of the one beside that
+    // and updates it, in the very tick both turn off. That must not leave the one beside
+    // with a second tick, in which it would come on again.
+    let sources = [at(-1, 0, 0), at(0, 0, 1)];
+    for source in sources {
+        w.set_block(source, state("redstone_block"));
+    }
+    w.set_block(at(0, 0, 0), towards("repeater", Dir::East));
+    w.set_block(at(1, 0, 0), towards("repeater", Dir::East));
+    let beside = at(1, 0, 1);
+    w.set_block(beside, towards("repeater", Dir::East));
+    run(&mut w, 10);
+    assert!(is_on(&mut w, beside));
+    for source in sources {
+        w.set_block(source, block::AIR);
+    }
+    assert_eq!(switches(&mut w, beside, 20).len(), 1);
+}
+
+#[test]
+fn water_does_not_wash_away_moving_blocks() {
+    let mut w = world();
+    let piston = at(0, 5, 0);
+    w.set_block(piston, facing("sticky_piston", Dir::East));
+    w.set_block(at(1, 5, 0), gold());
+    run(&mut w, 3);
+    // Water spreading all around while the block goes back and forth.
+    for (x, z) in [(1, -1), (2, 1), (3, 0)] {
+        w.set_block(at(x, 4, z), block::STONE);
+        w.set_block(at(x, 5, z), block::WATER);
+        w.set_block(at(x, 6, z), block::WATER);
+    }
+    for i in 0..60 {
+        power(&mut w, piston, i % 2 == 0);
+        run(&mut w, 3 + i % 4);
+    }
+    power(&mut w, piston, false);
+    run(&mut w, 10);
+    assert_eq!(count(&mut w, "gold_block", at(0, 4, -2), at(5, 8, 2)), 1);
+    assert_eq!(prop(w.block(piston), "extended"), Some("false"));
+}
+
+#[test]
+fn a_dropped_block_keeps_its_water_and_a_pushed_one_loses_it() {
+    for (ticks, wet) in [(2, "true"), (5, "false")] {
+        let mut w = world();
+        let piston = at(0, 5, 0);
+        w.set_block(piston, facing("sticky_piston", Dir::East));
+        let wall = with_bool(state("oak_fence"), "waterlogged", true);
+        w.set_block(at(1, 5, 0), wall);
+        power(&mut w, piston, true);
+        run(&mut w, ticks);
+        power(&mut w, piston, false);
+        run(&mut w, 1);
+        let at = if wet == "true" {
+            at(2, 5, 0)
+        } else {
+            at(1, 5, 0)
+        };
+        run(&mut w, 3);
+        assert_eq!(name(w.block(at)), "minecraft:oak_fence");
+        assert_eq!(prop(w.block(at), "waterlogged"), Some(wet));
+    }
+}
+
+/// Every block of `kind` between the corners, standing or on its way.
+fn all_of(w: &mut World, kind: &str, from: BlockPos, to: BlockPos) -> usize {
+    let moving = w
+        .pistons
+        .movers
+        .values()
+        .filter(|m| !m.source && name(m.state).ends_with(kind))
+        .count();
+    moving + count(w, kind, from, to)
+}
+
+#[test]
+fn random_machines_lose_and_double_nothing() {
+    let kinds = [
+        "gold_block",
+        "slime_block",
+        "honey_block",
+        "red_glazed_terracotta",
+        "redstone_block",
+        "observer",
+    ];
+    for seed in 0..4 {
+        let mut rng = Rng::new(seed);
+        let folder = dir();
+        let mut w = open(folder.clone());
+        // A box full of things, open air all around, over a chunk border.
+        let (from, to) = (at(2, 10, -10), at(30, 34, 15));
+        let mut placed = [0; 6];
+        let mut pistons = Vec::new();
+        for x in 12..20 {
+            for y in 20..25 {
+                for z in 0..6 {
+                    let pick = rng.below(16) as usize;
+                    let way = Dir::ALL[rng.below(6) as usize].name();
+                    let s = match pick {
+                        0..6 => state(kinds[pick]),
+                        6..9 => state("sticky_piston"),
+                        9 => state("piston"),
+                        _ => continue,
+                    };
+                    if pick < 6 {
+                        placed[pick] += 1;
+                    } else {
+                        pistons.push(at(x, y, z));
+                    }
+                    w.set_block_unseen(at(x, y, z), with(s, "facing", way));
+                }
+            }
+        }
+        let mut moves = 0;
+        for i in 0..150 {
+            // Power wanders: a lever-like block set where there is room.
+            let p = pistons[rng.below(pistons.len() as u32) as usize];
+            let next = offset(p, Dir::ALL[rng.below(6) as usize]);
+            if is_air(w.block(next)) {
+                w.set_block(next, with_bool(state("oak_button"), "powered", true));
+                w.set_block(next, block::AIR);
+            }
+            let q = pistons[rng.below(pistons.len() as u32) as usize];
+            w.redstone_changed(q);
+            w.tick();
+            if i % 50 == 25 {
+                w.save_all();
+                w = open(folder.clone());
+            }
+            for m in w.pistons.movers.values() {
+                let there = w.loaded_block(m.pos).unwrap();
+                assert_eq!(name(there), "minecraft:moving_piston", "seed {seed}");
+            }
+            moves += w.pistons.movers.len();
+            if i % 50 == 25 {
+                // Right after loading, each stand-in still has its block.
+                let parts = count(&mut w, "moving_piston", from, to);
+                assert_eq!(parts, w.pistons.movers.len(), "seed {seed}, tick {i}");
+            }
+        }
+        assert!(moves > 50, "seed {seed}: only {moves} moves");
+        for (kind, n) in kinds.iter().zip(placed) {
+            assert_eq!(all_of(&mut w, kind, from, to), n, "seed {seed}: {kind}");
+        }
+        let resting = count(&mut w, "sticky_piston", from, to) + count(&mut w, "piston", from, to);
+        let on_the_way = w
+            .pistons
+            .movers
+            .values()
+            .filter(|m| blocks::piston::is_piston(m.state))
+            .count();
+        assert_eq!(resting + on_the_way, pistons.len(), "seed {seed}");
+        assert!(w.items.is_empty(), "seed {seed}");
+    }
+}
+
+#[test]
+fn mobs_bounce_on_slime() {
+    let mut w = world();
+    let y = f64::from(Y);
+    w.set_block(at(0, 0, 0), state("slime_block"));
+    w.set_block(at(4, 0, 0), state("honey_block"));
+    let (up, stuck) = (
+        wolf(&mut w, [0.5, y + 13.0, 0.5]),
+        wolf(&mut w, [4.5, y + 12.0, 0.5]),
+    );
+    let health = w.mobs[&up].health;
+    let mut landed = false;
+    let mut top = 0.0_f64;
+    for _ in 0..80 {
+        w.tick();
+        let mob = &w.mobs[&up];
+        landed |= mob.pos[1] < y + 1.1;
+        if landed {
+            top = top.max(mob.pos[1] - y - 1.0);
+        }
+    }
+    assert!((4.0..12.0).contains(&top), "bounced {top} high");
+    assert_eq!(w.mobs[&up].health, health);
+    // A fifth of eleven blocks is too little to hurt.
+    assert_eq!(w.mobs[&stuck].health, health);
+    run(&mut w, 600);
+    assert!((w.mobs[&up].pos[1] - y - 1.0).abs() < 0.01, "at rest");
+}
+
+#[test]
+fn pistons_push_the_smaller_entities_too() {
+    let mut w = world();
+    let y = f64::from(Y);
+    // Upwards, where nothing falls out of the way.
+    for x in 0..2 {
+        w.set_block(at(x * 2, 0, 0), facing("piston", Dir::Up));
+        w.set_block(at(x * 2, 1, 0), gold());
+    }
+    run(&mut w, 3);
+    let middle = |x: f64| [x + 0.5, y + 2.0, 0.5];
+    w.spawn_xp(middle(0.0), 1);
+    let stand = next_entity_id();
+    let new = armor_stands::ArmorStand::new(middle(2.0), 0.0, &mut w.rng);
+    w.armor_stands.insert(stand, new);
+    for x in 0..2 {
+        w.set_block(at(x * 2 - 1, 0, 0), state("redstone_block"));
+    }
+    run(&mut w, 6);
+    let orb = w.orbs.values().next().expect("nobody near takes it");
+    assert!(orb.pos()[1] >= y + 2.99, "{:?}", orb.pos());
+    let stand = w.armor_stands[&stand].pos[1];
+    assert!(stand >= y + 2.99, "{stand}");
+}
+
+#[test]
+fn an_observer_pulses_once_when_a_piston_moves_it() {
+    let mut w = world();
+    let piston = at(0, 5, 0);
+    w.set_block(piston, facing("piston", Dir::East));
+    // It looks up at nothing and gives its pulse down.
+    w.set_block(at(1, 5, 0), facing("observer", Dir::Up));
+    w.set_block(at(2, 4, 0), state("redstone_lamp"));
+    run(&mut w, 6);
+    power(&mut w, piston, true);
+    let times = switches(&mut w, at(2, 4, 0), 30);
+    // Arrived in the third tick, two later on; the lamp goes out four after the pulse.
+    assert_eq!(times, [4, 10], "{times:?}");
+}
+
+#[test]
+fn comparators_read_what_is_kept_as_saved() {
+    let mut w = world();
+    let pos = at(0, 0, 0);
+    w.set_block(at(1, 0, 0), towards("comparator", Dir::East));
+    w.set_block(at(2, 0, 0), state("redstone_wire"));
+    let item = |slot: i8| {
+        Compound::new()
+            .with("Slot", slot)
+            .with("id", "minecraft:stick")
+    };
+    for (block, nbt, power) in [
+        (
+            "chiseled_bookshelf",
+            Compound::new().with("last_interacted_slot", 3),
+            4,
+        ),
+        ("chiseled_bookshelf", Compound::new(), 0),
+        (
+            "oak_shelf",
+            Compound::new().with(
+                "Items",
+                vec![
+                    levitas_nbt::Tag::Compound(item(0)),
+                    levitas_nbt::Tag::Compound(item(2)),
+                ],
+            ),
+            5,
+        ),
+        ("command_block", Compound::new().with("SuccessCount", 7), 7),
+    ] {
+        w.set_block(pos, state(block));
+        w.kept.entry(pos.chunk()).or_default().block_entities =
+            vec![(pos, BlockInfo::of(state(block)).name, nbt)];
+        w.redstone_changed(pos);
+        run(&mut w, 4);
+        assert_eq!(wire_power(w.block(at(2, 0, 0))), power, "{block}");
+    }
+}
