@@ -605,6 +605,7 @@ mod tests {
             std::process::id(),
             next_entity_id()
         ));
+        let _ = std::fs::remove_dir_all(&dir); // from an earlier process of this ID
         let (mut world, _) = World::new(
             dir,
             NewWorld {

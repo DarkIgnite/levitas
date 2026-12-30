@@ -37,11 +37,14 @@ fn towards(name: &str, out: Dir) -> u16 {
 }
 
 fn dir() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
+    let dir = std::env::temp_dir().join(format!(
         "levitas-machines-{}-{}",
         std::process::id(),
         next_entity_id()
-    ))
+    ));
+    // An earlier run with the same process ID may have left a world there.
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
 }
 
 fn open(dir: std::path::PathBuf) -> World {
@@ -353,22 +356,23 @@ fn a_comparator_makes_a_pulse_of_a_steady_signal() {
 #[test]
 fn a_quasi_powered_piston_waits_for_an_update() {
     let mut w = world();
-    let piston = at(0, 0, 0);
+    // In the air: grass dying under the piston would update it too.
+    let piston = at(0, 5, 0);
     w.set_block(piston, facing("piston", Dir::East));
     run(&mut w, 2);
     // Next to the space above the piston, which it does not see change.
-    w.set_block(at(0, 1, 1), state("redstone_block"));
+    w.set_block(at(0, 6, 1), state("redstone_block"));
     run(&mut w, 20);
     assert_eq!(prop(w.block(piston), "extended"), Some("false"));
     // Anything changing beside it wakes it: a block update detector.
-    w.set_block(at(-1, 0, 0), block::STONE);
+    w.set_block(at(-1, 5, 0), block::STONE);
     run(&mut w, 3);
     assert_eq!(prop(w.block(piston), "extended"), Some("true"));
     // And it stays out until updated again.
-    w.set_block(at(0, 1, 1), block::AIR);
+    w.set_block(at(0, 6, 1), block::AIR);
     run(&mut w, 20);
     assert_eq!(prop(w.block(piston), "extended"), Some("true"));
-    w.set_block(at(-1, 0, 0), block::AIR);
+    w.set_block(at(-1, 5, 0), block::AIR);
     run(&mut w, 3);
     assert_eq!(prop(w.block(piston), "extended"), Some("false"));
 }
