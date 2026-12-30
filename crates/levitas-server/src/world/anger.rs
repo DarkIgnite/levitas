@@ -162,3 +162,151 @@ pub(super) fn load(w: &mut World, id: i32, nbt: &Compound) {
         grudges_mut(w).insert(id, Grudge { mob, at });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::Profile;
+
+    fn world() -> World {
+        let dir = std::env::temp_dir().join(format!(
+            "levitas-anger-{}-{}",
+            std::process::id(),
+            next_entity_id()
+        ));
+        let new = NewWorld {
+            kind: WorldKind::Flat,
+            seed: Some(0),
+        };
+        let (mut w, _) = World::new(dir, new);
+        for cx in -3..=3 {
+            for cz in -3..=3 {
+                w.chunk(cx, cz);
+            }
+        }
+        w
+    }
+
+    fn player(w: &mut World, uuid: u128, at: [f64; 3]) -> i32 {
+        let (out, frames) = mpsc::channel(100_000);
+        std::mem::forget(frames);
+        let id = next_entity_id();
+        let profile = Profile {
+            name: format!("Player{uuid}"),
+            uuid,
+            properties: Vec::new(),
+        };
+        w.players.insert(id, Player::new(profile, out, at));
+        id
+    }
+
+    fn turn(w: &mut World) {
+        w.tick += 1;
+        w.tick_mobs();
+        tick(w);
+    }
+
+    #[test]
+    fn angry_mobs_stay_angry_at_the_same_player_through_a_chunk_unload() {
+        for kind in [
+            MobKind::Wolf,
+            MobKind::Bee,
+            MobKind::Enderman,
+            MobKind::ZombifiedPiglin,
+            MobKind::IronGolem,
+        ] {
+            let mut w = world();
+            w.tick = 5_000;
+            let alice = player(&mut w, 11, [9.5, -60.0, 4.5]);
+            let id = next_entity_id();
+            let mut m = Mob::new(kind, [4.5, -60.0, 4.5], &mut w.rng);
+            m.anger = 700;
+            m.hunting = Some(alice);
+            let nbt_of = |w: &World, m: &Mob| super::super::jockeys::to_nbt(w, m);
+            let nbt = nbt_of(&w, &m);
+            assert_eq!(nbt.int("anger_end_time"), Some(5_700), "{kind:?}");
+            assert_eq!(nbt.int_array("angry_at").and_then(uuid_of), Some(11));
+            assert!(nbt.get("AngerTime").is_none());
+            w.mobs.insert(id, m);
+            w.unload_mobs(0, 0);
+            assert!(w.mobs.is_empty());
+            // A hundred ticks later, with someone else nearer than Alice.
+            w.tick = 5_100;
+            let bob = player(&mut w, 12, [5.5, -60.0, 6.5]);
+            w.players.get_mut(&bob).unwrap().pos = [30.5, -60.0, 30.5];
+            w.load_mobs(0, 0);
+            let id = *w.mobs.keys().next().unwrap();
+            assert_eq!(w.mobs[&id].anger, 600, "{kind:?}");
+            tick(&mut w);
+            assert_eq!(w.mobs[&id].hunting, Some(alice), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn anger_ends_while_the_chunk_is_away() {
+        let mut w = world();
+        let alice = player(&mut w, 11, [9.5, -60.0, 4.5]);
+        let mut m = Mob::new(MobKind::Wolf, [4.5, -60.0, 4.5], &mut w.rng);
+        m.anger = 50;
+        m.hunting = Some(alice);
+        w.mobs.insert(next_entity_id(), m);
+        w.unload_mobs(0, 0);
+        w.tick += 60;
+        w.load_mobs(0, 0);
+        let (&id, m) = w.mobs.iter().next().unwrap();
+        assert_eq!((m.anger, m.hunting), (0, None));
+        assert!(!waiting(&w, id));
+        // Calm, nothing of its anger is saved, nor brought back from what it was.
+        let nbt = super::super::jockeys::to_nbt(&w, &w.mobs[&id]);
+        assert!(nbt.get("anger_end_time").is_none() && nbt.get("angry_at").is_none());
+    }
+
+    #[test]
+    fn a_wolf_goes_after_its_enemy_again_once_they_are_back() {
+        let mut w = world();
+        let alice = player(&mut w, 11, [30.5, -60.0, 4.5]);
+        let id = next_entity_id();
+        let mut m = Mob::new(MobKind::Wolf, [4.5, -60.0, 4.5], &mut w.rng);
+        m.anger = 700;
+        m.hunting = Some(alice);
+        w.mobs.insert(id, m);
+        turn(&mut w);
+        assert_eq!(w.mobs[&id].hunting, None, "out of sight");
+        assert!(waiting(&w, id));
+        // Even now it is saved whom it is angry at.
+        let nbt = super::super::jockeys::to_nbt(&w, &w.mobs[&id]);
+        assert_eq!(nbt.int_array("angry_at").and_then(uuid_of), Some(11));
+        w.players.get_mut(&alice).unwrap().pos = [9.5, -60.0, 4.5];
+        turn(&mut w);
+        assert_eq!(w.mobs[&id].hunting, Some(alice));
+        assert!(!waiting(&w, id));
+        // Logging out and in again does not calm it either.
+        player_leaves(&mut w, alice);
+        w.players.remove(&alice);
+        turn(&mut w);
+        assert!(waiting(&w, id));
+        let again = player(&mut w, 11, [9.5, -60.0, 4.5]);
+        turn(&mut w);
+        assert_eq!(w.mobs[&id].hunting, Some(again));
+    }
+
+    #[test]
+    fn a_zombified_piglin_waits_for_its_enemy_and_leaves_others_alone() {
+        let mut w = world();
+        let bob = player(&mut w, 12, [7.5, -60.0, 4.5]);
+        let id = next_entity_id();
+        let mut m = Mob::new(MobKind::ZombifiedPiglin, [4.5, -60.0, 4.5], &mut w.rng);
+        m.anger = 700;
+        let uuid = m.uuid;
+        w.mobs.insert(id, m);
+        grudges_mut(&mut w).insert(id, Grudge { mob: uuid, at: 11 });
+        for _ in 0..5 {
+            turn(&mut w);
+        }
+        assert_eq!(w.mobs[&id].hunting, None);
+        let alice = player(&mut w, 11, [4.5, -60.0, 9.5]);
+        turn(&mut w);
+        assert_eq!(w.mobs[&id].hunting, Some(alice));
+        assert_ne!(alice, bob);
+    }
+}

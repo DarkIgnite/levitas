@@ -540,6 +540,22 @@ impl World {
             .collect()
     }
 
+    /// The mobs and boats just loaded whose saved holder is the mob or boat `holder`.
+    fn waiting_for(&self, holder: i32) -> Vec<i32> {
+        let by = match self.mobs.get(&holder) {
+            Some(m) => Some(m.uuid),
+            None => self.boats.get(&holder).map(|b| b.uuid()),
+        };
+        let leashed = state(self).into_iter().flat_map(|s| s.leashed.keys());
+        leashed
+            .copied()
+            .filter(|&id| match self.leash_of(id) {
+                Some(Leash::Uuid { uuid, .. }) => by == Some(uuid),
+                _ => false,
+            })
+            .collect()
+    }
+
     /// A player uses a boat with `hand`: leashing it, letting it go, cutting its leads or
     /// tying to it what they lead. Returns whether a lead was involved (they do not get
     /// in then).
@@ -1120,6 +1136,7 @@ impl World {
             }
         }
         let steered = Self::horse_steered(&mob)
+            || mob.vehicle.is_some()
             || (mob.kind == MobKind::HappyGhast && self.ridden_by_player(id));
         if distance > free && steered {
             // A lead has no pull on a mob its rider controls.
@@ -1146,14 +1163,17 @@ impl World {
             }
             // Held back like this, it does not land hard.
             mob.fall_distance = mob.fall_distance.min(1.0);
-            if let Some(yaw) = ghast.filter(|_| super::towing::hangs_from_four(&mob)) {
-                super::towing::hang(&mut mob, yaw);
-            }
         } else if mob.leash_pull {
             // Back within the lead: its own ways again.
             mob.leash_pull = false;
             mob.path.clear();
             state_mut(self).goals.remove(&id);
+        }
+        // Off the ground below a happy ghast, a big one hangs from four leads.
+        if distance > free - 1.0 && !steered {
+            if let Some(yaw) = ghast.filter(|_| super::towing::hangs_from_four(&mob)) {
+                super::towing::hang(&mut mob, yaw);
+            }
         }
         self.mobs.insert(id, mob);
     }
@@ -1232,7 +1252,8 @@ impl World {
         let mut next = 0;
         while let Some(&at) = chain.get(next) {
             for holder in std::iter::once(at).chain(self.carried_by(at)) {
-                for led in self.held_by(holder) {
+                let waiting = self.waiting_for(holder);
+                for led in self.held_by(holder).into_iter().chain(waiting) {
                     if !chain.contains(&led) {
                         chain.push(led);
                     }
@@ -1925,5 +1946,155 @@ mod tests {
         w.mobs.insert(husk, h);
         super::super::jockeys::link(&mut w, husk, camel);
         assert!(!leashable(&w.mobs[&camel]));
+    }
+
+    #[test]
+    fn a_rocket_used_while_gliding_breaks_every_lead() {
+        let (mut w, alice) = world_with_player();
+        for at in [[2.5, -60.0, 0.5], [0.5, -60.0, 2.5]] {
+            let id = cow(&mut w, at);
+            let slot = hold(&mut w, alice, "minecraft:lead", 1);
+            assert!(w.use_lead_on_mob(alice, id, slot));
+        }
+        hold(&mut w, alice, "minecraft:firework_rocket", 2);
+        w.players.get_mut(&alice).unwrap().on_ground = true;
+        w.boost_with_rocket(alice, 0);
+        assert!(w.mobs.values().all(|m| m.leash.is_some()), "not gliding");
+        w.players.get_mut(&alice).unwrap().gliding = true;
+        w.boost_with_rocket(alice, 0);
+        assert!(w.mobs.values().all(|m| m.leash.is_none()));
+        assert_eq!(leads_on_ground(&w), 2);
+    }
+
+    #[test]
+    fn an_arrow_that_hits_a_knot_unties_it() {
+        let (mut w, alice) = world_with_player();
+        let post = BlockPos::new(2, -60, 2);
+        fence(&mut w, post);
+        let a = cow(&mut w, [3.5, -60.0, 0.5]);
+        let slot = hold(&mut w, alice, "minecraft:lead", 1);
+        w.use_lead_on_mob(alice, a, slot);
+        let fence_state = w.block(post);
+        w.use_fence(alice, post, fence_state);
+        // An egg thrown at the post, from the other side of it.
+        assert!(!w.shoot_knot([2.5, -58.0, 2.5]), "above it");
+        assert!(w.mobs[&a].leash.is_some());
+        let at = [2.5, -59.4, 2.5 - 0.25];
+        assert!(w.shoot_knot(at));
+        assert!(w.mobs[&a].leash.is_none());
+        assert!(state(&w).unwrap().knots.is_empty());
+        assert_eq!(leads_on_ground(&w), 1);
+    }
+
+    #[test]
+    fn what_a_player_leads_leaves_and_comes_back_with_them() {
+        let (mut w, alice) = world_with_player();
+        w.save_player(alice);
+        let id = cow(&mut w, [2.5, -60.0, 0.5]);
+        let calf = cow(&mut w, [3.5, -60.0, 0.5]);
+        let slot = hold(&mut w, alice, "minecraft:lead", 1);
+        w.use_lead_on_mob(alice, id, slot);
+        let uuid = w.mobs[&id].uuid;
+        w.leash_mob(calf, Leash::Mob { id, uuid });
+        // To another dimension: they wait on the lead.
+        w.holder_leaves(alice, false);
+        let mut p = w.players.remove(&alice).unwrap();
+        w.tab.add(11, "Alice", &[], 0);
+        for _ in 0..300 {
+            w.tick += 1;
+            w.tick_leads();
+        }
+        assert!(matches!(
+            w.mobs[&id].leash,
+            Some(Leash::Uuid { uuid: 11, .. })
+        ));
+        p.pos = [1.5, -60.0, 0.5];
+        w.players.insert(alice, p);
+        w.tick_leads();
+        assert!(matches!(w.mobs[&id].leash, Some(Leash::Player { .. })));
+        // Logged out: gone with them, but saved with the chunk.
+        w.holder_leaves(alice, true);
+        let p = w.players.remove(&alice).unwrap();
+        w.tab.remove(11);
+        assert!(w.mobs.is_empty());
+        assert_eq!(w.saved_knots(0, 0).len(), 2);
+        // The chunk unloads and loads meanwhile: gone again after a moment.
+        w.save_mobs();
+        w.unload_mobs(0, 0);
+        assert!(w.saved_knots(0, 0).is_empty());
+        w.load_mobs(0, 0);
+        assert_eq!(w.mobs.len(), 2);
+        for _ in 0..25 {
+            w.tick += 1;
+            w.tick_leads();
+        }
+        assert!(w.mobs.is_empty());
+        w.players.insert(alice, p);
+        for _ in 0..25 {
+            w.tick += 1;
+            w.tick_leads();
+        }
+        assert_eq!(w.mobs.len(), 2);
+        let held = w
+            .mobs
+            .values()
+            .filter(|m| matches!(m.leash, Some(Leash::Player { id, .. }) if id == alice));
+        assert_eq!(held.count(), 1);
+        let tied = w
+            .mobs
+            .values()
+            .filter(|m| matches!(m.leash, Some(Leash::Mob { .. })));
+        assert_eq!(tied.count(), 1, "still tied to the first");
+        assert_eq!(leads_on_ground(&w), 0);
+    }
+
+    #[test]
+    fn a_traders_llamas_are_on_its_leads() {
+        let (mut w, _) = world_with_player();
+        let (trader, llamas) = w.spawn_wandering_trader([0.5, -60.0, 3.5]);
+        for l in &llamas {
+            assert!(
+                matches!(w.mobs[l].leash, Some(Leash::Mob { id, .. }) if id == trader),
+                "led by it"
+            );
+        }
+        // Leaving in peace, they take their leads along.
+        w.mobs.get_mut(&trader).unwrap().despawn_timer = Some(5);
+        for _ in 0..10 {
+            w.tick += 1;
+            w.tick_mobs();
+            w.tick_leads();
+        }
+        assert!(w.mobs.is_empty());
+        assert_eq!(leads_on_ground(&w), 0);
+        // Dragged apart, the lead drops and the llama is no longer the trader's.
+        let (_, llamas) = w.spawn_wandering_trader([0.5, -60.0, 3.5]);
+        w.mobs.get_mut(&llamas[0]).unwrap().pos = [20.5, -60.0, 3.5];
+        w.tick_leads();
+        let l = &w.mobs[&llamas[0]];
+        assert!(l.leash.is_none() && l.leader.is_none());
+        assert_eq!(leads_on_ground(&w), 1);
+    }
+
+    #[test]
+    fn a_lead_does_not_pull_a_horse_its_rider_steers() {
+        let (mut w, alice) = world_with_player();
+        let id = next_entity_id();
+        let mut horse = Mob::new(MobKind::Horse, [9.0, -60.0, 0.5], &mut w.rng);
+        horse.owner = Some(12);
+        let h = horse.horse.as_mut().unwrap();
+        h.saddled = true;
+        h.rider = Some(next_entity_id());
+        horse.leash = Some(Leash::Player {
+            id: alice,
+            uuid: 11,
+        });
+        w.mobs.insert(id, horse);
+        w.track_leash(id);
+        w.tick_leads();
+        assert_eq!(w.mobs[&id].knockback, [0.0; 2]);
+        w.mobs.get_mut(&id).unwrap().horse.as_mut().unwrap().rider = None;
+        w.tick_leads();
+        assert!(w.mobs[&id].knockback[0] < 0.0);
     }
 }

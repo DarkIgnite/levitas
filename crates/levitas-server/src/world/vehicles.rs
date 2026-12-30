@@ -376,3 +376,202 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::leads::Leash;
+    use super::*;
+    use crate::connection::Profile;
+
+    fn world_in(dir: PathBuf) -> World {
+        let new = NewWorld {
+            kind: WorldKind::Flat,
+            seed: Some(0),
+        };
+        let (mut w, _) = World::new(dir, new);
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                w.chunk(cx, cz);
+            }
+        }
+        w
+    }
+
+    fn a_dir() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "levitas-vehicles-{}-{}",
+            std::process::id(),
+            next_entity_id()
+        ))
+    }
+
+    fn alice(w: &mut World) -> i32 {
+        let (out, frames) = mpsc::channel(100_000);
+        std::mem::forget(frames);
+        let id = next_entity_id();
+        let profile = Profile {
+            name: "Alice".to_owned(),
+            uuid: 11,
+            properties: Vec::new(),
+        };
+        w.players
+            .insert(id, Player::new(profile, out, [0.5, -60.0, 0.5]));
+        id
+    }
+
+    fn mob(w: &mut World, kind: MobKind, at: [f64; 3]) -> i32 {
+        let id = next_entity_id();
+        let mut mob = Mob::new(kind, at, &mut w.rng);
+        mob.age = 0;
+        w.mobs.insert(id, mob);
+        id
+    }
+
+    fn boat(w: &mut World, kind: &'static str, at: [f64; 3]) -> i32 {
+        let id = next_entity_id();
+        let boat = Boat::new(kind, at, 0.0, &mut w.rng);
+        w.boats.insert(id, boat);
+        id
+    }
+
+    fn turn(w: &mut World) {
+        w.tick += 1;
+        w.tick_mobs();
+        w.tick_leads();
+        w.tick_boats();
+        w.tick_minecarts();
+    }
+
+    fn hold_lead(w: &mut World, id: i32) -> usize {
+        let p = w.players.get_mut(&id).unwrap();
+        let slot = p.hand_slot(0);
+        p.inventory.slots[slot] = Stack::new(ItemInfo::id_of("minecraft:lead").unwrap(), 1);
+        slot
+    }
+
+    #[test]
+    fn a_leashed_mob_in_a_boat_loses_its_lead_and_a_lead_takes_it_out() {
+        let mut w = world_in(a_dir());
+        let alice = alice(&mut w);
+        let pig = mob(&mut w, MobKind::Pig, [3.5, -60.0, 0.5]);
+        let slot = hold_lead(&mut w, alice);
+        assert!(w.use_lead_on_mob(alice, pig, slot));
+        let id = boat(&mut w, "minecraft:oak_boat", [3.5, -60.0, 1.0]);
+        for _ in 0..4 {
+            turn(&mut w);
+        }
+        assert_eq!(w.boats[&id].mobs, vec![pig]);
+        assert!(w.mobs[&pig].leash.is_none(), "it lets go of the lead");
+        let lead = ItemInfo::id_of("minecraft:lead").unwrap();
+        assert!(w.items.values().any(|i| i.stack().item == lead));
+        // A new lead takes it out, beside the boat, and it does not get in again at once.
+        let slot = hold_lead(&mut w, alice);
+        assert!(w.use_lead_on_mob(alice, pig, slot));
+        assert!(matches!(w.mobs[&pig].leash, Some(Leash::Player { .. })));
+        assert!(w.boats[&id].mobs.is_empty());
+        assert!(w.mobs[&pig].vehicle.is_none());
+        let (p, b) = (w.mobs[&pig].pos, w.boats[&id].pos);
+        assert!((p[0] - b[0]).abs().max((p[2] - b[2]).abs()) > BOAT_WIDTH / 2.0);
+        for _ in 0..40 {
+            turn(&mut w);
+        }
+        assert!(w.boats[&id].mobs.is_empty());
+        assert!(w.mobs[&pig].leash.is_some());
+    }
+
+    #[test]
+    fn a_lead_takes_a_mob_out_of_a_minecart() {
+        let mut w = world_in(a_dir());
+        let alice = alice(&mut w);
+        let rail = BlockInfo::by_name("minecraft:rail").unwrap().default_state;
+        for z in 0..6 {
+            w.set_block(BlockPos::new(2, -60, z), rail);
+        }
+        let pig = mob(&mut w, MobKind::Pig, [2.5, -60.0, 3.5]);
+        let cart = Compound::new()
+            .with("id", "minecraft:minecart")
+            .with(
+                "Pos",
+                vec![Tag::Double(2.5), Tag::Double(-60.0), Tag::Double(2.5)],
+            )
+            .with(
+                "Motion",
+                vec![Tag::Double(0.0), Tag::Double(0.0), Tag::Double(0.2)],
+            );
+        assert!(w.load_cart(&cart, (0, 0)));
+        let id = *w.carts.keys().next().unwrap();
+        for _ in 0..8 {
+            turn(&mut w);
+        }
+        assert_eq!(w.carts[&id].mob, Some(pig));
+        let slot = hold_lead(&mut w, alice);
+        assert!(w.use_lead_on_mob(alice, pig, slot));
+        assert_eq!(w.carts[&id].mob, None);
+        assert!(w.mobs[&pig].vehicle.is_none() && w.mobs[&pig].leash.is_some());
+        turn(&mut w);
+        assert_eq!(w.carts[&id].mob, None);
+    }
+
+    #[test]
+    fn boats_take_only_what_fits_them() {
+        let mut w = world_in(a_dir());
+        for (kind, age, rides) in [
+            (MobKind::Pig, 0, true),
+            (MobKind::Bee, 0, true),
+            (MobKind::Villager, 0, true),
+            (MobKind::Turtle, 0, true),
+            (MobKind::Horse, 0, false),
+            (MobKind::Horse, -24_000, true),
+            (MobKind::IronGolem, 0, false),
+            (MobKind::Squid, 0, false),
+            (MobKind::Bat, 0, false),
+            (MobKind::Warden, 0, false),
+        ] {
+            let mut m = Mob::new(kind, [0.5, -60.0, 0.5], &mut w.rng);
+            m.age = age;
+            assert_eq!(rides_boats(&m), rides, "{kind:?} {age}");
+        }
+        // A foal that grows up gets out.
+        let foal = mob(&mut w, MobKind::Horse, [3.5, -60.0, 3.5]);
+        w.mobs.get_mut(&foal).unwrap().age = -24_000;
+        let id = boat(&mut w, "minecraft:oak_boat", [3.5, -60.0, 3.5]);
+        for _ in 0..4 {
+            turn(&mut w);
+        }
+        assert_eq!(w.boats[&id].mobs, vec![foal]);
+        w.mobs.get_mut(&foal).unwrap().age = 0;
+        for _ in 0..5 {
+            turn(&mut w);
+        }
+        assert!(w.boats[&id].mobs.is_empty() && w.mobs[&foal].vehicle.is_none());
+    }
+
+    #[test]
+    fn those_aboard_are_saved_in_the_boat_and_sit_in_it_again() {
+        let dir = a_dir();
+        let mut w = world_in(dir.clone());
+        let id = boat(&mut w, "minecraft:oak_boat", [4.5, -60.0, 4.5]);
+        for _ in 0..2 {
+            let m = mob(&mut w, MobKind::Villager, [4.5, -60.0, 4.5]);
+            w.mobs.get_mut(&m).unwrap().vehicle = Some(id);
+            w.boats.get_mut(&id).unwrap().mobs.push(m);
+        }
+        let nbt = boat_nbt(&w, &w.boats[&id]);
+        assert_eq!(nbt.list("Passengers").unwrap().len(), 2);
+        w.save_all();
+        drop(w);
+
+        let mut w = world_in(dir);
+        assert_eq!(w.mobs.len(), 2, "each of them once");
+        let (&id, b) = w.boats.iter().next().unwrap();
+        assert_eq!(b.mobs.len(), 2);
+        assert!(w.mobs.values().all(|m| m.vehicle == Some(id)));
+        turn(&mut w);
+        assert_eq!(w.boats[&id].mobs.len(), 2);
+        // The chunk unloading takes them along, and saves them no more than once.
+        w.unload_mobs(0, 0);
+        assert!(w.mobs.is_empty() && w.boats.is_empty());
+        w.load_mobs(0, 0);
+        assert_eq!((w.mobs.len(), w.boats.len()), (2, 1));
+    }
+}

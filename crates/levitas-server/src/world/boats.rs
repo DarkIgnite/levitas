@@ -27,7 +27,7 @@ const BREAKS_AT: f32 = 40.0;
 /// How far a rider's reported move may take the boat in one packet.
 const MAX_MOVE: f64 = 10.0;
 /// How far below the top of a water block a floating boat's bottom sits.
-const FLOAT_DEPTH: f64 = 0.15;
+pub(super) const FLOAT_DEPTH: f64 = 0.15;
 const GRAVITY: f64 = 0.04;
 
 pub struct Boat {
@@ -544,7 +544,7 @@ impl World {
         }
     }
 
-    pub(super) fn drift(&mut self, boat: &mut Boat) {
+    fn drift(&mut self, boat: &mut Boat) {
         let block_at = |w: &World, y: f64| {
             w.loaded_state(BlockPos::new(
                 boat.pos[0].floor() as i32,

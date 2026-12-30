@@ -14,7 +14,7 @@
 //! The wiki gives no figures for how hard a lead pulls a boat; Levitas uses a spring that
 //! starts at six blocks, strong enough to follow a sprinting player.
 
-use super::boats::{Boat, BOAT_HEIGHT, BOAT_WIDTH};
+use super::boats::{Boat, BOAT_HEIGHT, BOAT_WIDTH, FLOAT_DEPTH};
 use super::mobs::{yaw_towards, Mob, MobKind};
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
@@ -34,6 +34,8 @@ const GLIDE_AIR: f64 = 0.95;
 const SETTLE: f64 = 0.9;
 /// A lip this high (the shore above the water) does not stop a boat being pulled.
 const STEP: f64 = 0.2;
+/// How fast it comes up from under water.
+const RISE: f64 = 0.1;
 /// Below this speed it has stopped.
 const AT_REST: f64 = 0.003;
 /// Degrees it turns in one tick.
@@ -92,6 +94,9 @@ impl World {
             return true;
         }
         let pull = ((distance - free) * SPRING).min(MAX_PULL);
+        if pull < AT_REST {
+            return true;
+        }
         boat.tension = Some(d.map(|v| v / distance * pull));
         let goal = match ghast {
             Some(yaw) => Some(yaw),
@@ -154,11 +159,24 @@ impl World {
             boat.pos[1] += dy;
             boat.falls_at(0.0);
         } else {
-            if boat.vel[1] != 0.0 {
-                boat.falls_at((-boat.vel[1]).max(0.0));
-                boat.vel[1] = 0.0;
-            }
-            self.drift(boat);
+            let here = (boat.pos[1] + 0.05).floor();
+            let dy = if water(self.loaded_state(feet(here))) {
+                if water(self.loaded_state(feet(here + 1.0))) {
+                    RISE
+                } else {
+                    here + 1.0 - FLOAT_DEPTH - boat.pos[1]
+                }
+            } else if afloat {
+                -FLOAT_DEPTH
+            } else {
+                boat.vel[1] - GRAVITY
+            };
+            // As one body: it stays level on the shore until all of it is over water.
+            let moved = self.clip_move(boat.pos, half, BOAT_HEIGHT, 1, dy);
+            boat.pos[1] += moved;
+            let falls = !afloat && moved == dy;
+            boat.vel[1] = if falls { dy.min(0.0) } else { 0.0 };
+            boat.falls_at(-boat.vel[1]);
         }
 
         for axis in [0, 2] {
@@ -181,5 +199,263 @@ impl World {
             boat.pos[axis] += moved;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::leads::Leash;
+    use super::*;
+    use crate::connection::Profile;
+
+    fn world_with_player() -> (World, i32) {
+        let dir = std::env::temp_dir().join(format!(
+            "levitas-towing-{}-{}",
+            std::process::id(),
+            next_entity_id()
+        ));
+        let (mut w, _) = World::new(
+            dir,
+            NewWorld {
+                kind: WorldKind::Flat,
+                seed: Some(0),
+            },
+        );
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                w.chunk(cx, cz);
+            }
+        }
+        let (out, frames) = mpsc::channel(100_000);
+        std::mem::forget(frames);
+        let alice = next_entity_id();
+        let profile = Profile {
+            name: "Alice".to_owned(),
+            uuid: 11,
+            properties: Vec::new(),
+        };
+        w.players
+            .insert(alice, Player::new(profile, out, [0.5, -60.0, 0.5]));
+        (w, alice)
+    }
+
+    fn boat(w: &mut World, at: [f64; 3]) -> i32 {
+        let id = next_entity_id();
+        let boat = Boat::new("minecraft:oak_boat", at, 0.0, &mut w.rng);
+        w.boats.insert(id, boat);
+        id
+    }
+
+    /// Puts a lead in Alice's hand and uses it on the boat.
+    fn lead(w: &mut World, alice: i32, boat: i32) {
+        hold(w, alice, "minecraft:lead", 1);
+        assert!(w.use_lead_on_boat(alice, boat, 0));
+    }
+
+    fn hold(w: &mut World, id: i32, item: &str, count: i32) -> usize {
+        let p = w.players.get_mut(&id).unwrap();
+        let slot = p.hand_slot(0);
+        p.inventory.slots[slot] = Stack::new(ItemInfo::id_of(item).unwrap(), count);
+        slot
+    }
+
+    fn turn(w: &mut World) {
+        w.tick += 1;
+        w.tick_mobs();
+        w.tick_leads();
+        w.tick_boats();
+    }
+
+    fn leads_on_ground(w: &World) -> i32 {
+        let lead = ItemInfo::id_of("minecraft:lead").unwrap();
+        let of = w.items.values().filter(|i| i.stack().item == lead);
+        of.map(|i| i.stack().count).sum()
+    }
+
+    #[test]
+    fn a_boat_on_a_lead_follows_the_player_over_land_and_water() {
+        let (mut w, alice) = world_with_player();
+        for x in 5..=14 {
+            for z in 0..=2 {
+                w.set_block(BlockPos::new(x, -61, z), levitas_registry::block::WATER);
+            }
+        }
+        let id = boat(&mut w, [2.5, -60.0, 1.5]);
+        // Within the lead it stays where it is.
+        lead(&mut w, alice, id);
+        for _ in 0..10 {
+            turn(&mut w);
+        }
+        assert_eq!(w.boats[&id].pos, [2.5, -60.0, 1.5]);
+        // At a sprint across the pool and off again: the boat keeps up.
+        let mut x = 2.5;
+        let mut floated = false;
+        while x < 28.0 {
+            x += 0.28;
+            w.players.get_mut(&alice).unwrap().pos = [x, -60.0, 1.5];
+            turn(&mut w);
+            floated |= (w.boats[&id].pos[1] - (-60.0 - 0.15)).abs() < 1e-9;
+            assert!(w.boats[&id].leash.is_some(), "held at {x}");
+        }
+        assert!(floated, "through the water");
+        for _ in 0..60 {
+            turn(&mut w);
+        }
+        let b = &w.boats[&id];
+        assert!(b.pos[0] > 20.0, "{:?}", b.pos);
+        assert_eq!(b.pos[1], -60.0, "back on land");
+        assert!((b.yaw() + 90.0).abs() < 5.0, "bow towards the player");
+        let rest = b.pos;
+        for _ in 0..20 {
+            turn(&mut w);
+        }
+        assert_eq!(w.boats[&id].pos, rest, "it comes to rest");
+    }
+
+    #[test]
+    fn a_boat_too_far_away_snaps_its_lead_and_one_ridden_is_not_pulled() {
+        let (mut w, alice) = world_with_player();
+        let id = boat(&mut w, [4.5, -60.0, 0.5]);
+        lead(&mut w, alice, id);
+        let bob = next_entity_id();
+        let (out, frames) = mpsc::channel(100_000);
+        std::mem::forget(frames);
+        let profile = Profile {
+            name: "Bob".to_owned(),
+            uuid: 12,
+            properties: Vec::new(),
+        };
+        w.players
+            .insert(bob, Player::new(profile, out, [4.5, -60.0, 1.5]));
+        assert!(w.board_boat(bob, id));
+        w.players.get_mut(&alice).unwrap().pos = [-5.5, -60.0, 0.5];
+        for _ in 0..20 {
+            turn(&mut w);
+        }
+        assert_eq!(w.boats[&id].pos, [4.5, -60.0, 0.5], "its rider steers");
+        assert!(w.boats[&id].leash.is_some());
+        w.get_off(bob);
+        for _ in 0..20 {
+            turn(&mut w);
+        }
+        assert!(w.boats[&id].pos[0] < 4.0, "pulled once no one rides it");
+        w.players.get_mut(&alice).unwrap().pos = [-20.5, -60.0, 0.5];
+        turn(&mut w);
+        assert!(w.boats[&id].leash.is_none());
+        assert_eq!(leads_on_ground(&w), 1);
+    }
+
+    #[test]
+    fn a_boat_is_tied_to_a_fence_cut_and_saved_with_its_lead() {
+        let (mut w, alice) = world_with_player();
+        let post = BlockPos::new(2, -60, 2);
+        let fence = BlockInfo::by_name("minecraft:oak_fence")
+            .unwrap()
+            .default_state;
+        w.set_block(post, fence);
+        let id = boat(&mut w, [4.5, -60.0, 0.5]);
+        lead(&mut w, alice, id);
+        assert!(w.players[&alice].inventory.slots[w.players[&alice].hand_slot(0)].is_empty());
+        assert!(w.use_fence(alice, post, fence));
+        assert!(matches!(w.boats[&id].leash, Some(Leash::Knot { pos, .. }) if pos == post));
+        // A viewer is told of the lead, and it is saved as a mob's is.
+        assert_eq!(
+            super::super::boats::spawn_packets(id, &w.boats[&id]).len(),
+            2
+        );
+        let nbt = w.boats[&id].to_nbt();
+        assert_eq!(nbt.int_array("leash"), Some(&[2, -60, 2][..]));
+        // Saved and loaded, it is on the knot again.
+        let (chunk, nbt) = w.take_saved(id).unwrap();
+        assert!(w.load_boat(&nbt, chunk));
+        let id = *w.boats.keys().next().unwrap();
+        turn(&mut w);
+        assert!(matches!(w.boats[&id].leash, Some(Leash::Knot { pos, .. }) if pos == post));
+        assert_eq!(leads_on_ground(&w), 0);
+        // Shears cut it loose.
+        hold(&mut w, alice, "minecraft:shears", 1);
+        assert!(w.use_lead_on_boat(alice, id, 0));
+        assert!(w.boats[&id].leash.is_none());
+        assert_eq!(leads_on_ground(&w), 1);
+        // With nothing of leads in hand, the boat is boarded as ever.
+        hold(&mut w, alice, "minecraft:dirt", 1);
+        assert!(!w.use_lead_on_boat(alice, id, 0));
+    }
+
+    #[test]
+    fn a_boat_broken_drops_its_lead_and_those_tied_to_it() {
+        let (mut w, alice) = world_with_player();
+        let a = boat(&mut w, [3.5, -60.0, 0.5]);
+        let b = boat(&mut w, [0.5, -60.0, 3.5]);
+        lead(&mut w, alice, a);
+        w.players.get_mut(&alice).unwrap().sneaking = true;
+        assert!(w.use_lead_on_boat(alice, b, 0), "tied to the other boat");
+        w.players.get_mut(&alice).unwrap().sneaking = false;
+        assert!(matches!(w.boats[&a].leash, Some(Leash::Mob { id, .. }) if id == b));
+        lead(&mut w, alice, b);
+        turn(&mut w);
+        hold(&mut w, alice, "minecraft:diamond_axe", 1);
+        while w.boats.contains_key(&b) {
+            w.hit_boat(alice, b);
+        }
+        assert!(w.boats[&a].leash.is_none());
+        assert_eq!(leads_on_ground(&w), 2);
+    }
+
+    #[test]
+    fn a_happy_ghast_lifts_a_boat_and_a_horse_in_line_with_it() {
+        let (mut w, _) = world_with_player();
+        let ghast = next_entity_id();
+        let mut g = Mob::new(MobKind::HappyGhast, [0.5, -54.0, 0.5], &mut w.rng);
+        g.yaw = 90.0;
+        let uuid = g.uuid;
+        w.mobs.insert(ghast, g);
+        let id = boat(&mut w, [0.5, -60.0, 0.5]);
+        let horse = next_entity_id();
+        let mut h = Mob::new(MobKind::Horse, [2.5, -60.0, 0.5], &mut w.rng);
+        h.age = 0;
+        assert!(hangs_from_four(&h));
+        h.leash = Some(Leash::Mob { id: ghast, uuid });
+        w.mobs.insert(horse, h);
+        w.boats.get_mut(&id).unwrap().leash = Some(Leash::Mob { id: ghast, uuid });
+        w.track_leash(id);
+        w.track_leash(horse);
+        // Up it goes, twenty blocks; what hangs from it comes along.
+        for i in 0..400 {
+            let up = f64::from(i.min(200)) * 0.1;
+            let g = w.mobs.get_mut(&ghast).unwrap();
+            g.pos = [0.5, -54.0 + up, 0.5];
+            g.yaw = 90.0;
+            turn(&mut w);
+        }
+        let b = &w.boats[&id];
+        assert!(b.leash.is_some());
+        assert!(
+            (-42.5..-39.0).contains(&b.pos[1]),
+            "hangs below it: {:?}",
+            b.pos
+        );
+        let off = |yaw: f32| (yaw - w.mobs[&ghast].yaw + 180.0).rem_euclid(360.0) - 180.0;
+        assert!(off(b.yaw()).abs() < 1.0, "lined up: {}", off(b.yaw()));
+        let before = b.pos;
+        let h = &w.mobs[&horse];
+        assert!(h.leash.is_some());
+        assert!(h.pos[1] > -44.0, "{:?}", h.pos);
+        assert!(off(h.yaw).abs() < 1.0, "lined up: {}", off(h.yaw));
+        let health = h.health;
+        for _ in 0..20 {
+            w.mobs.get_mut(&ghast).unwrap().pos = [0.5, -34.0, 0.5];
+            turn(&mut w);
+        }
+        let now = w.boats[&id].pos;
+        assert!((now[1] - before[1]).abs() < 0.05, "it does not bounce");
+        assert_eq!(w.mobs[&horse].health, health);
+    }
+
+    #[test]
+    fn turning_goes_the_short_way() {
+        assert_eq!(turned(175.0, -175.0), -175.0);
+        assert_eq!(turned(0.0, 90.0), 10.0);
+        assert_eq!(turned(-170.0, 100.0), 180.0_f32.rem_euclid(360.0) - 360.0);
     }
 }
