@@ -797,6 +797,9 @@ impl World {
                     let seed = nbt.int("LootTableSeed").unwrap_or(0);
                     self.loot.fill(table, seed, entity.items_mut())
                 });
+                if matches!(&entity, BlockEntity::Crafter(c) if c.open_left > 0) {
+                    self.open_crafters.push(pos);
+                }
                 self.block_entities.insert(pos, entity);
                 if rolled {
                     self.draw_loot_maps(pos);

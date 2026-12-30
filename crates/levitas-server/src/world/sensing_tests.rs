@@ -103,6 +103,7 @@ pub(super) fn run(w: &mut World, ticks: u32) {
         w.tick_items();
         w.tick_furnaces();
         w.tick_hoppers();
+        w.tick_crafters();
     }
 }
 

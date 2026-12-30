@@ -39,7 +39,7 @@ enum Outcome {
     /// Used up.
     Used,
     /// Used up, turning into another item.
-    Became(Stack),
+    Became(Box<Stack>),
     /// A tool: worn by so many points.
     Worn(i32),
     /// Shot, with the sound of that.
@@ -74,10 +74,10 @@ pub(super) fn dispense(w: &mut World, pos: BlockPos, facing: Dir, slot: usize, s
         }
         Outcome::Became(other) => {
             if stack.count == 1 {
-                w.set_dispenser_slot(pos, slot, other);
+                w.set_dispenser_slot(pos, slot, *other);
             } else {
                 w.take_one(pos, slot);
-                let rest = w.insert_stack(pos, facing, other);
+                let rest = w.insert_stack(pos, facing, *other);
                 if !rest.is_empty() {
                     w.eject_item(pos, facing, rest);
                 }
@@ -131,7 +131,7 @@ fn use_item(w: &mut World, pos: BlockPos, facing: Dir, slot: usize, stack: Stack
             }
             w.play_sound("minecraft:item.bottle.fill", front, None);
             super::vibrations::fluid_moved(w, 0, front, true);
-            Outcome::Became(crate::potions::stack("minecraft:potion", "water"))
+            Outcome::Became(Box::new(crate::potions::stack("minecraft:potion", "water")))
         }
         "minecraft:potion"
             if stack.potion == crate::potions::id("water")
@@ -232,7 +232,7 @@ fn state_of(name: &str) -> u16 {
 
 fn became(name: &str) -> Outcome {
     match ItemInfo::id_of(name) {
-        Some(item) => Outcome::Became(Stack::new(item, 1)),
+        Some(item) => Outcome::Became(Box::new(Stack::new(item, 1))),
         None => Outcome::Used,
     }
 }

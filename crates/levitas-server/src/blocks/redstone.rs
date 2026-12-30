@@ -355,6 +355,7 @@ pub fn reacts(state: u16) -> bool {
         || n == "minecraft:redstone_lamp"
         || n == "minecraft:tnt"
         || n.ends_with("copper_bulb")
+        || n.ends_with("_shelf")
         || is_torch(state)
         || is_diode(state)
         || super::piston::is_piston(state)

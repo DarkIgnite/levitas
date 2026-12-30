@@ -11,10 +11,13 @@ use crate::blocks::{offset, prop, with_bool, Dir};
 
 /// Slots in the grid.
 pub const GRID: usize = 9;
+/// Ticks the mouth stays open after a craft.
+const OPEN_TICKS: u32 = 6;
 /// Ticks from the pulse to the craft.
 const CRAFT_DELAY: u64 = 4;
 const LEVEL_EVENT_CRAFTED: i32 = 1049;
 const LEVEL_EVENT_FAILED: i32 = 1050;
+const LEVEL_EVENT_WHITE_SMOKE: i32 = 2010;
 /// Container data index of "triggered" (0 to 8 are the slots' on/off states).
 const DATA_TRIGGERED: i16 = 9;
 
@@ -25,6 +28,10 @@ pub struct Crafter {
     /// Slots switched off, one bit each.
     pub disabled: u16,
     pub viewers: HashSet<i32>,
+    /// Ticks its mouth stays open after a craft.
+    pub open_left: u32,
+    /// Whether it gets power (its block's `triggered`), as saved.
+    triggered: bool,
 }
 
 impl Crafter {
@@ -39,6 +46,11 @@ impl Crafter {
                 c.disabled |= 1 << slot;
             }
         }
+        c.triggered = nbt.int("triggered").unwrap_or(0) != 0;
+        c.open_left = nbt
+            .int("crafting_ticks_remaining")
+            .unwrap_or(0)
+            .clamp(0, i64::from(OPEN_TICKS)) as u32;
         c
     }
 
@@ -47,8 +59,8 @@ impl Crafter {
             .filter(|&s| self.is_disabled(s as usize))
             .collect();
         nbt.insert("disabled_slots", off);
-        nbt.insert("triggered", 0);
-        nbt.insert("crafting_ticks_remaining", 0);
+        nbt.insert("triggered", i32::from(self.triggered));
+        nbt.insert("crafting_ticks_remaining", self.open_left as i32);
     }
 
     /// What a comparator reads: slots that hold something or are off.
@@ -113,12 +125,20 @@ impl World {
         }
     }
 
+    /// The switched-off slots of the crafter at `pos`, one bit each.
+    pub(super) fn slots_off(&self, pos: BlockPos) -> u16 {
+        match self.block_entities.get(&pos) {
+            Some(BlockEntity::Crafter(c)) => c.disabled,
+            _ => 0,
+        }
+    }
+
     /// A player switches a crafter slot off or on (only an empty one).
     pub(super) fn crafter_slot_state(&mut self, id: i32, window: i32, slot: i32, enabled: bool) {
         let Some(open) = self.players.get(&id).and_then(|p| p.open.as_ref()) else {
             return;
         };
-        let super::containers::View::Chest(pos, GRID) = open.view else {
+        let super::containers::View::Crafter(pos, _) = open.view else {
             return;
         };
         if open.window != window || !(0..GRID as i32).contains(&slot) {
@@ -136,10 +156,14 @@ impl World {
         } else {
             c.disabled |= 1 << slot;
         }
+        let off = c.disabled;
         let viewers: Vec<i32> = c.viewers.iter().copied().collect();
         self.dirty.insert(pos.chunk());
         self.redstone_dirty.push(pos);
         for v in viewers {
+            if let Some(open) = self.players.get_mut(&v).and_then(|p| p.open.as_mut()) {
+                open.view = super::containers::View::Crafter(pos, off);
+            }
             self.send_crafter_state(v, pos);
         }
     }
@@ -151,15 +175,47 @@ impl World {
         if powered && !triggered {
             let on = with_bool(state, "triggered", true);
             self.set_block(pos, on);
-            self.schedule(pos, on, CRAFT_DELAY);
+            if !self.is_scheduled(pos, on) {
+                self.schedule(pos, on, CRAFT_DELAY);
+            }
         } else if !powered && triggered {
-            let off = with_bool(with_bool(state, "triggered", false), "crafting", false);
-            self.set_block(pos, off);
+            self.set_block(pos, with_bool(state, "triggered", false));
+        } else {
+            return;
         }
+        if let Some(BlockEntity::Crafter(c)) = self.block_entities.get_mut(&pos) {
+            c.triggered = powered;
+        }
+        self.dirty.insert(pos.chunk());
     }
 
-    /// The crafter crafts what its grid makes: one of each ingredient is used (leaving
-    /// buckets and bottles behind), and the result comes out of the front.
+    /// Crafters close their mouths some ticks after crafting.
+    pub(super) fn tick_crafters(&mut self) {
+        if self.open_crafters.is_empty() {
+            return;
+        }
+        let mut open = std::mem::take(&mut self.open_crafters);
+        open.retain(|&pos| {
+            let Some(BlockEntity::Crafter(c)) = self.block_entities.get_mut(&pos) else {
+                return false;
+            };
+            c.open_left = c.open_left.saturating_sub(1);
+            if c.open_left > 0 {
+                return true;
+            }
+            self.dirty.insert(pos.chunk());
+            if let Some(state) = self.loaded_block(pos) {
+                if prop(state, "crafting") == Some("true") {
+                    self.set_block(pos, with_bool(state, "crafting", false));
+                }
+            }
+            false
+        });
+        self.open_crafters = open;
+    }
+
+    /// The crafter crafts what its grid makes: one of each ingredient is used, and the
+    /// result comes out of the front, followed by the buckets and bottles left over.
     pub(super) fn crafter_craft(&mut self, pos: BlockPos, state: u16) {
         let Some(BlockEntity::Crafter(c)) = self.block_entities.get(&pos) else {
             return;
@@ -181,33 +237,32 @@ impl World {
             let item = s.item;
             *s = s.with_count(s.count - 1);
             if let Some(rest) = crate::click::crafting_remainder(item) {
-                if s.is_empty() {
-                    *s = Stack::new(rest, 1);
-                } else {
-                    leftovers.push(Stack::new(rest, 1));
-                }
+                leftovers.push(Stack::new(rest, 1));
             }
         }
-        self.dirty.insert(pos.chunk());
-        self.redstone_dirty.push(pos);
-        self.notify_viewers(pos, &(0..GRID).collect::<Vec<_>>(), None);
+        c.open_left = OPEN_TICKS;
+        if !self.open_crafters.contains(&pos) {
+            self.open_crafters.push(pos);
+        }
+        self.container_changed(pos, &(0..GRID).collect::<Vec<_>>());
+        self.set_block(pos, with_bool(state, "crafting", true));
         let facing = front(state);
-        let out = offset(pos, facing);
+        let out = self.store_at(offset(pos, facing));
+        let mut thrown = false;
         for stack in std::iter::once(result).chain(leftovers) {
-            let rest = if self.block_entities.contains_key(&out) {
-                self.insert_stack(out, facing.opposite(), stack)
-            } else {
-                stack
+            let rest = match out {
+                Some(store) => self.put(store, facing.opposite(), stack),
+                None => stack,
             };
             if !rest.is_empty() {
-                let step = facing.step().map(f64::from);
-                let at =
-                    [0, 1, 2].map(|i| f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.7 * step[i]);
-                self.spawn_dropped(rest, at, step.map(|v| v * 0.1));
+                self.eject_item(pos, facing, rest);
+                thrown = true;
             }
         }
-        self.set_block(pos, with_bool(state, "crafting", true));
         self.level_event(LEVEL_EVENT_CRAFTED, pos, 0);
+        if thrown {
+            self.level_event(LEVEL_EVENT_WHITE_SMOKE, pos, facing.face() as i32);
+        }
     }
 }
 

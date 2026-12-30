@@ -51,10 +51,9 @@ fn in_slots(entity: &BlockEntity, from: Dir, stack: &Stack) -> Range<usize> {
     const NONE: Range<usize> = 0..0;
     let name = ItemInfo::get(stack.item).map_or("", |i| i.name);
     match entity {
-        // Furnaces take what to cook from above and fuel from the sides.
+        // Furnaces take what to cook from above and fuel from the sides and below.
         BlockEntity::Furnace(_) => match from {
             Dir::Up => 0..1,
-            Dir::Down => NONE,
             _ if fuel_ticks(stack.item) > 0 => 1..2,
             _ => NONE,
         },
@@ -65,12 +64,12 @@ fn in_slots(entity: &BlockEntity, from: Dir, stack: &Stack) -> Range<usize> {
             0..c.items.len()
         }
         // Brewing stands take ingredients from above, and fuel and bottles from the
-        // sides.
+        // sides and below.
         BlockEntity::Brewing(_) => match from {
             Dir::Up if crate::potions::is_ingredient(*stack) => {
                 brewing::INGREDIENT..brewing::INGREDIENT + 1
             }
-            Dir::Up | Dir::Down => NONE,
+            Dir::Up => NONE,
             _ if name == "minecraft:blaze_powder" => brewing::FUEL..brewing::FUEL + 1,
             _ if crate::potions::is_potion(*stack) || name == "minecraft:glass_bottle" => {
                 brewing::BOTTLES
@@ -268,7 +267,17 @@ impl World {
                 room(entity, slots.start, &rest)
             };
             let part = if one_by_one { rest.with_count(1) } else { rest };
-            let left = fill(entity.stacks_mut(), slots, most, part, &mut changed);
+            // Shelves add to a matching stack before they use a free slot.
+            let mut part_left = part;
+            if matches!(entity, BlockEntity::Shelf(_)) {
+                for i in slots.clone() {
+                    if !entity.stacks()[i].is_empty() {
+                        let items = entity.stacks_mut();
+                        part_left = fill(items, i..i + 1, most, part_left, &mut changed);
+                    }
+                }
+            }
+            let left = fill(entity.stacks_mut(), slots, most, part_left, &mut changed);
             rest = rest.with_count(rest.count - (part.count - left.count.max(0)));
             if !one_by_one || !left.is_empty() {
                 break;

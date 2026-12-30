@@ -532,6 +532,8 @@ pub enum View {
     Chest(BlockPos, usize),
     /// A shulker box: storage that takes no other box.
     ShulkerBox(BlockPos),
+    /// A crafter, with a bit for each slot that is off.
+    Crafter(BlockPos, u16),
     /// Both halves of a double chest: the right half's 27 slots, then the left half's.
     DoubleChest(BlockPos, BlockPos),
     /// An enchanting table; its two slots live in the window, like a crafting grid.
@@ -567,6 +569,7 @@ impl View {
             View::Furnace(..) => 3,
             View::Chest(_, slots) => slots,
             View::ShulkerBox(_) => CHEST_SLOTS,
+            View::Crafter(..) => super::crafter::GRID,
             View::DoubleChest(..) => 2 * CHEST_SLOTS,
             View::Enchanting(_) => 2,
             View::Anvil(_) | View::Grindstone(_) | View::Cartography(_) => 3,
@@ -587,6 +590,7 @@ impl View {
         match self {
             View::Chest(pos, _)
             | View::ShulkerBox(pos)
+            | View::Crafter(pos, _)
             | View::Furnace(pos, _)
             | View::Brewing(pos)
             | View::Beacon(pos) => vec![(pos, 0)],
@@ -617,6 +621,7 @@ impl View {
                 click::Layout::Chest(self.container_len())
             }
             View::ShulkerBox(_) => click::Layout::ShulkerBox,
+            View::Crafter(_, off) => click::Layout::Crafter(off),
             View::Enchanting(_) => click::Layout::Enchanting,
             View::Anvil(_) => click::Layout::Anvil,
             View::Grindstone(_) => click::Layout::Grindstone,
@@ -654,7 +659,7 @@ impl World {
         let (view, menu, title) = match BlockInfo::of(state).name {
             "minecraft:crafting_table" => (View::Crafting, menu::CRAFTING, "Crafting"),
             "minecraft:crafter" => (
-                View::Chest(pos, super::crafter::GRID),
+                View::Crafter(pos, self.slots_off(pos)),
                 menu::CRAFTER_3X3,
                 "Crafter",
             ),
@@ -876,6 +881,7 @@ impl World {
                 .map_or_else(|| vec![Stack::EMPTY; view.container_len()], |c| c.to_vec()),
             View::Chest(..)
             | View::ShulkerBox(_)
+            | View::Crafter(..)
             | View::Furnace(..)
             | View::DoubleChest(..)
             | View::Brewing(..) => {
@@ -964,6 +970,7 @@ impl World {
             }
             View::Chest(..)
             | View::ShulkerBox(_)
+            | View::Crafter(..)
             | View::Furnace(..)
             | View::DoubleChest(..)
             | View::Brewing(..) => {
@@ -1463,6 +1470,7 @@ impl World {
             }
             View::Chest(..)
             | View::ShulkerBox(_)
+            | View::Crafter(..)
             | View::Furnace(..)
             | View::DoubleChest(..)
             | View::Brewing(..) => {

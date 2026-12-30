@@ -79,6 +79,8 @@ mod kin;
 mod leads;
 mod lectern;
 mod llamas;
+#[cfg(test)]
+mod machine_tests;
 mod maps;
 mod minecarts;
 mod mobs;
@@ -824,6 +826,8 @@ struct World {
     /// Ender pearls, snowballs and eggs in flight.
     thrown: HashMap<i32, thrown::Thrown>,
     bullets: HashMap<i32, shulkers::Bullet>,
+    /// Crafters whose mouths are open.
+    open_crafters: Vec<BlockPos>,
     /// The container broken last, until its item drops (`shulker_boxes.rs`).
     broken: Option<shulker_boxes::Broken>,
     /// Module-wide state of the mob modules behind `kin.rs`, by module name.
@@ -980,6 +984,7 @@ impl World {
             fireballs: HashMap::new(),
             thrown: HashMap::new(),
             bullets: HashMap::new(),
+            open_crafters: Vec::new(),
             broken: None,
             kin_state: HashMap::new(),
             block_index: Default::default(),
@@ -2045,6 +2050,7 @@ impl World {
         self.tick_furnaces();
         self.tick_campfires();
         self.tick_hoppers();
+        self.tick_crafters();
         self.track_ground_entities();
         self.tick_brushing();
         self.tick_brushables();
