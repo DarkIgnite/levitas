@@ -1008,6 +1008,7 @@ mod tests {
             maps: Default::default(),
             rename: None,
             crafted: Vec::new(),
+            known: None,
         };
         for s in [2, 3, 4] {
             click(

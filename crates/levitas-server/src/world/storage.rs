@@ -578,6 +578,7 @@ impl Player {
         // Keep what Levitas does not manage (the ender chest, ...), minus what it
         // decides itself.
         let mut out = self.saved_extra.clone();
+        out.insert("recipeBook", self.recipe_book.to_nbt());
         for key in ["respawn", "LastDeathLocation"] {
             out.remove(key);
         }
@@ -594,6 +595,9 @@ impl Player {
     /// Applies saved data. A player saved while dead comes back alive at spawn.
     pub(super) fn load_nbt(&mut self, nbt: &Compound) {
         self.saved_extra = nbt.clone();
+        if let Some(book) = nbt.compound("recipeBook") {
+            self.recipe_book = super::recipe_book::RecipeBook::from_nbt(book);
+        }
         super::parrots::read_nbt(self, nbt);
         if let Some(mode) = nbt.int("playerGameType").filter(|m| (0..=1).contains(m)) {
             self.mode = mode as u8;

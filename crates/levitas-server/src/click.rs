@@ -13,6 +13,7 @@ use crate::inventory::Stack;
 use crate::potions;
 use crate::recipes::{fuel_ticks, Cooker, Recipes};
 use crate::repair;
+use crate::world::recipe_book::RecipeBook;
 
 /// Click modes as numbered by the protocol.
 const PICKUP: i32 = 0;
@@ -390,7 +391,30 @@ pub struct Window<'a> {
     pub rename: Option<&'a str>,
     /// Results taken from a crafting grid, stonecutter or smithing table, for the
     /// crafted statistics.
-    pub crafted: Vec<Stack>,
+    pub crafted: Vec<Crafted>,
+    /// What the player knows, when only that can be crafted (`limited_crafting`).
+    pub known: Option<&'a RecipeBook>,
+}
+
+/// One craft of a crafting grid, stonecutter or smithing table.
+pub struct Crafted {
+    pub result: Stack,
+    pub recipe: Option<u16>,
+    /// What went into it, one of each.
+    pub ingredients: Vec<Stack>,
+}
+
+/// What a crafting grid makes for someone who may craft all, or just what is `known`.
+pub fn crafted(
+    recipes: &Recipes,
+    grid: &[Stack],
+    size: usize,
+    known: Option<&RecipeBook>,
+) -> Stack {
+    recipes
+        .find(grid, size)
+        .filter(|&(_, id)| known.is_none_or(|book| book.allows(id)))
+        .map_or(Stack::EMPTY, |(made, _)| made)
 }
 
 /// Applies one click. Returns the stacks the player threw out.
@@ -484,7 +508,7 @@ fn refresh_result(w: &mut Window) {
         }
         _ => {
             if let Some((grid, size)) = w.layout.grid() {
-                w.slots[0] = w.recipes.craft(&w.slots[grid], size);
+                w.slots[0] = crafted(w.recipes, &w.slots[grid], size, w.known);
             }
         }
     }
@@ -576,10 +600,14 @@ fn take_result(w: &mut Window) -> Stack {
             if result.is_empty() {
                 return Stack::EMPTY;
             }
+            w.crafted.push(Crafted {
+                result,
+                recipe: w.recipes.smithing_id(w.slots[0], w.slots[1], w.slots[2]),
+                ingredients: w.slots[..3].iter().map(|s| s.with_count(1)).collect(),
+            });
             for slot in w.slots.iter_mut().take(3) {
                 *slot = slot.with_count(slot.count - 1);
             }
-            w.crafted.push(result);
             refresh_result(w);
             return result;
         }
@@ -600,11 +628,17 @@ fn take_result(w: &mut Window) -> Stack {
             if result.is_empty() {
                 return Stack::EMPTY;
             }
+            w.crafted.push(Crafted {
+                result,
+                recipe: w
+                    .choice
+                    .and_then(|c| w.recipes.stonecutting_id(w.slots[0].item, c)),
+                ingredients: vec![w.slots[0].with_count(1)],
+            });
             w.slots[0] = w.slots[0].with_count(w.slots[0].count - 1);
             if w.slots[0].is_empty() {
                 w.choice = None;
             }
-            w.crafted.push(result);
             refresh_result(w);
             return result;
         }
@@ -635,13 +669,22 @@ fn take_result(w: &mut Window) -> Stack {
         }
         _ => {}
     }
-    let Some((grid, _)) = w.layout.grid() else {
+    let Some((grid, size)) = w.layout.grid() else {
         return Stack::EMPTY;
     };
     let result = w.slots[0];
     if result.is_empty() {
         return Stack::EMPTY;
     }
+    w.crafted.push(Crafted {
+        result,
+        recipe: w.recipes.find(&w.slots[grid.clone()], size).map(|r| r.1),
+        ingredients: w.slots[grid.clone()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.with_count(1))
+            .collect(),
+    });
     for i in grid {
         let s = w.slots[i];
         if s.is_empty() {
@@ -659,7 +702,6 @@ fn take_result(w: &mut Window) -> Stack {
             _ => s.with_count(s.count - 1),
         };
     }
-    w.crafted.push(result);
     refresh_result(w);
     result
 }

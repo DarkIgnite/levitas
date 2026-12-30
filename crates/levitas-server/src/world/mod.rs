@@ -35,6 +35,7 @@ mod clouds;
 mod combat;
 mod commands;
 mod commands_extra;
+mod conditions;
 mod conduit;
 mod containers;
 mod conversions;
@@ -118,6 +119,7 @@ mod portal_index;
 mod rabbits;
 mod raids;
 mod ranged;
+pub mod recipe_book;
 mod redstone;
 #[cfg(test)]
 mod redstone_machines;
@@ -404,6 +406,25 @@ pub enum Event {
         enabled: bool,
     },
     /// One of a window's buttons, such as an enchanting table's slots.
+    /// A recipe picked in the recipe book, once or as often as there is enough for.
+    PlaceRecipe {
+        id: i32,
+        window: i32,
+        recipe: i32,
+        all: bool,
+    },
+    /// One of the four recipe books opened or closed, or its filter switched.
+    RecipeBookSettings {
+        id: i32,
+        book: i32,
+        open: bool,
+        filter: bool,
+    },
+    /// A new recipe looked at in the book.
+    RecipeSeen {
+        id: i32,
+        recipe: i32,
+    },
     ContainerButton {
         id: i32,
         window: i32,
@@ -704,6 +725,8 @@ struct Player {
     pub hurt_by: Option<(i32, u64)>,
     /// The parrots on the left and right shoulder, saved whole as vanilla saves them.
     pub shoulders: [Option<levitas_nbt::Compound>; 2],
+    /// The recipes they know, and how they have their recipe book open.
+    pub recipe_book: recipe_book::RecipeBook,
 }
 
 impl Player {
@@ -794,6 +817,7 @@ impl Player {
             stats: stats::Stats::default(),
             hurt_by: None,
             shoulders: [None, None],
+            recipe_book: recipe_book::RecipeBook::default(),
         }
     }
 
@@ -924,6 +948,8 @@ struct World {
     bobbers: HashMap<i32, fishing::Bobber>,
     /// Lightning bolts on show: their entity IDs and the tick they go.
     bolts: Vec<(i32, u64)>,
+    /// Where structures are, as far as anyone asked (`conditions.rs`).
+    structure_spots: std::cell::RefCell<conditions::StructureSpots>,
     pub area_effect_clouds: HashMap<i32, clouds::AreaEffectCloud>,
     pub raids: HashMap<u32, raids::Raid>,
     pub evoker_fangs: HashMap<i32, raids::EvokerFang>,
@@ -1080,6 +1106,7 @@ impl World {
             vibrations: Default::default(),
             bobbers: HashMap::new(),
             bolts: Vec::new(),
+            structure_spots: Default::default(),
             area_effect_clouds: HashMap::new(),
             raids: HashMap::new(),
             evoker_fangs: HashMap::new(),
@@ -1249,6 +1276,19 @@ impl World {
                 primary,
                 secondary,
             } => self.set_beacon(id, primary, secondary),
+            Event::PlaceRecipe {
+                id,
+                window,
+                recipe,
+                all,
+            } => self.place_recipe(id, window, recipe, all),
+            Event::RecipeBookSettings {
+                id,
+                book,
+                open,
+                filter,
+            } => self.recipe_book_settings(id, book, open, filter),
+            Event::RecipeSeen { id, recipe } => self.recipe_seen(id, recipe),
             Event::RenameItem { id, name } => self.rename_item(id, &name),
             Event::ContainerButton { id, window, button } => self.window_button(id, window, button),
             Event::EditBook {
@@ -1525,6 +1565,7 @@ impl World {
         self.send_permissions(id);
         let recipes = self.recipes.update_packet();
         self.send(id, recipes);
+        self.send_recipe_book(id);
         self.sync_advancements(id, &[], true);
         self.send(
             id,

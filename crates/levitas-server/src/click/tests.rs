@@ -59,6 +59,7 @@ impl Test {
             maps: std::collections::HashMap::new(),
             rename: None,
             crafted: Vec::new(),
+            known: None,
         };
         let thrown = click(&mut w, Click { slot, button, mode });
         self.used = w.used;

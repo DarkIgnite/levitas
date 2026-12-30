@@ -612,7 +612,7 @@ impl View {
     }
 
     /// The slot arrangement of the window.
-    fn layout(self) -> click::Layout {
+    pub(super) fn layout(self) -> click::Layout {
         match self {
             View::Inventory => click::Layout::Inventory,
             View::Crafting => click::Layout::Crafting,
@@ -901,7 +901,7 @@ impl World {
 
     /// Stores window slots back where they live. Crafting results are never stored: they
     /// are recomputed from the grid.
-    fn store_window(&mut self, id: i32, view: View, slots: &[Stack]) {
+    pub(super) fn store_window(&mut self, id: i32, view: View, slots: &[Stack]) {
         if let View::Lectern(_) = view {
             return;
         }
@@ -1094,6 +1094,7 @@ impl World {
                 }
             }
         }
+        let limited = self.crafts_limited();
         let p = self.players.get_mut(&id).expect("player exists");
         let mut cursor = p.inventory.carried;
         let mut offhand = p.inventory.slots[OFFHAND];
@@ -1113,13 +1114,11 @@ impl World {
             maps,
             rename: rename.as_deref(),
             crafted: Vec::new(),
+            known: limited.then_some(&p.recipe_book),
         };
         let thrown = click::click(&mut w, click::Click { slot, button, mode });
         let used = w.used;
-        for made in std::mem::take(&mut w.crafted) {
-            p.stats
-                .add(levitas_registry::stat_type::CRAFTED, made.item, made.count);
-        }
+        let crafted = std::mem::take(&mut w.crafted);
         let choice = w.choice;
         if let Some(open) = p.open.as_mut() {
             let input_changed = before.first() != slots.first();
@@ -1139,6 +1138,7 @@ impl World {
             p.inventory.slots[OFFHAND] = offhand;
         }
         self.store_window(id, view, &slots);
+        self.has_crafted(id, view, crafted);
         for stack in thrown {
             self.throw_from_player(id, stack);
         }

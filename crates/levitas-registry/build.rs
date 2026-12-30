@@ -202,6 +202,14 @@ fn main() {
     embed_json_dir(
         &data,
         &out_dir,
+        "advancement",
+        "RECIPE_ADVANCEMENTS_JSON",
+        "The advancements that unlock recipes, as `data/minecraft/advancement/recipes` has them.",
+        &mut out,
+    );
+    embed_json_dir(
+        &data,
+        &out_dir,
         "recipe",
         "RECIPES_JSON",
         "Recipes as JSON: an object mapping recipe names to recipes.",
@@ -943,8 +951,11 @@ fn embed_json_dir(data: &Path, out_dir: &Path, dir: &str, name: &str, doc: &str,
     collect_entries(&dir, &dir, &mut names);
     names.sort();
     for entry in names {
-        // The recipe-unlocking advancements wait for a recipe book.
-        if name == "ADVANCEMENTS_JSON" && entry.starts_with("minecraft:recipes/") {
+        // The advancements that unlock recipes are a list of their own.
+        let unlocks = entry.starts_with("minecraft:recipes/");
+        if name == "ADVANCEMENTS_JSON" && unlocks
+            || name == "RECIPE_ADVANCEMENTS_JSON" && !unlocks
+        {
             continue;
         }
         let path = dir.join(format!(

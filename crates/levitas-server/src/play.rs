@@ -246,6 +246,22 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
             left: r.bool()?,
             right: r.bool()?,
         },
+        serverbound::PLACE_RECIPE => Event::PlaceRecipe {
+            id,
+            window: r.varint()?,
+            recipe: r.varint()?,
+            all: r.bool()?,
+        },
+        serverbound::RECIPE_BOOK_CHANGE_SETTINGS => Event::RecipeBookSettings {
+            id,
+            book: r.varint()?,
+            open: r.bool()?,
+            filter: r.bool()?,
+        },
+        serverbound::RECIPE_BOOK_SEEN_RECIPE => Event::RecipeSeen {
+            id,
+            recipe: r.varint()?,
+        },
         serverbound::RENAME_ITEM => Event::RenameItem {
             id,
             name: r.string(32767)?.to_owned(),
