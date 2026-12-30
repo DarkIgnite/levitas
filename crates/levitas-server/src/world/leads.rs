@@ -926,6 +926,10 @@ impl World {
             .map(|s| s.leashed.iter().map(|(&id, &at)| (id, at)).collect())
             .unwrap_or_default();
         for (id, at) in leashed {
+            // Taken out of the world meanwhile along with what held it.
+            if !state(self).is_some_and(|s| s.leashed.contains_key(&id)) {
+                continue;
+            }
             let Some(now) = self.led_pos(id) else {
                 // Gone without being unloaded (into a hive, converted away, ...): the
                 // lead drops where it was. One unloaded with its chunk comes back with it.
@@ -1393,6 +1397,8 @@ mod tests {
             std::process::id(),
             next_entity_id()
         ));
+        // A run long ago may have had the same process ID.
+        let _ = std::fs::remove_dir_all(&dir);
         let (mut w, _) = World::new(
             dir,
             NewWorld {
@@ -1641,6 +1647,8 @@ mod tests {
             std::process::id(),
             next_entity_id()
         ));
+        // A run long ago may have had the same process ID.
+        let _ = std::fs::remove_dir_all(&dir);
         let new_world = || {
             World::new(
                 dir.clone(),

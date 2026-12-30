@@ -190,6 +190,7 @@ impl World {
     pub(super) fn wander(&mut self, mob: &mut Mob, panicking: bool) {
         if mob.kind.flies()
             || mob.vehicle.is_some()
+            || mob.leash_pull // its stretched lead steers it (`leads.rs`)
             || ((mob.kind.swims() || super::critters::amphibious(mob.kind))
                 && self.in_water(mob.pos))
         {

@@ -398,11 +398,14 @@ mod tests {
     }
 
     fn a_dir() -> PathBuf {
-        std::env::temp_dir().join(format!(
+        let dir = std::env::temp_dir().join(format!(
             "levitas-vehicles-{}-{}",
             std::process::id(),
             next_entity_id()
-        ))
+        ));
+        // A run long ago may have had the same process ID.
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
     }
 
     fn alice(w: &mut World) -> i32 {

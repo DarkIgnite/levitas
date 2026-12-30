@@ -214,6 +214,8 @@ mod tests {
             std::process::id(),
             next_entity_id()
         ));
+        // A run long ago may have had the same process ID.
+        let _ = std::fs::remove_dir_all(&dir);
         let (mut w, _) = World::new(
             dir,
             NewWorld {
