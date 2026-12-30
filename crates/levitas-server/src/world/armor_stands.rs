@@ -366,6 +366,7 @@ impl World {
         let packet = equipment_packet(id, stand);
         let at = stand.pos;
         self.broadcast(packet, None);
+        super::vibrations::worn(self, None, at, true);
         Some(at)
     }
 
@@ -442,6 +443,7 @@ impl World {
         let at = stand.pos;
         self.broadcast(packet, None);
         self.play_sound_at("minecraft:item.armor.equip_generic", at, 1.0, 1.0, None);
+        super::vibrations::worn(self, Some(id), at, !put.is_empty());
         true
     }
 
@@ -477,6 +479,7 @@ impl World {
             1.0,
             None,
         );
+        super::vibrations::entity_gone(self, stand.pos);
         if !creative {
             let at = [stand.pos[0], stand.pos[1] + 0.5, stand.pos[2]];
             for worn in stand.equipment.into_iter().filter(|s| !s.is_empty()) {

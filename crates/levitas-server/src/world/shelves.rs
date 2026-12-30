@@ -274,7 +274,15 @@ impl World {
     /// The joined shelves `pos` is one of, from left to right.
     fn chain_of(&self, pos: BlockPos, state: u16) -> Vec<BlockPos> {
         let left = left_of(blocks::facing(state).unwrap_or(Dir::North));
-        let chain = |q: BlockPos| self.loaded_block(q).and_then(|s| prop(s, "side_chain"));
+        // Only shelves that really belong to the row: commands can put down any state.
+        let part = |q: BlockPos| {
+            self.loaded_block(q).filter(|&s| {
+                is_shelf(s)
+                    && prop(s, "powered") == Some("true")
+                    && blocks::facing(s) == blocks::facing(state)
+            })
+        };
+        let chain = |q: BlockPos| part(q).and_then(|s| prop(s, "side_chain"));
         let back = match chain(pos) {
             Some("left") => 0,
             Some("center") => 1,
@@ -291,6 +299,7 @@ impl World {
                 all.len() as i32,
             ));
         }
+        all.retain(|&q| part(q).is_some());
         all
     }
 

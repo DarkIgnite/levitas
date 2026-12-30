@@ -931,6 +931,12 @@ impl World {
     /// A wind charge bursts at `at`, having hit `target` directly if anything.
     fn wind_burst(&mut self, cid: i32, c: &Charge, at: [f64; 3], target: Option<Foe>) {
         self.broadcast(items::remove_entity(cid), None);
+        let by = super::vibrations::Who::of(self, c.shooter);
+        self.game_event(
+            super::vibrations::Event::Explode,
+            at,
+            super::vibrations::Cause::thing_of(by),
+        );
         let (burst_reach, burst_knockback) = if c.small {
             (SMALL_BURST_REACH, SMALL_BURST_KNOCKBACK)
         } else {

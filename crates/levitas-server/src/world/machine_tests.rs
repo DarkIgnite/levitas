@@ -845,3 +845,212 @@ fn bookshelves_take_and_give_books() {
     w.players.get_mut(&id).unwrap().inventory.slots[HOTBAR] = item("dirt", 1);
     assert!(!use_at(&mut w, 0.1, 0.9));
 }
+
+#[test]
+fn a_named_chest_gives_its_name_to_itself_alone() {
+    let mut w = flat_world();
+    let mut inner = item("chest", 1);
+    inner.name = crate::names::intern("inner");
+    let mut outer = item("chest", 1);
+    outer.name = crate::names::intern("outer");
+    put(&mut w, FRONT, "chest");
+    let entity = w.block_entities.get_mut(&FRONT).unwrap();
+    super::shulker_boxes::fill_from_item(entity, &outer);
+    set_slot(&mut w, FRONT, 0, inner);
+    set_slot(&mut w, FRONT, 1, item("chest", 3));
+    let s = w.block(FRONT);
+    w.pop_block(FRONT, s);
+    let mut names: Vec<(i32, Option<&str>)> = w
+        .items
+        .values()
+        .map(|i| (i.stack_ref().count, i.stack_ref().name))
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [(1, Some("inner")), (1, Some("outer")), (3, None)],
+        "each keeps its own"
+    );
+}
+
+/// Puts a shulker box with nine diamonds in `FRONT`.
+fn box_of_diamonds(w: &mut World) {
+    w.items.clear();
+    put(w, FRONT, "shulker_box");
+    set_slot(w, FRONT, 4, item("diamond", 9));
+}
+
+/// What the one box on the ground holds, once placed again.
+fn diamonds_in_dropped_box(w: &mut World) -> i32 {
+    let boxes: Vec<Stack> = w
+        .items
+        .values()
+        .map(|i| i.stack_ref())
+        .filter(|s| named(*s) == "shulker_box")
+        .collect();
+    assert_eq!(boxes.len(), 1, "one box");
+    assert_eq!(dropped(w, "diamond"), 0);
+    let mut entity = BlockEntity::for_block(state("shulker_box")).unwrap();
+    super::shulker_boxes::fill_from_item(&mut entity, &boxes[0]);
+    entity.stacks()[4].count
+}
+
+#[test]
+fn blasts_and_withers_leave_shulker_boxes_whole() {
+    let mut w = flat_world();
+    // A blast drops one block in four or so, but every box.
+    for _ in 0..10 {
+        box_of_diamonds(&mut w);
+        w.explode([6.5, -59.5, 4.5], 4.0, "TNT");
+        assert_eq!(front_name(&w), "air");
+        assert_eq!(diamonds_in_dropped_box(&mut w), 9);
+    }
+    box_of_diamonds(&mut w);
+    assert!(super::withers::wither_breaks(&mut w, FRONT, false));
+    assert_eq!(diamonds_in_dropped_box(&mut w), 9);
+}
+
+#[test]
+fn a_box_burnt_as_an_item_spills_its_contents() {
+    let mut w = flat_world();
+    box_of_diamonds(&mut w);
+    let s = w.block(FRONT);
+    w.pop_block(FRONT, s);
+    let full = w.items.values().next().unwrap().stack_ref();
+    w.items.clear();
+    w.set_block(at(5, 0, 4), block::LAVA);
+    w.spawn_dropped(full, [5.5, -59.7, 4.5], [0.0; 3]);
+    w.tick_items();
+    assert_eq!(dropped(&w, "shulker_box"), 0);
+    assert_eq!(dropped(&w, "diamond"), 9);
+}
+
+#[test]
+fn odd_neighbours_do_not_join_a_powered_shelf() {
+    let mut w = flat_world();
+    let id = join(&mut w, [5.5, -60.0, 6.5]);
+    // As commands may put it: a middle shelf between bookshelves.
+    for x in [4, 6] {
+        put(&mut w, at(x, 0, 4), "chiseled_bookshelf[facing=south]");
+    }
+    let middle = "oak_shelf[facing=south,powered=true,side_chain=center]";
+    put(&mut w, FRONT, middle);
+    w.set_block(FRONT, state(middle));
+    set_slot(&mut w, FRONT, 0, item("stone", 1));
+    set_slot(&mut w, at(4, 0, 4), 0, item("book", 1));
+    let s = w.block(FRONT);
+    assert!(w.use_shelf(id, HOTBAR, FRONT, s, blocks::Dir::South, [0.5, 0.5, 1.0]));
+    let p = &w.players[&id].inventory.slots;
+    assert_eq!(named(p[HOTBAR + 6]), "stone");
+    assert_eq!(total(&w, at(4, 0, 4), "book"), 1);
+}
+
+#[test]
+fn a_disc_that_ended_stays_silent_after_a_save_and_a_hopper_takes_it() {
+    let mut w = flat_world();
+    let machine = at(8, 1, 8);
+    put(&mut w, machine, "jukebox");
+    set_slot(&mut w, machine, 0, item("music_disc_11", 1));
+    let play = |w: &mut World, ticks: u32| {
+        for _ in 0..ticks {
+            w.tick += 1;
+            w.tick_jukeboxes();
+        }
+    };
+    play(&mut w, 100);
+    assert_eq!(w.container_signal(machine), Some(11));
+    put(&mut w, at(8, 0, 8), "hopper");
+    run(&mut w, 20);
+    assert_eq!(total(&w, at(8, 0, 8), "music_disc_11"), 0, "still playing");
+    w.set_block_updating(at(8, 0, 8), block::AIR);
+    w.block_entities.remove(&at(8, 0, 8));
+    play(&mut w, 71 * 20 + 20);
+    assert_eq!(w.container_signal(machine), Some(0));
+    let mut w = reload(w);
+    play(&mut w, 20);
+    assert_eq!(
+        w.container_signal(machine),
+        Some(0),
+        "it does not start over"
+    );
+    put(&mut w, at(8, 0, 8), "hopper");
+    run(&mut w, 20);
+    assert_eq!(total(&w, at(8, 0, 8), "music_disc_11"), 1);
+    assert_eq!(has(&w, machine, "has_record"), "false");
+}
+
+#[test]
+fn hopper_carts_collect_items_and_empty_chests_quickly() {
+    let mut w = flat_world();
+    let rail = at(8, 0, 8);
+    put(&mut w, rail, "rail");
+    let s = w.block(rail);
+    assert!(w.put_cart_on("minecraft:hopper_minecart", rail, s));
+    let cart = *w.carts.keys().next().unwrap();
+    let held = |w: &World, name: &str| -> i32 {
+        w.carts[&cart]
+            .chest
+            .iter()
+            .flat_map(|c| c.iter())
+            .filter(|s| named(**s) == name)
+            .map(|s| s.count)
+            .sum()
+    };
+    w.spawn_dropped(item("dirt", 5), [8.5, -59.8, 8.5], [0.0; 3]);
+    run(&mut w, 3);
+    assert_eq!(held(&w, "dirt"), 5);
+    assert_eq!(dropped(&w, "dirt"), 0);
+    // One item a tick out of a chest above, five in all and none twice.
+    let chest = at(8, 1, 8);
+    put(&mut w, chest, "chest");
+    set_slot(&mut w, chest, 0, item("stone", 20));
+    run(&mut w, 10);
+    assert_eq!(held(&w, "stone") + total(&w, chest, "stone"), 20);
+    assert!(
+        (9..=11).contains(&held(&w, "stone")),
+        "{}",
+        held(&w, "stone")
+    );
+}
+
+#[test]
+fn droppers_and_crafters_feed_a_cart_on_a_rail() {
+    let mut w = flat_world();
+    put(&mut w, FRONT, "rail");
+    let s = w.block(FRONT);
+    assert!(w.put_cart_on("minecraft:chest_minecart", FRONT, s));
+    let cart = *w.carts.keys().next().unwrap();
+    put(&mut w, DISPENSER, "dropper[facing=east]");
+    set_slot(&mut w, DISPENSER, 0, item("dirt", 2));
+    pulse(&mut w, at(4, 0, 3));
+    assert_eq!(total(&w, DISPENSER, "dirt"), 1);
+    assert_eq!(dropped(&w, "dirt"), 0);
+    put(&mut w, DISPENSER, "crafter[orientation=east_up]");
+    set_slot(&mut w, DISPENSER, 0, item("oak_log", 1));
+    pulse(&mut w, at(4, 0, 3));
+    let chest = w.carts[&cart].chest.as_ref().unwrap();
+    let count = |name: &str| -> i32 {
+        chest
+            .iter()
+            .filter(|s| named(**s) == name)
+            .map(|s| s.count)
+            .sum()
+    };
+    assert_eq!((count("dirt"), count("oak_planks")), (1, 4));
+}
+
+#[test]
+fn bone_meal_and_mob_buckets_work_from_a_dispenser() {
+    let mut w = flat_world();
+    w.set_block(at(5, -1, 4), state("farmland"));
+    w.set_block(FRONT, state("wheat[age=0]"));
+    assert_eq!(fire(&mut w, item("bone_meal", 2)).count, 1);
+    assert_ne!(has(&w, FRONT, "age"), "0");
+    // On nothing that grows it stays.
+    w.set_block(FRONT, block::STONE);
+    assert_eq!(fire(&mut w, item("bone_meal", 2)).count, 2);
+    w.set_block(FRONT, block::AIR);
+    assert_eq!(named(fire(&mut w, item("cod_bucket", 1))), "bucket");
+    assert_eq!(front_name(&w), "water");
+    assert!(w.mobs.values().any(|m| m.kind == MobKind::Cod));
+}

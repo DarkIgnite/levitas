@@ -931,6 +931,7 @@ impl World {
             1.0,
             None,
         );
+        super::vibrations::entity_placed(self, None, pos);
         let id = next_entity_id();
         self.mobs.insert(id, mob);
         id

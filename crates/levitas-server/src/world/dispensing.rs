@@ -174,6 +174,7 @@ fn use_item(w: &mut World, pos: BlockPos, facing: Dir, slot: usize, stack: Stack
             let more = (charges + 1).to_string();
             w.set_block_updating(front, with(state, "charges", &more));
             w.play_sound("minecraft:block.respawn_anchor.charge", front, None);
+            super::vibrations::changed(w, None, front);
             Outcome::Used
         }
         "minecraft:armor_stand" => {
@@ -452,8 +453,14 @@ fn ignite(w: &mut World, front: BlockPos, state: u16) -> Outcome {
         && prop(state, "waterlogged") != Some("true")
     {
         w.set_block_updating(front, with(state, "lit", "true"));
+        super::vibrations::changed(w, None, front);
     } else if let Some(fire) = blocks::fire::fire_for(front, &mut |q| w.block(q)) {
         w.light_fire(front, fire);
+        w.block_event_heard(
+            super::vibrations::Event::BlockPlace,
+            front,
+            super::vibrations::Cause::NONE.with_block(fire),
+        );
     } else {
         return Outcome::Nothing;
     }
@@ -628,6 +635,7 @@ fn equip(w: &mut World, front: BlockPos, stack: Stack, info: &ItemInfo) -> bool 
         let update = p.inventory.set_slot_packet(player_slot);
         w.send(id, update);
         w.play_sound_at(sound, at, 1.0, 1.0, None);
+        super::vibrations::worn(w, None, at, true);
         return true;
     }
     if let Some(at) = w.dress_stand(slot, one, |at| reaches(front, at, (0.5, 1.975))) {

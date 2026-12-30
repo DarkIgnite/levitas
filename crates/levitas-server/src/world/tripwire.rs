@@ -88,6 +88,15 @@ impl World {
         None
     }
 
+    /// Whether the line from `start` in direction `dir` goes on into a chunk that is not
+    /// loaded, so that nobody can tell what is at its other end.
+    fn line_unknown(&self, start: BlockPos, dir: Dir) -> bool {
+        (1..=MAX_WIRES + 1)
+            .map(|i| self.loaded_block(step_by(start, dir, i)))
+            .find(|s| s.is_none_or(|s| !is_wire(s)))
+            .is_some_and(|s| s.is_none())
+    }
+
     /// The hook that `pos` is strung to in direction `dir`, over wires only.
     fn hook_towards(&self, pos: BlockPos, dir: Dir) -> Option<BlockPos> {
         for i in 1..=MAX_WIRES {
@@ -139,7 +148,8 @@ impl World {
                 .loaded_block(pos)
                 .filter(|&s| is_hook(s))
                 .and_then(facing);
-            if let Some(dir) = dir {
+            // A line that leaves the loaded chunks stays as it is.
+            if let Some(dir) = dir.filter(|&d| !self.line_unknown(pos, d)) {
                 self.set_hook(pos, false, false, who);
                 self.loosen_wires(pos, dir);
             }
@@ -172,8 +182,12 @@ impl World {
                 continue;
             }
             let held = [Dir::South, Dir::West].into_iter().any(|d| {
-                self.hook_towards(at, d)
-                    .is_some_and(|hook| self.circuit_from(hook, None).is_some())
+                [d, d.opposite()]
+                    .into_iter()
+                    .any(|d| self.line_unknown(at, d))
+                    || self
+                        .hook_towards(at, d)
+                        .is_some_and(|hook| self.circuit_from(hook, None).is_some())
             });
             if !held {
                 self.set_block(at, with_bool(state, "attached", false));

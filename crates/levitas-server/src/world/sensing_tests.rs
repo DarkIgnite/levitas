@@ -670,3 +670,69 @@ fn daylight_detectors_follow_the_sun() {
     w.dimension = Dimension::End;
     assert_eq!(read(&mut w, 18_000), pair("0", "0"));
 }
+
+#[test]
+fn a_trap_reaching_into_an_unloaded_chunk_stays_strung() {
+    let mut w = flat_world();
+    trap(&mut w, 20);
+    let near = at(1, 1, 2);
+    assert_eq!(has(&w, near, "attached"), "true");
+    let gone = w.chunks.remove(&(1, 0)).unwrap();
+    // Something next to the hook changes while the far end is away.
+    w.set_block_updating(at(1, 2, 2), block::STONE);
+    w.set_block_updating(at(3, 2, 2), block::STONE);
+    let s = w.block(near);
+    w.set_block_updating(near, s);
+    let player = join(&mut w, [4.5, -59.0, 2.5]);
+    run(&mut w, 3);
+    w.players.remove(&player);
+    run(&mut w, 15);
+    assert_eq!(has(&w, near, "attached"), "true");
+    assert_eq!(has(&w, at(4, 1, 2), "attached"), "true");
+    w.chunks.insert((1, 0), gone);
+    let player = join(&mut w, [4.5, -59.0, 2.5]);
+    run(&mut w, 1);
+    assert_eq!(has(&w, near, "powered"), "true");
+    assert_eq!(has(&w, at(22, 1, 2), "powered"), "true");
+    w.players.remove(&player);
+}
+
+#[test]
+fn washed_away_blocks_go_unheard_and_broken_things_are_heard() {
+    let mut w = flat_world();
+    let sensor = at(8, 0, 2);
+    let spot = at(5, 0, 2);
+    put(&mut w, sensor, "sculk_sensor");
+    let torch = state("torch");
+    w.set_block(spot, torch);
+    w.wash_away(spot, torch);
+    assert_eq!(w.items.len(), 1, "it still drops");
+    w.items.clear();
+    assert_eq!(heard_next(&mut w, sensor), None);
+    w.set_block(spot, torch);
+    w.pop_block(spot, torch);
+    w.items.clear();
+    assert_eq!(heard_next(&mut w, sensor), Some(12));
+    // A boat that breaks "dies", as mobs do.
+    assert!(w.launch_boat("minecraft:oak_boat", [5.5, -60.0, 2.5], 0.0));
+    assert_eq!(heard_next(&mut w, sensor), Some(14));
+    let boat = *w.boats.keys().next().unwrap();
+    let player = join(&mut w, [5.5, -60.0, 3.5]);
+    w.players.get_mut(&player).unwrap().mode = GAME_MODE_CREATIVE;
+    assert!(w.hit_boat(player, boat));
+    assert!(w.boats.is_empty());
+    assert_eq!(heard_next(&mut w, sensor), Some(15));
+}
+
+/// What the sensor hears of what just happened; it is at rest again after.
+fn heard_next(w: &mut World, sensor: BlockPos) -> Option<u8> {
+    for _ in 0..12 {
+        run_quiet(w, 1);
+        if has(w, sensor, "sculk_sensor_phase") == "active" {
+            let signal = w.container_signal(sensor);
+            until_phase(w, sensor, "inactive", 60);
+            return signal;
+        }
+    }
+    None
+}

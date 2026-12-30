@@ -272,6 +272,7 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     };
     w.play_sound_at(sound, pos, 1.0, 1.0, None);
     w.exchange_held(player, slot, "minecraft:milk_bucket");
+    super::vibrations::milked(w, player, pos);
     true
 }
 

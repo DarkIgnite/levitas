@@ -495,6 +495,7 @@ impl World {
             }
         }
         self.broadcast(items::remove_entity(boat_id), None);
+        super::vibrations::entity_gone(self, boat.pos);
         for &s in boat.chest.iter().flat_map(|c| c.iter()) {
             if !s.is_empty() {
                 self.scatter_item(boat.pos, s);

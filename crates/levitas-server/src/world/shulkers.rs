@@ -386,6 +386,11 @@ impl World {
             self.send_to_viewers(mob, attach_data(id, mob.variant));
             self.send_to_viewers(mob, peek_data(id, 0));
             self.play_sound_at("minecraft:entity.shulker.teleport", mob.pos, 1.0, 1.0, None);
+            self.game_event(
+                super::vibrations::Event::Teleport,
+                mob.pos,
+                super::vibrations::Cause::mob(id),
+            );
             return true;
         }
         false

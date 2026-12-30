@@ -575,6 +575,7 @@ impl World {
             self.close_cart_viewers(target);
             if let Some(mut cart) = self.carts.remove(&target) {
                 self.broadcast(items::remove_entity(target), None);
+                super::vibrations::entity_gone(self, cart.pos);
                 if let Some(m) = cart.mob.take() {
                     self.eject(m, cart.pos, cart.heading());
                 }

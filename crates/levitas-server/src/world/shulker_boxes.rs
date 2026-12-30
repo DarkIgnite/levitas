@@ -78,7 +78,8 @@ pub(super) fn fill_from_item(entity: &mut BlockEntity, stack: &Stack) {
 pub(super) fn broken(pos: BlockPos, chest: &mut Chest) -> Option<Broken> {
     let boxed = chest.kind == block_entity_type::SHULKER_BOX;
     let contents = if boxed { pack(&chest.items) } else { None };
-    if boxed {
+    // (Should the store of components be full, the items fall out instead.)
+    if contents.is_some() {
         chest.items.fill(Stack::EMPTY);
     }
     (chest.name.is_some() || contents.is_some()).then_some(Broken {
@@ -103,6 +104,18 @@ impl World {
                 stack.name = b.name;
                 stack.extra = b.contents;
             }
+        }
+    }
+
+    /// A box in item form was destroyed at `at`: what was in it falls out.
+    pub(super) fn spill_box(&mut self, stack: &Stack, at: [f64; 3]) {
+        if ItemInfo::get(stack.item)
+            .is_none_or(|i| !levitas_registry::item_has_tag(i.name, "minecraft:shulker_boxes"))
+        {
+            return;
+        }
+        for (_, s) in contents(stack) {
+            self.scatter_item(at, s);
         }
     }
 

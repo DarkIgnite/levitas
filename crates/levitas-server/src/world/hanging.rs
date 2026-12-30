@@ -502,6 +502,7 @@ impl World {
             self.redstone_dirty.push(h.block);
         }
         self.play_sound(sound, block, None);
+        super::vibrations::changed(self, Some(id), block);
         true
     }
 
@@ -540,6 +541,7 @@ impl World {
                     self.redstone_dirty.push(h.block);
                 }
                 self.play_sound("minecraft:entity.item_frame.remove_item", block, None);
+                super::vibrations::changed(self, Some(attacker), block);
                 return true;
             }
         }
@@ -557,6 +559,7 @@ impl World {
             What::Painting { .. } => "minecraft:entity.painting.break",
         };
         self.play_sound(sound, h.block, None);
+        super::vibrations::entity_gone(self, super::block_index::centre(h.block));
         if !drop {
             return;
         }

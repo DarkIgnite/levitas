@@ -1277,6 +1277,29 @@ pub(super) fn entity_placed(w: &mut World, player: Option<i32>, at: [f64; 3]) {
     w.game_event(Event::EntityPlace, at, Cause::by(player.map(Who::Player)));
 }
 
+/// A vehicle, armour stand or item frame broke, or a firework burst.
+pub(super) fn entity_gone(w: &mut World, at: [f64; 3]) {
+    w.game_event(Event::EntityDie, at, Cause::NONE);
+}
+
+/// Armour (or whatever else) was put on an armour stand or player at `at`, or taken off
+/// a stand.
+pub(super) fn worn(w: &mut World, player: Option<i32>, at: [f64; 3], on: bool) {
+    let event = if on { Event::Equip } else { Event::Unequip };
+    w.game_event(event, at, Cause::by(player.map(Who::Player)));
+}
+
+/// A block or item frame at `pos` changed: a dispenser waxed it, a player turned what
+/// is in it.
+pub(super) fn changed(w: &mut World, player: Option<i32>, pos: BlockPos) {
+    w.block_event_heard(Event::BlockChange, pos, Cause::by(player.map(Who::Player)));
+}
+
+/// A player milked an animal or bottled honey at `at`.
+pub(super) fn milked(w: &mut World, player: i32, at: [f64; 3]) {
+    w.game_event(Event::FluidPickup, at, Cause::player(player));
+}
+
 /// A player filled or emptied a bucket or bottle at `pos`.
 pub(super) fn fluid_moved(w: &mut World, player: i32, pos: BlockPos, picked_up: bool) {
     let event = if picked_up {

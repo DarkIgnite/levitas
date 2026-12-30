@@ -735,6 +735,7 @@ impl World {
             "minecraft:glass_bottle" => {
                 self.play_sound_at("minecraft:item.bottle.fill", centre(pos), 1.0, 1.0, None);
                 self.exchange_held(id, slot, "minecraft:honey_bottle");
+                super::vibrations::milked(self, id, centre(pos));
             }
             _ => return false,
         }

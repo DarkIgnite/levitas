@@ -334,6 +334,11 @@ impl World {
     /// A block knocked off by an update: it disappears and drops its loot.
     pub(super) fn pop_block(&mut self, pos: BlockPos, state: u16) {
         super::vibrations::popped(self, pos, state);
+        self.wash_away(pos, state);
+    }
+
+    /// Breaks a block a fluid flows into, which sculk sensors do not hear.
+    pub(super) fn wash_away(&mut self, pos: BlockPos, state: u16) {
         self.set_block(pos, block::AIR);
         self.remove_block_entity(pos);
         self.broadcast(

@@ -251,6 +251,7 @@ impl World {
         };
         self.set_copper(pos, state, true, stage);
         self.copper_event(LEVEL_EVENT_WAX_ON, pos, None);
+        super::vibrations::changed(self, None, pos);
         true
     }
 

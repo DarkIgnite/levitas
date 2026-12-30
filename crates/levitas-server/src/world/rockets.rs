@@ -224,6 +224,7 @@ impl World {
             None,
         );
         self.broadcast(super::items::remove_entity(id), None);
+        super::vibrations::entity_gone(self, r.pos);
         let stars = crate::fireworks::get(r.stack.firework).explosions.len();
         if stars == 0 {
             return;

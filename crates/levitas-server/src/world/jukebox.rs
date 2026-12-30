@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use levitas_nbt::Compound;
+use levitas_nbt::{Compound, Tag};
 use levitas_registry::SyncedRegistry;
 use serde_json::Value;
 
@@ -95,7 +95,13 @@ impl Jukebox {
                 .map_or(Stack::EMPTY, Stack::from_nbt)],
             ..Default::default()
         };
-        j.played = nbt.int("ticks_since_song_started").unwrap_or(0).max(0) as u64;
+        j.played = nbt
+            .get("ticks_since_song_started")
+            .and_then(Tag::as_i64)
+            .unwrap_or(0)
+            .max(0) as u64;
+        // A disc that has played to its end does not start over.
+        j.finished = song_of(j.items[0]).is_some_and(|s| j.played >= s.ticks);
         j
     }
 

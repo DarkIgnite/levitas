@@ -1537,7 +1537,8 @@ impl World {
         }
         let mut entity = self.block_entities.remove(&pos).expect("checked above");
         // A shulker box keeps its items in the item it drops.
-        self.broken = match &mut entity {
+        self.broken = None;
+        let kept = match &mut entity {
             BlockEntity::Chest(c) => super::shulker_boxes::broken(pos, c),
             _ => None,
         };
@@ -1554,6 +1555,8 @@ impl World {
         for &stack in entity.items() {
             self.drop_at_block(pos, stack);
         }
+        // Only now: a chest among the contents must not take this one's name.
+        self.broken = kept;
     }
 
     /// Block entities in a chunk, as `(position, type, network data)`, for the chunk

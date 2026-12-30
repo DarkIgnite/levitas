@@ -388,12 +388,6 @@ impl World {
                     return;
                 };
                 self.play_sound_at("minecraft:entity.player.teleport", t.pos, 1.0, 1.0, None);
-                let from = self.players[&id].pos;
-                self.game_event(
-                    super::vibrations::Event::Teleport,
-                    from,
-                    super::vibrations::Cause::player(id),
-                );
                 self.teleport(id, t.pos);
                 self.damage(id, PEARL_DAMAGE, Damage::Fall);
                 // One pearl in twenty brings an endermite along.

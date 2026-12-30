@@ -67,7 +67,8 @@ impl World {
             }
         }
         for (&id, m) in &self.mobs {
-            // Bats hang about without ever setting anything off.
+            // Bats weigh nothing: the wiki has them press no plates, and nothing says
+            // they do cross tripwire.
             if m.alive() && m.kind != mobs::MobKind::Bat {
                 let (width, height) = m.size();
                 f(Body {

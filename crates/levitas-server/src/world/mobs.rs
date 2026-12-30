@@ -3055,6 +3055,11 @@ impl World {
                     mob.sheared = false;
                     self.send_to_viewers(mob, entity_event(id, ENTITY_EVENT_EAT_GRASS));
                     self.send_to_viewers(mob, mob.wool_data(id));
+                    self.game_event(
+                        super::vibrations::Event::Eat,
+                        mob.pos,
+                        super::vibrations::Cause::mob(id),
+                    );
                 }
             }
             _ => {}
@@ -3559,6 +3564,7 @@ impl World {
                 let pos = mob.pos;
                 self.play_sound_at("minecraft:entity.cow.milk", pos, 1.0, 1.0, None);
                 self.exchange_held(id, slot, "minecraft:milk_bucket");
+                super::vibrations::milked(self, id, pos);
             }
             _ => {}
         }

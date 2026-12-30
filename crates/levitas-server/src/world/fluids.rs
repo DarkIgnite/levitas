@@ -299,7 +299,7 @@ impl World {
             return;
         }
         if !is_air(old) {
-            self.pop_block(pos, old);
+            self.wash_away(pos, old);
         }
         self.set_block_updating(pos, state.block());
     }
