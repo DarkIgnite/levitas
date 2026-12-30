@@ -20,6 +20,9 @@ const GAP: f64 = 0.01;
 /// How fast slime blocks fling entities, in blocks per tick (the wiki: 20 blocks/s).
 const FLING: f64 = 1.0;
 
+/// The collision boxes of a moving block, and where its corner is now.
+pub(super) type MovingShape = (&'static [[f32; 6]], [f64; 3]);
+
 /// A box in the world: its lowest and highest corner.
 #[derive(Debug, Clone, Copy)]
 struct Bounds {
@@ -198,10 +201,7 @@ impl World {
 
     /// The collision boxes of blocks a piston is moving into or out of a cell, each with
     /// where its corner is now.
-    pub(super) fn moving_shapes(
-        &self,
-        cell: BlockPos,
-    ) -> [Option<(&'static [[f32; 6]], [f64; 3])>; 2] {
+    pub(super) fn moving_shapes(&self, cell: BlockPos) -> [Option<MovingShape>; 2] {
         if self.pistons.movers.is_empty() {
             return [None, None];
         }

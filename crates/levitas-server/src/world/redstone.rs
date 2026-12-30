@@ -196,6 +196,12 @@ impl World {
         }
     }
 
+    /// Whether more was left to do than one tick allows.
+    #[cfg(test)]
+    pub(super) fn redstone_waits(&self) -> bool {
+        !self.circuits.work.is_empty()
+    }
+
     /// Works out everything the changes noted so far bring about at once.
     pub(super) fn tick_redstone(&mut self) {
         if self.circuits.spent_at != self.tick {
@@ -353,7 +359,9 @@ impl World {
         if is_comparator(old) && !is_comparator(self.state_at(pos)) {
             self.circuits.comparators.remove(&pos);
         }
-        if !self.circuits.sculk.is_empty() {
+        if !self.circuits.sculk.is_empty()
+            && !blocks::name(self.state_at(pos)).ends_with("sculk_sensor")
+        {
             self.circuits.sculk.remove(&pos);
         }
         self.piston_part_replaced(pos, old, new);

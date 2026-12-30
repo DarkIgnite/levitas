@@ -2,9 +2,11 @@
 //! Minecraft Wiki gives for them (Redstone circuits, Quasi-connectivity, Zero-ticking,
 //! Flying machines, Block update detector).
 
+use levitas_nbt::Compound;
+
 use super::*;
 use crate::blocks::redstone::wire_power;
-use crate::blocks::{name, offset, prop, with, with_bool, Dir};
+use crate::blocks::{self, name, offset, prop, with, with_bool, Dir};
 use crate::connection::Profile;
 
 /// The first layer over the ground of the flat world.
@@ -757,4 +759,444 @@ fn a_blinking_field_of_dust_is_cheap() {
         work / 100,
         start.elapsed() / 100_000
     );
+}
+
+/// Powers the piston at `pos` with a block of redstone beneath it, or takes it away.
+fn power(w: &mut World, pos: BlockPos, on: bool) {
+    let block = if on {
+        state("redstone_block")
+    } else {
+        block::AIR
+    };
+    w.set_block(offset(pos, Dir::Down), block);
+}
+
+/// Builds cells given from a corner in the air, away from the ground slime would stick
+/// to.
+fn build(w: &mut World, cells: &[(i32, i32, i32, u16)]) {
+    for &(x, y, z, s) in cells {
+        w.set_block(at(x, y, z), s);
+    }
+}
+
+#[test]
+fn slime_and_honey_drag_what_they_touch_but_not_each_other() {
+    let mut w = world();
+    let (slime, honey) = (state("slime_block"), state("honey_block"));
+    let glazed = state("red_glazed_terracotta");
+    build(
+        &mut w,
+        &[
+            (0, 5, 0, facing("sticky_piston", Dir::East)),
+            (1, 5, 0, slime),
+            (1, 6, 0, gold()),  // dragged on top
+            (1, 7, 0, gold()),  // rests on gold, which holds nothing
+            (1, 5, 1, honey),   // slime and honey let go of each other
+            (1, 5, -1, glazed), // slides past
+            (1, 4, 0, slime),   // a branch
+            (1, 3, 0, state("obsidian")),
+            (1, 4, 1, gold()),
+        ],
+    );
+    // In the way of a dragged block.
+    w.set_block(at(2, 3, 1), block::STONE);
+    w.set_block(at(2, 4, 1), state("torch"));
+    run(&mut w, 3);
+    // From behind, where no slime reaches it.
+    w.set_block(at(-1, 5, 0), state("redstone_block"));
+    run(&mut w, 5);
+    for (x, y, z, s) in [
+        (2, 5, 0, slime),
+        (2, 6, 0, gold()),
+        (1, 7, 0, gold()),
+        (1, 5, 1, honey),
+        (1, 5, -1, glazed),
+        (2, 4, 0, slime),
+        (1, 3, 0, state("obsidian")),
+        (2, 4, 1, gold()),
+    ] {
+        assert_eq!(w.block(at(x, y, z)), s, "{x} {y} {z}");
+    }
+    assert_eq!(w.items.len(), 1, "the torch dropped");
+    // And it all comes back.
+    w.set_block(at(-1, 5, 0), block::AIR);
+    run(&mut w, 5);
+    for (x, y, z, s) in [
+        (1, 5, 0, slime),
+        (1, 6, 0, gold()),
+        (1, 4, 0, slime),
+        (1, 4, 1, gold()),
+        (2, 4, 1, block::AIR),
+        (2, 5, 0, block::AIR),
+    ] {
+        assert_eq!(w.block(at(x, y, z)), s, "{x} {y} {z}");
+    }
+}
+
+#[test]
+fn twelve_blocks_is_the_most_a_structure_can_have() {
+    for extra in [false, true] {
+        let mut w = world();
+        let piston = at(0, 5, 0);
+        w.set_block(piston, facing("piston", Dir::East));
+        // Six slime blocks with one gold block on each.
+        for x in 1..=6 {
+            w.set_block(at(x, 5, 0), state("slime_block"));
+            w.set_block(at(x, 6, 0), gold());
+        }
+        if extra {
+            w.set_block(at(6, 5, 1), gold());
+        }
+        run(&mut w, 3);
+        power(&mut w, piston, true);
+        run(&mut w, 5);
+        let went = if extra { "false" } else { "true" };
+        assert_eq!(prop(w.block(piston), "extended"), Some(went));
+        assert_eq!(
+            count(&mut w, "gold_block", at(0, 5, 0), at(9, 7, 1)),
+            6 + usize::from(extra)
+        );
+        assert_eq!(count(&mut w, "slime_block", at(0, 5, 0), at(9, 7, 1)), 6);
+    }
+}
+
+#[test]
+fn a_retracting_piston_leaves_what_it_cannot_pull() {
+    let mut w = world();
+    // Slime held by obsidian in the way back stays out; so does glazed terracotta.
+    for (z, block) in [(0, "slime_block"), (4, "red_glazed_terracotta")] {
+        w.set_block(at(0, 5, z), facing("sticky_piston", Dir::East));
+        power(&mut w, at(0, 5, z), true);
+        run(&mut w, 5);
+        w.set_block(at(2, 5, z), state(block));
+        if block == "slime_block" {
+            w.set_block(at(2, 6, z), gold());
+            w.set_block(at(1, 6, z), state("obsidian"));
+        }
+        power(&mut w, at(0, 5, z), false);
+        run(&mut w, 5);
+        assert_eq!(w.block(at(2, 5, z)), state(block));
+        assert!(is_air(w.block(at(1, 5, z))));
+        assert_eq!(prop(w.block(at(0, 5, z)), "extended"), Some("false"));
+    }
+}
+
+#[test]
+fn breaking_a_moving_piston_loses_and_doubles_nothing() {
+    for hit in 0..3 {
+        let mut w = world();
+        let piston = at(0, 5, 0);
+        w.set_block(piston, facing("sticky_piston", Dir::East));
+        w.set_block(at(1, 5, 0), gold());
+        run(&mut w, 3);
+        power(&mut w, piston, true);
+        run(&mut w, 1);
+        // The piston, its head on the way, or the block on the way.
+        w.set_block(at(hit, 5, 0), block::AIR);
+        run(&mut w, 6);
+        let left = count(&mut w, "moving_piston", at(-2, 4, -2), at(5, 8, 2));
+        assert_eq!(left, 0, "{hit}");
+        let heads = count(&mut w, "piston_head", at(-2, 4, -2), at(5, 8, 2));
+        let bases = count(&mut w, "sticky_piston", at(-2, 4, -2), at(5, 8, 2));
+        assert_eq!(heads, bases, "{hit}");
+        let gold = count(&mut w, "gold_block", at(-2, 4, -2), at(5, 8, 2));
+        assert_eq!(gold, usize::from(hit != 2));
+        // The head took its base along, which drops.
+        assert_eq!(w.items.len(), usize::from(hit == 1), "{hit}");
+    }
+}
+
+/// A mob that stays where it is: a wolf told to sit.
+fn wolf(w: &mut World, pos: [f64; 3]) -> i32 {
+    let mut rng = Rng::new(7);
+    let id = next_entity_id();
+    let mut mob = mobs::Mob::new(mobs::MobKind::Wolf, pos, &mut rng);
+    mob.owner = Some(1);
+    mob.sitting = true;
+    w.mobs.insert(id, mob);
+    id
+}
+
+#[test]
+fn pistons_push_every_kind_of_entity_a_block_far() {
+    let mut w = world();
+    let y = f64::from(Y);
+    // A wide wall moved by one slime structure would be over the limit: a piston each.
+    for z in 0..6 {
+        w.set_block(at(0, 0, z), facing("piston", Dir::East));
+        w.set_block(at(1, 0, z), gold());
+    }
+    run(&mut w, 3);
+    let wolf = wolf(&mut w, [2.5, y, 0.5]);
+    w.spawn_item_moving(stack("stick", 1), [2.2, y, 1.5], [0.0; 3]);
+    let (boat, cart) = (next_entity_id(), next_entity_id());
+    let new = boats::Boat::new("minecraft:oak_boat", [2.75, y, 2.5], 0.0, &mut w.rng);
+    w.boats.insert(boat, new);
+    let new = minecarts::Cart::new([2.5, y, 4.5], &mut w.rng);
+    w.carts.insert(cart, new);
+    w.prime_tnt(at(2, 0, 5), 60);
+    for z in 0..6 {
+        w.set_block(at(-1, 0, z), state("redstone_block"));
+    }
+    run(&mut w, 8);
+    let item = *w.items.keys().next().unwrap();
+    let tnt = *w.tnt.keys().next().unwrap();
+    // Everything is now in front of where the blocks stopped, and no further than pushed.
+    for (what, x, half) in [
+        ("wolf", w.mobs[&wolf].pos[0], 0.3),
+        ("item", w.items[&item].pos()[0], 0.125),
+        ("boat", w.boats[&boat].pos[0], 0.6875),
+        ("cart", w.carts[&cart].pos[0], 0.49),
+        ("tnt", w.tnt[&tnt].pos()[0], 0.49),
+    ] {
+        assert!(x - half >= 3.0, "{what} at {x}");
+        assert!(x - half <= 3.3, "{what} at {x}");
+    }
+}
+
+#[test]
+fn pushed_mobs_stop_at_walls() {
+    let mut w = world();
+    w.set_block(at(0, 0, 0), facing("piston", Dir::East));
+    w.set_block(at(1, 0, 0), gold());
+    w.set_block(at(3, 0, 0), block::STONE);
+    let wolf = wolf(&mut w, [2.5, f64::from(Y), 0.5]);
+    run(&mut w, 3);
+    w.set_block(at(-1, 0, 0), state("redstone_block"));
+    run(&mut w, 5);
+    assert_eq!(w.block(at(2, 0, 0)), gold());
+    assert!(w.mobs[&wolf].pos[0] + 0.3 <= 3.001);
+}
+
+#[test]
+fn slime_flings_and_honey_carries() {
+    let mut w = world();
+    let y = f64::from(Y);
+    // Up on a slime block: far higher than the block goes.
+    w.set_block(at(0, 0, 0), facing("piston", Dir::Up));
+    w.set_block(at(0, 1, 0), state("slime_block"));
+    let high = wolf(&mut w, [0.5, y + 2.0, 0.5]);
+    // Along on a honey block, there and back again.
+    w.set_block(at(5, 0, 5), facing("sticky_piston", Dir::East));
+    w.set_block(at(6, 0, 5), state("honey_block"));
+    // Nothing for the honey to stick to.
+    w.set_block(at(7, -1, 5), state("obsidian"));
+    w.set_block(at(6, -1, 5), state("obsidian"));
+    let along = wolf(&mut w, [6.5, y + 0.9375, 5.5]);
+    run(&mut w, 5);
+    let start = w.mobs[&along].pos[0];
+    w.set_block(at(-1, 0, 0), state("redstone_block"));
+    w.set_block(at(4, 0, 5), state("redstone_block"));
+    let mut top = 0.0_f64;
+    for _ in 0..30 {
+        w.tick();
+        top = top.max(w.mobs[&high].pos[1] - y);
+    }
+    assert!((5.0..12.0).contains(&top), "flung to {top}");
+    let carried = w.mobs[&along].pos[0] - start;
+    assert!((carried - 1.0).abs() < 0.05, "carried {carried}");
+    w.set_block(at(4, 0, 5), block::AIR);
+    run(&mut w, 5);
+    let back = w.mobs[&along].pos[0] - start;
+    assert!(back.abs() < 0.1, "back to {back}");
+}
+
+#[test]
+fn comparators_read_what_the_wiki_lists() {
+    let mut w = world();
+    let read = |w: &mut World, state: u16| {
+        w.set_block(at(0, 0, 0), state);
+        run(w, 4);
+        wire_power(w.block(at(2, 0, 0)))
+    };
+    w.set_block(at(1, 0, 0), towards("comparator", Dir::East));
+    w.set_block(at(2, 0, 0), state("redstone_wire"));
+    for (s, power) in [
+        (state("cake"), 14),
+        (with(state("cake"), "bites", "6"), 2),
+        (with(state("bee_nest"), "honey_level", "5"), 5),
+        (with(state("respawn_anchor"), "charges", "1"), 3),
+        (with(state("respawn_anchor"), "charges", "4"), 15),
+        (with_bool(state("end_portal_frame"), "eye", true), 15),
+        (state("end_portal_frame"), 0),
+        (with(state("composter"), "level", "8"), 8),
+        (with(state("water_cauldron"), "level", "2"), 2),
+        (state("lava_cauldron"), 3),
+        (with_bool(state("copper_bulb"), "lit", true), 15),
+        (
+            with(state("copper_golem_statue"), "copper_golem_pose", "star"),
+            4,
+        ),
+        (gold(), 0),
+    ] {
+        assert_eq!(read(&mut w, s), power, "{}", name(s));
+    }
+    // A sculk sensor's last frequency, through a solid block.
+    w.set_block(at(0, 0, 0), gold());
+    w.set_block(at(-1, 0, 0), state("sculk_sensor"));
+    w.set_sculk_frequency(at(-1, 0, 0), 9);
+    run(&mut w, 4);
+    assert_eq!(wire_power(w.block(at(2, 0, 0))), 9);
+}
+
+#[test]
+fn comparators_read_both_halves_of_a_large_chest() {
+    let mut w = world();
+    // Two chests side by side, one full.
+    let half = |kind| with(facing("chest", Dir::North), "type", kind);
+    container(&mut w, at(0, 0, 0), half("right"));
+    container(&mut w, at(-1, 0, 0), half("left"));
+    let partner = blocks::chest_partner(half("right"), at(0, 0, 0)).unwrap();
+    assert!(
+        partner == at(-1, 0, 0) || partner == at(1, 0, 0),
+        "beside it"
+    );
+    let far = at(-1, 0, 0);
+    if partner != far {
+        container(&mut w, at(0, 0, 0), half("left"));
+        container(&mut w, far, half("right"));
+    }
+    for slot in w.block_entities.get_mut(&far).unwrap().stacks_mut() {
+        *slot = stack("dirt", 64);
+    }
+    // Half full: 1 + 7.
+    assert_eq!(w.container_signal(at(0, 0, 0)), Some(8));
+    assert_eq!(w.container_signal(far), Some(8));
+    // A block on either lid shuts it.
+    w.set_block(at(-1, 1, 0), block::STONE);
+    assert_eq!(w.container_signal(at(0, 0, 0)), Some(0));
+}
+
+#[test]
+fn a_flood_of_updates_is_spread_over_ticks() {
+    let mut w = world();
+    // Far more dust than one tick may work through, all of it in the end right.
+    for x in -60..60 {
+        for z in -60..60 {
+            w.set_block_unseen(at(x, 0, z), state("redstone_wire"));
+        }
+    }
+    for x in (-60..60).step_by(8) {
+        for z in (-60..60).step_by(8) {
+            w.set_block(at(x, 0, z), state("redstone_block"));
+        }
+    }
+    run(&mut w, 1);
+    assert!(w.redstone_waits(), "too much for one tick");
+    run(&mut w, 40);
+    assert!(!w.redstone_waits());
+    assert_eq!(wire_power(w.block(at(1, 0, 0))), 9);
+    assert_eq!(wire_power(w.block(at(20, 0, 24))), 12);
+}
+
+#[test]
+fn a_creative_player_breaking_a_head_gets_no_piston() {
+    for (mode, drops) in [(0, 1), (1, 0)] {
+        let mut w = world();
+        let id = *w.players.keys().next().unwrap();
+        w.players.get_mut(&id).unwrap().mode = mode;
+        let piston = at(0, 5, 0);
+        w.set_block(piston, facing("piston", Dir::East));
+        power(&mut w, piston, true);
+        run(&mut w, 5);
+        let head = at(1, 5, 0);
+        assert_eq!(name(w.block(head)), "minecraft:piston_head");
+        let old = w.block(head);
+        w.break_block(id, head, old);
+        run(&mut w, 1);
+        assert!(is_air(w.block(piston)));
+        assert_eq!(w.items.len(), drops, "mode {mode}");
+    }
+}
+
+#[test]
+fn comparators_read_frames_carts_and_shelves() {
+    let mut w = world();
+    w.set_block(at(1, 0, 0), towards("comparator", Dir::East));
+    w.set_block(at(2, 0, 0), state("redstone_wire"));
+    let power = |w: &mut World| {
+        w.redstone_dirty.push(at(0, 0, 0));
+        w.redstone_dirty.push(at(-1, 0, 0));
+        run(w, 5);
+        wire_power(w.block(at(2, 0, 0)))
+    };
+    // An item frame on the far side of the block behind the comparator.
+    w.set_block(at(0, 0, 0), gold());
+    let frame = Compound::new()
+        .with("id", "minecraft:item_frame")
+        .with(
+            "Pos",
+            vec![-0.03125, f64::from(Y) + 0.5, 0.5]
+                .into_iter()
+                .map(levitas_nbt::Tag::Double)
+                .collect::<Vec<_>>(),
+        )
+        .with("block_pos", vec![-1, Y, 0])
+        .with("Facing", Dir::West.face() as i8)
+        .with(
+            "Item",
+            Compound::new()
+                .with("id", "minecraft:clock")
+                .with("count", 1),
+        )
+        .with("ItemRotation", 4_i8);
+    let mut rng = Rng::new(1);
+    let frame = hanging::Hanging::from_nbt(&frame, &mut rng).expect("a frame");
+    let id = next_entity_id();
+    w.hanging.insert(id, frame);
+    assert_eq!(power(&mut w), 5, "rotated four times");
+    w.hanging.remove(&id);
+    assert_eq!(power(&mut w), 0);
+
+    // A chest minecart, half full, on a detector rail.
+    w.set_block(at(0, 0, 0), state("detector_rail"));
+    let mut cart = minecarts::Cart::new([0.5, f64::from(Y) + 0.0625, 0.5], &mut w.rng);
+    let mut slots = vec![Stack::EMPTY; 27].into_boxed_slice();
+    for s in &mut slots[..14] {
+        *s = stack("dirt", 64);
+    }
+    cart.chest = Some(slots);
+    let id = next_entity_id();
+    w.carts.insert(id, cart);
+    run(&mut w, 30);
+    assert_eq!(prop(w.block(at(0, 0, 0)), "powered"), Some("true"));
+    assert_eq!(wire_power(w.block(at(2, 0, 0))), 8);
+    w.carts.remove(&id);
+    run(&mut w, 40);
+    assert_eq!(wire_power(w.block(at(2, 0, 0))), 0);
+}
+
+#[test]
+fn a_repeater_locks_another_from_its_side() {
+    let mut w = world();
+    w.set_block(at(0, 0, 0), towards("repeater", Dir::East));
+    w.set_block(at(0, 0, 1), towards("repeater", Dir::North));
+    w.set_block(at(0, 0, 2), state("redstone_block"));
+    run(&mut w, 10);
+    assert_eq!(prop(w.block(at(0, 0, 0)), "locked"), Some("true"));
+    // Locked, it does not see its input.
+    w.set_block(at(-1, 0, 0), state("redstone_block"));
+    run(&mut w, 10);
+    assert_eq!(prop(w.block(at(0, 0, 0)), "powered"), Some("false"));
+    w.set_block(at(0, 0, 2), block::AIR);
+    run(&mut w, 10);
+    assert_eq!(prop(w.block(at(0, 0, 0)), "locked"), Some("false"));
+    assert_eq!(prop(w.block(at(0, 0, 0)), "powered"), Some("true"));
+}
+
+#[test]
+fn dust_in_a_line_feeds_no_sides_and_lies_on_hoppers() {
+    let mut w = world();
+    let dust = at(1, 0, 0);
+    w.set_block(at(0, 0, 0), lever(true));
+    w.set_block(at(1, 0, 1), state("redstone_lamp"));
+    w.set_block(dust, state("redstone_wire"));
+    run(&mut w, 2);
+    // It lies in a line from the lever, which leaves the lamp dark.
+    assert!(!is_on(&mut w, at(1, 0, 1)));
+    let hopper = at(4, 0, 0);
+    container(&mut w, hopper, facing("hopper", Dir::Down));
+    w.set_block(at(4, 1, 0), state("redstone_wire"));
+    run(&mut w, 2);
+    assert_eq!(name(w.block(at(4, 1, 0))), "minecraft:redstone_wire");
 }

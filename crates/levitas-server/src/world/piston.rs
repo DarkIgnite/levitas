@@ -102,6 +102,8 @@ pub struct Pistons {
     to: HashMap<BlockPos, u64>,
     from: HashMap<BlockPos, u64>,
     next: u64,
+    /// The part of a piston a creative player just broke: the rest drops nothing.
+    pub no_drop: Option<BlockPos>,
 }
 
 impl Pistons {
@@ -507,10 +509,15 @@ impl World {
             let base = offset(pos, facing.opposite());
             let state = self.loaded_block(base).unwrap_or(block::AIR);
             if is_extended(state) && blocks::facing(state) == Some(facing) {
-                self.pop_block(base, state);
+                if self.pistons.no_drop == Some(pos) {
+                    self.set_block(base, block::AIR);
+                } else {
+                    self.pop_block(base, state);
+                }
                 self.update_neighbors(base);
             }
         }
+        self.pistons.no_drop = self.pistons.no_drop.filter(|&q| q != pos);
         // And without its piston, a head on its way out is gone.
         if is_extended(old) && !is_piston(new) && !is_moving(new) {
             let front = offset(pos, blocks::facing(old).unwrap_or(Dir::Up));

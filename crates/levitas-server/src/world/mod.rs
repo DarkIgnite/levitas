@@ -1783,6 +1783,9 @@ impl World {
         } else {
             None
         };
+        if self.players.get(&id).is_some_and(|p| !p.survival()) {
+            self.pistons.no_drop = Some(pos);
+        }
         self.set_block(pos, block::AIR);
         self.remove_block_entity(pos);
         // An infested block lets out its silverfish, unless mined with silk touch.

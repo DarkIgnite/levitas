@@ -2851,7 +2851,10 @@ impl World {
         }
 
         if mob.on_ground || in_water {
-            let fallen = std::mem::take(&mut mob.fall_distance);
+            let below = [pos[0], pos[1] - 0.1, pos[2]].map(|v| v.floor() as i32);
+            let ground = self.block(BlockPos::new(below[0], below[1], below[2]));
+            let fallen = std::mem::take(&mut mob.fall_distance)
+                * super::piston_push::fall_felt(ground, false);
             // Foxes fall further unharmed than most.
             let safe = if mob.kind == MobKind::Fox { 5.0 } else { 3.0 };
             if !in_water
