@@ -194,6 +194,7 @@ impl BlockInfo {
     }
 }
 
+#[derive(Clone)]
 pub struct ItemInfo {
     pub name: &'static str,
     pub max_stack: u8,
@@ -295,6 +296,7 @@ impl ItemInfo {
 }
 
 /// Eating or drinking an item: how long it takes, what it does, and what is left.
+#[derive(Clone)]
 pub struct Consumable {
     pub ticks: u32,
     pub effects: &'static [OnConsume],
@@ -303,6 +305,7 @@ pub struct Consumable {
 }
 
 /// Something that happens on eating or drinking.
+#[derive(Clone)]
 pub enum OnConsume {
     /// Gives status effects, all at once with this probability.
     Apply {
@@ -323,6 +326,7 @@ pub struct Effect {
     pub amplifier: u8,
 }
 
+#[derive(Clone)]
 pub struct Food {
     pub nutrition: i32,
     pub saturation: f32,
@@ -338,6 +342,7 @@ pub struct Tool {
     pub damage_per_block: i32,
 }
 
+#[derive(Clone)]
 pub struct ToolRule {
     /// Block registry IDs, sorted.
     pub blocks: &'static [i64],

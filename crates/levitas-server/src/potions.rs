@@ -249,7 +249,7 @@ const AMPLIFIABLE: &[&str] = &[
 ];
 
 fn item_name(stack: Stack) -> &'static str {
-    ItemInfo::get(stack.item).map_or("", |i| i.name)
+    stack.info().map_or("", |i| i.name)
 }
 
 /// Whether a stack is a potion of any kind: drunk, splash or lingering.

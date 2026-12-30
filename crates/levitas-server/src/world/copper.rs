@@ -199,9 +199,10 @@ impl World {
         if stack.is_empty() || (blocks::toggles(clicked) && !sneaking) {
             return false;
         }
-        let shield = ItemInfo::get(p.inventory.slots[OFFHAND].item)
+        let shield = p.inventory.slots[OFFHAND]
+            .info()
             .is_some_and(|i| i.name == "minecraft:shield");
-        let held = ItemInfo::get(stack.item).map_or("", |i| i.name);
+        let held = stack.info().map_or("", |i| i.name);
         if held == "minecraft:honeycomb" {
             if waxed {
                 return false;

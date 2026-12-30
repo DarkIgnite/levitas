@@ -295,8 +295,7 @@ impl World {
         }
         let sheared = self.players.get(&player).is_some_and(|p| {
             let held = p.inventory.slots[p.hand_slot(0)];
-            !held.is_empty()
-                && ItemInfo::get(held.item).is_some_and(|i| i.name == "minecraft:shears")
+            !held.is_empty() && held.info().is_some_and(|i| i.name == "minecraft:shears")
         });
         if sheared {
             self.set_block(pos, with_bool(state, "disarmed", true));

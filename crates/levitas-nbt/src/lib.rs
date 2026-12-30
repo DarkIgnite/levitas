@@ -111,8 +111,13 @@ impl Tag {
 pub struct Compound(Vec<(String, Tag)>);
 
 impl Compound {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Puts the keys in alphabetical order.
+    pub fn sort(&mut self) {
+        self.0.sort_by(|a, b| a.0.cmp(&b.0));
     }
 
     /// Sets `key`, replacing any existing value.
@@ -283,6 +288,14 @@ pub fn from_network(data: &[u8]) -> Result<Tag, Error> {
         return Err(Error::TrailingData);
     }
     Ok(tag)
+}
+
+/// Reads network-form NBT at the start of `data`, returning also how many bytes it took.
+pub fn from_network_prefix(data: &[u8]) -> Result<(Tag, usize), Error> {
+    let mut r = Reader { data };
+    let id = r.u8()?;
+    let tag = r.payload(id, 0)?;
+    Ok((tag, data.len() - r.data.len()))
 }
 
 /// Writes network-form NBT: a root tag without a name.

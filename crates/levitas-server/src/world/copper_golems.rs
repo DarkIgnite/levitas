@@ -1316,7 +1316,8 @@ impl World {
         };
         let stack = p.inventory.slots[slot];
         let (sneaking, survival) = (p.sneaking, p.survival());
-        let held = ItemInfo::get(stack.item)
+        let held = stack
+            .info()
             .filter(|_| !stack.is_empty())
             .map_or("", |i| i.name);
         let at = centre(pos);
@@ -1380,7 +1381,8 @@ impl World {
         };
         let stack = p.inventory.slots[slot];
         let (sneaking, survival) = (p.sneaking, p.survival());
-        let held = ItemInfo::get(stack.item)
+        let held = stack
+            .info()
             .filter(|_| !stack.is_empty())
             .map_or("", |i| i.name);
         let at = centre(pos);

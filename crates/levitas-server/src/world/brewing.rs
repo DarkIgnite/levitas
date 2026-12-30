@@ -62,7 +62,9 @@ impl Brewer {
 }
 
 fn is_blaze_powder(stack: Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:blaze_powder")
+    stack
+        .info()
+        .is_some_and(|i| i.name == "minecraft:blaze_powder")
 }
 
 /// The window properties: brew time left and fuel.

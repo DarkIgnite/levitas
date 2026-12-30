@@ -207,7 +207,7 @@ impl World {
         let stack = p.inventory.slots[slot];
         let survival = p.survival();
         let front = front_faces(state, pos, p.pos);
-        let item = ItemInfo::get(stack.item).map_or("", |i| i.name);
+        let item = stack.info().map_or("", |i| i.name);
         let Some(BlockEntity::Sign(sign)) = self.block_entities.get_mut(&pos) else {
             return false;
         };

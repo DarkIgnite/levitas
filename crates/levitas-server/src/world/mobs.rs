@@ -3522,7 +3522,7 @@ impl World {
             return;
         }
         let slot = p.hand_slot(hand);
-        let held = ItemInfo::get(p.inventory.slots[slot].item).map_or("", |i| i.name);
+        let held = p.inventory.slots[slot].info().map_or("", |i| i.name);
         super::natural_spawning::player_used(self, target);
         super::camels::touched(self, target);
         if self.use_lead_on_mob(id, target, slot) {

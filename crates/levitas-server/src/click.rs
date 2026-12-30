@@ -96,7 +96,7 @@ pub enum HorseBody {
 impl HorseBody {
     /// Whether `stack` may go in a body slot of this kind.
     pub fn takes(self, stack: &Stack) -> bool {
-        let Some(info) = ItemInfo::get(stack.item) else {
+        let Some(info) = stack.info() else {
             return false;
         };
         match self {
@@ -211,7 +211,7 @@ impl Layout {
         if self != Layout::Inventory {
             return None;
         }
-        match ItemInfo::get(stack.item)?.equip_slot? {
+        match stack.info()?.equip_slot? {
             "head" => Some(5),
             "chest" => Some(6),
             "legs" => Some(7),
@@ -225,9 +225,9 @@ impl Layout {
             return false;
         }
         match self {
-            Layout::ShulkerBox if slot < 27 => {
-                ItemInfo::get(stack.item).is_none_or(|i| !i.name.ends_with("shulker_box"))
-            }
+            Layout::ShulkerBox if slot < 27 => stack
+                .info()
+                .is_none_or(|i| !i.name.ends_with("shulker_box")),
             Layout::Crafter(off) if slot < 9 => off & (1 << slot) == 0,
             Layout::Inventory if (5..9).contains(&slot) => self.armor_slot(stack) == Some(slot),
             Layout::Furnace(_) if slot == 2 => false,
@@ -247,10 +247,7 @@ impl Layout {
                 _ => true,
             },
             Layout::Horse(h) => match slot {
-                0 => {
-                    h.saddle
-                        && ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:saddle")
-                }
+                0 => h.saddle && stack.info().is_some_and(|i| i.name == "minecraft:saddle"),
                 1 => h.body.takes(stack),
                 _ => true,
             },
@@ -275,7 +272,7 @@ impl Layout {
 }
 
 pub fn is_beacon_payment(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| {
+    stack.info().is_some_and(|i| {
         matches!(
             i.name,
             "minecraft:netherite_ingot"
@@ -288,11 +285,13 @@ pub fn is_beacon_payment(stack: &Stack) -> bool {
 }
 
 fn is_lapis(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:lapis_lazuli")
+    stack
+        .info()
+        .is_some_and(|i| i.name == "minecraft:lapis_lazuli")
 }
 
 fn is_bucket(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:bucket")
+    stack.info().is_some_and(|i| i.name == "minecraft:bucket")
 }
 
 /// The trade the payment slots pay for, and whether they hold its items the other way
@@ -315,20 +314,28 @@ fn merchant_trade(w: &Window) -> Option<(usize, bool)> {
 }
 
 fn is_glass_bottle(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:glass_bottle")
+    stack
+        .info()
+        .is_some_and(|i| i.name == "minecraft:glass_bottle")
 }
 
 fn is_blaze_powder(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:blaze_powder")
+    stack
+        .info()
+        .is_some_and(|i| i.name == "minecraft:blaze_powder")
 }
 
 /// What a crafting ingredient leaves behind in the grid (a bucket from milk, ...).
 fn is_banner(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| crate::banners::banner_color(i.name).is_some())
+    stack
+        .info()
+        .is_some_and(|i| crate::banners::banner_color(i.name).is_some())
 }
 
 fn is_pattern_item(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name.ends_with("_banner_pattern"))
+    stack
+        .info()
+        .is_some_and(|i| i.name.ends_with("_banner_pattern"))
 }
 
 pub(crate) fn crafting_remainder(item: i32) -> Option<i32> {
@@ -496,8 +503,8 @@ pub fn cartography_recipe(map: Stack, material: Stack, state: Option<(u8, bool)>
     if map.is_empty() {
         return Stack::EMPTY;
     }
-    let map_name = ItemInfo::get(map.item).map_or("", |i| i.name);
-    let mat_name = ItemInfo::get(material.item).map_or("", |i| i.name);
+    let map_name = map.info().map_or("", |i| i.name);
+    let mat_name = material.info().map_or("", |i| i.name);
     let is_glass_pane = mat_name == "minecraft:glass_pane";
     let (scale, locked) = state.unwrap_or((0, false));
 

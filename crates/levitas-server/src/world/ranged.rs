@@ -27,7 +27,7 @@ const TRIDENT_SPEED: f64 = 2.5;
 const TRIDENT_DAMAGE: f32 = 8.0;
 
 fn named(stack: Stack, name: &str) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == name)
+    stack.info().is_some_and(|i| i.name == name)
 }
 
 /// Entity data for a thrown trident: its Loyalty level and whether it glints.
@@ -75,8 +75,7 @@ impl World {
             return true;
         }
         if named(held, "minecraft:trident") {
-            let worn_out =
-                ItemInfo::get(held.item).is_some_and(|i| held.damage >= i.max_damage - 1);
+            let worn_out = held.info().is_some_and(|i| held.damage >= i.max_damage - 1);
             if p.alive && !worn_out {
                 p.drawing = Some((hand, tick));
             }
@@ -241,7 +240,7 @@ impl World {
         }
         let mut thrown = trident;
         if survival {
-            if let Some(info) = ItemInfo::get(trident.item) {
+            if let Some(info) = trident.info() {
                 thrown.damage = (thrown.damage + 1).min(info.max_damage);
             }
             let p = self.players.get_mut(&id).expect("player exists");

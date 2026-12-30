@@ -106,7 +106,10 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[slot];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:firework_rocket") {
+        if held
+            .info()
+            .is_none_or(|i| i.name != "minecraft:firework_rocket")
+        {
             return false;
         }
         let at = offset(pos, face);
@@ -132,7 +135,10 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let held = p.inventory.slots[slot];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:firework_rocket") {
+        if held
+            .info()
+            .is_none_or(|i| i.name != "minecraft:firework_rocket")
+        {
             return false;
         }
         // Gliding, or in the air with an elytra on (the start-gliding command may have

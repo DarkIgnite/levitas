@@ -57,7 +57,7 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
-        if ItemInfo::get(stack.item).is_none_or(|i| i.name != "minecraft:ender_eye") {
+        if stack.info().is_none_or(|i| i.name != "minecraft:ender_eye") {
             return false;
         }
         if !p.alive || stack.is_empty() || self.dimension != Dimension::Overworld {
@@ -185,7 +185,8 @@ impl World {
         let Some(p) = self.players.get_mut(&id) else {
             return false;
         };
-        if ItemInfo::get(p.inventory.slots[slot].item)
+        if p.inventory.slots[slot]
+            .info()
             .is_none_or(|i| i.name != "minecraft:ender_eye")
         {
             return false;

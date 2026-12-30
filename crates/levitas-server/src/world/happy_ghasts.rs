@@ -549,7 +549,7 @@ fn tempting_player(w: &World, mob: &Mob, harnessed: bool) -> Option<[f64; 3]> {
         .filter(|p| p.alive)
         .filter(|p| {
             [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
-                ItemInfo::get(p.inventory.slots[slot].item).is_some_and(|i| {
+                p.inventory.slots[slot].info().is_some_and(|i| {
                     levitas_registry::item_has_tag(i.name, TEMPT_ITEMS)
                         && !(harnessed && levitas_registry::item_has_tag(i.name, HARNESSES))
                 })
@@ -987,7 +987,8 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         .and_then(Tag::as_compound)
         .map(Stack::from_nbt)
         .filter(|s| {
-            ItemInfo::get(s.item).is_some_and(|i| levitas_registry::item_has_tag(i.name, HARNESSES))
+            s.info()
+                .is_some_and(|i| levitas_registry::item_has_tag(i.name, HARNESSES))
         })
         .map_or(Stack::EMPTY, |s| s.with_count(1));
     if !st.harnessed() {

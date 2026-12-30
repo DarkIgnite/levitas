@@ -452,7 +452,8 @@ impl World {
             p.alive
                 && d <= TEMPT_RANGE * TEMPT_RANGE
                 && [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
-                    ItemInfo::get(p.inventory.slots[slot].item)
+                    p.inventory.slots[slot]
+                        .info()
                         .is_some_and(|i| levitas_registry::item_has_tag(i.name, tag))
                 })
         })

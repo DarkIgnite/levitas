@@ -192,7 +192,7 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[p.hand_slot(hand)];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:brush") {
+        if held.info().is_none_or(|i| i.name != "minecraft:brush") {
             return false;
         }
         if is_suspicious(clicked) {
@@ -222,7 +222,7 @@ impl World {
             };
             let held = p.inventory.slots[p.hand_slot(b.hand)];
             let (eye, look, reach) = p.eye_ray();
-            let still_brush = ItemInfo::get(held.item).is_some_and(|i| i.name == "minecraft:brush");
+            let still_brush = held.info().is_some_and(|i| i.name == "minecraft:brush");
             let looking = self.ray_cast(eye, look, reach, false).map(|(pos, _)| pos) == Some(b.pos);
             if !still_brush || !looking || !self.players[&id].alive {
                 self.players.get_mut(&id).expect("listed").brushing = None;

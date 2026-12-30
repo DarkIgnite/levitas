@@ -376,7 +376,7 @@ impl World {
             return false;
         };
         let stack = p.inventory.slots[slot];
-        let item = ItemInfo::get(stack.item).map_or("", |i| i.name);
+        let item = stack.info().map_or("", |i| i.name);
         let survival = p.survival();
         let block = offset(clicked, face);
         let what = match item {

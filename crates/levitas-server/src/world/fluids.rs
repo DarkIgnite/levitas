@@ -356,7 +356,10 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
-        if ItemInfo::get(stack.item).is_none_or(|i| i.name != "minecraft:glass_bottle") {
+        if stack
+            .info()
+            .is_none_or(|i| i.name != "minecraft:glass_bottle")
+        {
             return false;
         }
         let (eye, look, reach) = p.eye_ray();
@@ -480,7 +483,7 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
-        let item_name = ItemInfo::get(stack.item).map_or("", |i| i.name);
+        let item_name = stack.info().map_or("", |i| i.name);
         let carried = match item_name {
             "minecraft:bucket" => None,
             "minecraft:water_bucket" => Some(Fluid::Water),

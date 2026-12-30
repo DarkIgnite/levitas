@@ -69,7 +69,7 @@ impl World {
         let held = p.inventory.slots[slot];
         let survival = p.survival();
         let lit = prop(state, "lit") == Some("true");
-        let held_name = ItemInfo::get(held.item).map_or("", |i| i.name);
+        let held_name = held.info().map_or("", |i| i.name);
 
         if lit && held_name.ends_with("_shovel") {
             self.set_block_updating(pos, with(state, "lit", "false"));

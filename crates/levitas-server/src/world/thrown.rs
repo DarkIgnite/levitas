@@ -220,7 +220,7 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
-        let Some(kind) = ItemInfo::get(stack.item).and_then(|i| ThrownKind::of_item(i.name)) else {
+        let Some(kind) = stack.info().and_then(|i| ThrownKind::of_item(i.name)) else {
             return false;
         };
         if !p.alive || stack.is_empty() {

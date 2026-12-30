@@ -182,7 +182,7 @@ use tracing::{info, warn};
 
 use crate::connection::Profile;
 use crate::flat::FlatGenerator;
-use crate::inventory::{Inventory, Stack, CRAFTING_GRID, HOTBAR, OFFHAND, SLOTS};
+use crate::inventory::{Claim, Inventory, Stack, CRAFTING_GRID, HOTBAR, OFFHAND, SLOTS};
 use crate::loot::{LootContext, LootTables};
 use crate::recipes::Recipes;
 use crate::rng::Rng;
@@ -362,7 +362,8 @@ pub enum Event {
     CreativeSlot {
         id: i32,
         slot: i16,
-        stack: Stack,
+        /// The item in its saved form, `None` for an emptied slot.
+        item: Option<Box<levitas_nbt::Compound>>,
     },
     /// A click in an open container. The client reports the resulting slots, which the
     /// server trusts for now (no server-side click simulation yet).
@@ -372,8 +373,8 @@ pub enum Event {
         slot: i16,
         button: u8,
         mode: i32,
-        changed: Vec<(i16, Stack)>,
-        carried: Stack,
+        changed: Vec<(i16, Claim)>,
+        carried: Claim,
     },
     /// The pages written in a book and quill, and its title when signed.
     EditBook {
@@ -1225,7 +1226,7 @@ impl World {
                 w.use_item_on(id, hand, pos, face, cursor, sequence)
             }),
             Event::UseItem { id, hand, sequence } => self.use_item(id, hand, sequence),
-            Event::CreativeSlot { id, slot, stack } => self.creative_slot(id, slot, stack),
+            Event::CreativeSlot { id, slot, item } => self.creative_item(id, slot, item.as_deref()),
             Event::ContainerClick {
                 id,
                 window,
@@ -1930,7 +1931,7 @@ impl World {
             let block = i32::from(levitas_registry::STATE_BLOCK[usize::from(state)]);
             p.stats.add(levitas_registry::stat_type::MINED, block, 1);
             let tool = p.inventory.held(p.held);
-            if ItemInfo::get(tool.item).is_some_and(|i| i.max_damage > 0) {
+            if tool.info().is_some_and(|i| i.max_damage > 0) {
                 p.stats.add(levitas_registry::stat_type::USED, tool.item, 1);
             }
         }
@@ -2036,7 +2037,7 @@ impl World {
         };
         let slot = p.hand_slot(0);
         let stack = p.inventory.slots[slot];
-        let Some(tool) = ItemInfo::get(stack.item).and_then(|i| i.tool) else {
+        let Some(tool) = stack.info().and_then(|i| i.tool) else {
             return;
         };
         self.damage_item(id, slot, tool.damage_per_block, ENTITY_EVENT_MAINHAND_BREAK);
@@ -2049,7 +2050,7 @@ impl World {
             return;
         };
         let mut stack = p.inventory.slots[slot];
-        let max = ItemInfo::get(stack.item).map_or(0, |i| i.max_damage);
+        let max = stack.info().map_or(0, |i| i.max_damage);
         if stack.is_empty() || max <= 0 || amount <= 0 {
             return;
         }
@@ -2086,6 +2087,23 @@ impl World {
         if broke {
             self.broadcast(entity_event(id, break_event), None);
         }
+    }
+
+    /// A creative player puts an item of their own making in a slot, or drops it.
+    fn creative_item(&mut self, id: i32, slot: i16, item: Option<&levitas_nbt::Compound>) {
+        let Some(p) = self.players.get_mut(&id) else {
+            return;
+        };
+        // Checked first: components are kept for the life of the server.
+        if p.mode != GAME_MODE_CREATIVE {
+            return;
+        }
+        if item.is_some_and(|i| i.get("components").is_some()) && !crate::item_extras::has_room() {
+            let packet = p.inventory.content_packet();
+            self.send(id, packet);
+            return;
+        }
+        self.creative_slot(id, slot, item.map_or(Stack::EMPTY, Stack::from_nbt));
     }
 
     fn creative_slot(&mut self, id: i32, slot: i16, stack: Stack) {

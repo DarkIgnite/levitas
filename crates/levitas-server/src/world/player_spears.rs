@@ -68,7 +68,7 @@ fn spear(p: &Player, hand: i32) -> Option<Kinetic> {
     if stack.is_empty() {
         return None;
     }
-    ItemInfo::get(stack.item)?.kinetic
+    stack.info()?.kinetic
 }
 
 /// Whether the player's main hand holds a spear, which only strikes by jabs and charges.
@@ -229,7 +229,7 @@ pub(super) fn jab(w: &mut World, id: i32) {
         return;
     };
     let stack = p.inventory.slots[p.hand_slot(0)];
-    let Some(info) = ItemInfo::get(stack.item).filter(|_| holds_spear(p)) else {
+    let Some(info) = stack.info().filter(|_| holds_spear(p)) else {
         return;
     };
     let k = info.kinetic.expect("a spear");

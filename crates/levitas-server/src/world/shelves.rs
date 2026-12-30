@@ -113,7 +113,9 @@ impl Shelf {
 
 /// Whether a chiseled bookshelf holds the item.
 pub(super) fn is_book(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| item_has_tag(i.name, "minecraft:bookshelf_books"))
+    stack
+        .info()
+        .is_some_and(|i| item_has_tag(i.name, "minecraft:bookshelf_books"))
 }
 
 pub(super) fn is_shelf(state: u16) -> bool {

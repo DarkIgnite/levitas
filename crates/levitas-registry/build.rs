@@ -207,7 +207,30 @@ fn main() {
         "Recipes as JSON: an object mapping recipe names to recipes.",
         &mut out,
     );
+    embed_components(&data, &mut out);
     fs::write(out_dir.join("generated.rs"), out).unwrap();
+}
+
+/// Every item's default components, each as a JSON object of its own so that only those
+/// asked for need parsing.
+fn embed_components(data: &Path, out: &mut String) {
+    let registries = read_json(&data.join("reports/registries.json"));
+    let mut items: Vec<(&String, i64)> = registries["minecraft:item"]["entries"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, info)| (name, info["protocol_id"].as_i64().unwrap()))
+        .collect();
+    items.sort_by_key(|&(_, id)| id);
+    let components = item_components(data);
+    out.push_str(
+        "/// The default components of every item, as JSON, at the index of its ID.\npub static ITEM_COMPONENTS: &[&str] = &[\n",
+    );
+    for (name, _) in items {
+        let json = serde_json::to_string(&components[name]["components"]).unwrap();
+        writeln!(out, "{json:?},").unwrap();
+    }
+    out.push_str("];\n");
 }
 
 /// Items that place a block of another name: seeds, crops and a few others.

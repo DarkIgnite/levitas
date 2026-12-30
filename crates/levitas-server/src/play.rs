@@ -9,20 +9,20 @@ use levitas_registry::packet::play::{clientbound, serverbound};
 use tokio::sync::mpsc;
 
 use crate::connection::{invalid, read_packet, ClientReader, Conn, Outgoing, Profile};
-use crate::inventory::Stack;
+use crate::inventory::{Claim, Stack};
 use crate::world::{self, Event, Frame, OUTGOING_CAPACITY};
 
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// The protocol caps the slots one container click may change.
 const MAX_CHANGED_SLOTS: i32 = 128;
+/// The protocol caps the components a hashed stack names.
+const MAX_COMPONENTS: i32 = 256;
 const CLIENT_COMMAND_RESPAWN: i32 = 0;
 const CLIENT_COMMAND_REQUEST_STATS: i32 = 1;
 /// Flag in the player input packet for the sneak key.
 const INPUT_FORWARD: u8 = 0x01;
 const INPUT_SNEAK: u8 = 0x20;
 const PLAYER_COMMAND_LEAVE_BED: i32 = 0;
-/// Most components read from one creative-mode item.
-const MAX_COMPONENTS: i32 = 64;
 const PLAYER_COMMAND_START_SPRINTING: i32 = 1;
 const PLAYER_COMMAND_STOP_SPRINTING: i32 = 2;
 const PLAYER_COMMAND_START_GLIDING: i32 = 6;
@@ -108,32 +108,6 @@ async fn read_loop(
     }
 }
 
-/// A stack from a creative client, kept only as far as every client can read it back:
-/// an unknown item, potion, trim or enchantment ID would disconnect whoever is sent it.
-fn valid_creative_stack(mut stack: Stack) -> Stack {
-    if levitas_registry::ItemInfo::get(stack.item).is_none() {
-        return Stack::EMPTY;
-    }
-    stack.count = stack.count.clamp(1, 99);
-    if stack
-        .potion
-        .is_some_and(|p| crate::potions::name(p).is_none())
-    {
-        stack.potion = None;
-    }
-    let in_registry = |name: &str, id: u16| {
-        levitas_registry::SyncedRegistry::get(name)
-            .is_some_and(|r| usize::from(id) < r.entries.len())
-    };
-    if stack.trim.is_some_and(|t| {
-        !in_registry("minecraft:trim_material", t.material)
-            || !in_registry("minecraft:trim_pattern", t.pattern)
-    }) {
-        stack.trim = None;
-    }
-    stack
-}
-
 /// Turns a serverbound play packet into a world event. Packets the server does not act
 /// on yet (teleport confirmations, keep-alive replies, settings, ...) give `None`.
 fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
@@ -203,60 +177,9 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
         }
         serverbound::SET_CREATIVE_MODE_SLOT => {
             let slot = r.i16()?;
-            let count = r.varint()?;
-            let mut stack = Stack::EMPTY;
-            if count > 0 {
-                stack = Stack::new(r.varint()?, count);
-                // Each component comes with its length, so ones Levitas does not track
-                // yet can be skipped.
-                let added = r.varint()?;
-                let _removed = r.varint()?;
-                let mut in_bucket = levitas_nbt::Compound::new();
-                for _ in 0..added.clamp(0, MAX_COMPONENTS) {
-                    let kind = r.varint()?;
-                    let length = usize::try_from(r.varint()?)
-                        .map_err(|_| invalid("negative component length".to_owned()))?;
-                    let data = r.bytes(length)?;
-                    if kind == levitas_registry::component::DAMAGE {
-                        stack.damage = Reader::new(data).varint()?.max(0);
-                    } else if kind == levitas_registry::component::CUSTOM_NAME {
-                        if let Ok(tag) = levitas_nbt::from_network(data) {
-                            let name = crate::names::clean(&crate::names::plain_text(&tag));
-                            stack.name = crate::names::intern(&name);
-                        }
-                    } else if kind == levitas_registry::component::POTION_CONTENTS {
-                        let mut c = Reader::new(data);
-                        if c.bool()? {
-                            stack.potion = u8::try_from(c.varint()?).ok();
-                        }
-                    } else if kind == levitas_registry::component::TRIM {
-                        let mut t = Reader::new(data);
-                        let (material, pattern) = (t.varint()?, t.varint()?);
-                        // Only trims that name registry entries are kept.
-                        if material > 0 && pattern > 0 {
-                            stack.trim = Some(crate::inventory::Trim {
-                                material: (material - 1) as u16,
-                                pattern: (pattern - 1) as u16,
-                            });
-                        }
-                    } else if kind == levitas_registry::component::DYED_COLOR {
-                        stack.color = Some(Reader::new(data).i32()? & 0xFF_FFFF);
-                    } else if kind == levitas_registry::component::REPAIR_COST {
-                        stack.repair_cost = Reader::new(data).varint()?.max(0);
-                    } else if kind == levitas_registry::component::ENCHANTMENTS
-                        || kind == levitas_registry::component::STORED_ENCHANTMENTS
-                    {
-                        stack.enchants =
-                            crate::enchanting::Enchantments::read(&mut Reader::new(data))?;
-                    } else {
-                        // What a bucket keeps of its mob; anything else is skipped.
-                        crate::buckets::read(kind, data, &mut in_bucket);
-                    }
-                }
-                stack.bucket = crate::buckets::intern(in_bucket);
-                stack = valid_creative_stack(stack);
-            }
-            Event::CreativeSlot { id, slot, stack }
+            // Turned into a stack by the world, once it knows the player may do this.
+            let item = crate::components::read_untrusted(&mut r)?.map(Box::new);
+            Event::CreativeSlot { id, slot, item }
         }
         serverbound::CONTAINER_CLICK => {
             let window = r.varint()?;
@@ -449,21 +372,27 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
 }
 
 /// Reads a hashed item stack (sent by container clicks since 1.21.5): the item and count,
-/// plus hashes of its components, which are skipped.
-fn hashed_stack(r: &mut Reader<'_>) -> io::Result<Stack> {
+/// plus its components' types and hashes. How the hashes are made is not documented, so
+/// only the types are compared with what the server has.
+fn hashed_stack(r: &mut Reader<'_>) -> io::Result<Claim> {
     if !r.bool()? {
-        return Ok(Stack::EMPTY);
+        return Ok(Claim::default());
     }
-    let item = r.varint()?;
-    let count = r.varint()?;
-    for _ in 0..r.varint()? {
-        let _component = r.varint()?;
-        let _hash = r.i32()?;
+    let (item, count) = (r.varint()?, r.varint()?);
+    let mut claim = Claim::from(Stack::new(item, count));
+    for removed in [false, true] {
+        let n = r.varint()?;
+        if !(0..=MAX_COMPONENTS).contains(&n) {
+            return Err(invalid(format!("an item with {n} components")));
+        }
+        for _ in 0..n {
+            claim.add(r.varint()?, removed);
+            if !removed {
+                let _hash = r.i32()?;
+            }
+        }
     }
-    for _ in 0..r.varint()? {
-        let _component = r.varint()?;
-    }
-    Ok(Stack::new(item, count))
+    Ok(claim)
 }
 
 #[cfg(test)]
@@ -472,17 +401,50 @@ mod creative_tests {
 
     #[test]
     fn creative_stacks_keep_only_ids_clients_know() {
-        assert!(valid_creative_stack(Stack::new(1_000_000, 1)).is_empty());
+        use levitas_registry::component;
+        let read = |item: i32, count: i32, components: &[(i32, Vec<u8>)]| {
+            let mut frame = Writer::raw()
+                .varint(count)
+                .varint(item)
+                .varint(components.len() as i32)
+                .varint(0);
+            for (kind, data) in components {
+                frame = frame.varint(*kind).varint(data.len() as i32).bytes(data);
+            }
+            let bytes = frame.into_bytes();
+            crate::components::read_untrusted(&mut Reader::new(&bytes))
+                .unwrap()
+                .map(|c| Stack::from_nbt(&c))
+        };
+        assert!(read(1_000_000, 1, &[]).is_none());
         let stone = levitas_registry::ItemInfo::id_of("minecraft:stone").unwrap();
-        let mut s = Stack::new(stone, 500);
-        s.potion = Some(250);
-        s.trim = Some(crate::inventory::Trim {
-            material: 60_000,
-            pattern: 0,
-        });
-        let s = valid_creative_stack(s);
+        let potion = Writer::raw()
+            .bool(true)
+            .varint(250)
+            .bool(false)
+            .varint(0)
+            .bool(false);
+        let s = read(
+            stone,
+            500,
+            &[
+                (component::POTION_CONTENTS, potion.into_bytes()),
+                (
+                    component::TRIM,
+                    Writer::raw().varint(60_000).varint(1).into_bytes(),
+                ),
+                (9999, vec![1, 2, 3]),
+                (component::RARITY, vec![2]),
+                (component::LORE, vec![1, 8, 0, 2, b'h', b'i']),
+            ],
+        )
+        .unwrap();
         assert_eq!((s.item, s.count), (stone, 99));
         assert!(s.potion.is_none() && s.trim.is_none());
+        let c = s.components();
+        assert_eq!(c.str("minecraft:rarity"), Some("rare"));
+        assert_eq!(c.list("minecraft:lore").unwrap()[0].as_str(), Some("hi"));
+        assert_eq!(c.len(), 2);
         let frame = Writer::packet(0)
             .varint(2)
             .varint(9999)
@@ -522,9 +484,13 @@ mod tests {
             .varint(3)
             .into_frame();
         // The frame's length comes first (one byte for one this short).
-        let Some(Event::CreativeSlot { stack, .. }) = decode(1, &frame[1..]).unwrap() else {
+        let Some(Event::CreativeSlot {
+            item: Some(item), ..
+        }) = decode(1, &frame[1..]).unwrap()
+        else {
             panic!("a creative slot");
         };
+        let stack = Stack::from_nbt(&item);
         let kept = crate::buckets::get(stack.bucket);
         assert_eq!(kept.str(crate::buckets::AXOLOTL_VARIANT), Some("cyan"));
         let data = kept.compound(crate::buckets::ENTITY_DATA).unwrap();

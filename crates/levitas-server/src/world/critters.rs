@@ -233,7 +233,7 @@ impl World {
     /// The mob a filled bucket held comes out where its water was poured, as the bucket
     /// kept it.
     pub(super) fn release_from_bucket(&mut self, bucket: Stack, pos: BlockPos) {
-        let Some(kind) = ItemInfo::get(bucket.item).and_then(|i| match i.name {
+        let Some(kind) = bucket.info().and_then(|i| match i.name {
             "minecraft:sulfur_cube_bucket" => Some(MobKind::SulfurCube),
             name => mob_in_bucket(name),
         }) else {

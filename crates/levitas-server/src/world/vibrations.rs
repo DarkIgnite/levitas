@@ -1142,7 +1142,8 @@ pub(super) fn using_block(
 ) {
     let before = (w.loaded_block(pos), w.vibrations.raised);
     let bone_meal = w.players.get(&player).is_some_and(|p| {
-        ItemInfo::get(p.inventory.slots[p.hand_slot(hand)].item)
+        p.inventory.slots[p.hand_slot(hand)]
+            .info()
             .is_some_and(|i| i.name == "minecraft:bone_meal")
     });
     act(w);

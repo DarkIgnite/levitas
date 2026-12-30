@@ -605,7 +605,7 @@ impl World {
         if !is_hive(state) || honey(state) < MAX_HONEY {
             return false;
         }
-        match ItemInfo::get(stack.item).map_or("", |i| i.name) {
+        match stack.info().map_or("", |i| i.name) {
             "minecraft:shears" => {
                 if let Some(comb) = ItemInfo::id_of("minecraft:honeycomb") {
                     let at = [
@@ -664,7 +664,7 @@ impl World {
                 continue;
             }
             s.damage += 1;
-            if s.damage >= ItemInfo::get(s.item).map_or(0, |i| i.max_damage) {
+            if s.damage >= s.info().map_or(0, |i| i.max_damage) {
                 s = Stack::EMPTY;
             }
         }
@@ -715,7 +715,7 @@ impl World {
         let Some(p) = self.players.get(&id) else {
             return false;
         };
-        let held = ItemInfo::get(p.inventory.slots[slot].item).map_or("", |i| i.name);
+        let held = p.inventory.slots[slot].info().map_or("", |i| i.name);
         let survival = p.survival();
         match held {
             "minecraft:shears" => {

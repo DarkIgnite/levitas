@@ -230,7 +230,7 @@ pub(super) fn set_always_dropping(mob: &mut Mob, slot: usize, stack: Stack) {
 /// Whether the mob holds the item called `name` in `slot`.
 pub(super) fn holds(mob: &Mob, slot: usize, name: &str) -> bool {
     let stack = get(mob, slot);
-    !stack.is_empty() && ItemInfo::get(stack.item).is_some_and(|i| i.name == name)
+    !stack.is_empty() && stack.info().is_some_and(|i| i.name == name)
 }
 
 /// Whether something sits on its head.
@@ -389,7 +389,9 @@ pub(super) fn attack_bonus(mob: &Mob) -> f32 {
     if held.is_empty() {
         return 0.0;
     }
-    let weapon = ItemInfo::get(held.item).map_or(0.0, |i| (i.attack_damage - 1.0).max(0.0));
+    let weapon = held
+        .info()
+        .map_or(0.0, |i| (i.attack_damage - 1.0).max(0.0));
     let sharpness = held.enchants.level_of("minecraft:sharpness");
     let sharp = if sharpness > 0 {
         0.5 * sharpness as f32 + 0.5
@@ -412,7 +414,7 @@ pub(super) fn armor(mob: &Mob) -> (f32, f32) {
     };
     ARMOR_SLOTS
         .iter()
-        .filter_map(|&s| ItemInfo::get(g.slots[s].item).filter(|_| !g.slots[s].is_empty()))
+        .filter_map(|&s| g.slots[s].info().filter(|_| !g.slots[s].is_empty()))
         .fold((natural, 0.0), |(a, t), i| (a + i.armor, t + i.toughness))
 }
 
@@ -435,7 +437,7 @@ pub(super) fn helmet_shields(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     if helmet.is_empty() {
         return false;
     }
-    let max = ItemInfo::get(helmet.item).map_or(0, |i| i.max_damage);
+    let max = helmet.info().map_or(0, |i| i.max_damage);
     if max > 0 && w.rng.below(2) == 0 {
         helmet.damage += 1;
         if helmet.damage >= max {
@@ -528,7 +530,8 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     g.can_pick_up_loot = nbt.int("CanPickUpLoot").unwrap_or(0) != 0;
     // A piglin's weapon says how it fights.
     if mob.kind == MobKind::Piglin {
-        let crossbow = ItemInfo::get(g.slots[MAIN_HAND].item)
+        let crossbow = g.slots[MAIN_HAND]
+            .info()
             .is_some_and(|i| i.name == "minecraft:crossbow" && !g.slots[MAIN_HAND].is_empty());
         mob.variant = if crossbow {
             super::piglins::CROSSBOW
@@ -579,7 +582,7 @@ pub(super) fn killed(w: &mut World, mob: &mut Mob, by_player: bool, looting: u32
             continue;
         }
         if chance <= 1.0 {
-            let max = ItemInfo::get(stack.item).map_or(0, |i| i.max_damage);
+            let max = stack.info().map_or(0, |i| i.max_damage);
             if max > 0 {
                 stack.damage = worn_damage(&mut w.rng, max);
             }
@@ -622,7 +625,7 @@ pub(super) fn dress(w: &mut World, id: i32, mob: &mut Mob, slot: usize, stack: S
 
 /// The slot a picked-up item goes to.
 fn slot_for(stack: Stack) -> usize {
-    let Some(info) = ItemInfo::get(stack.item) else {
+    let Some(info) = stack.info() else {
         return MAIN_HAND;
     };
     if info.name == "minecraft:shield" {
@@ -640,7 +643,7 @@ fn slot_for(stack: Stack) -> usize {
 
 /// Whether the item is a weapon or armour (what the skeletons care for).
 fn is_gear(stack: Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| {
+    stack.info().is_some_and(|i| {
         i.armor > 0.0
             || i.attack_damage > 1.0
             || levitas_registry::item_has_tag(i.name, "minecraft:spears")
@@ -662,7 +665,9 @@ fn preferred(kind: MobKind, stack: Stack) -> bool {
         k if k.family() == MobKind::Skeleton => "minecraft:skeleton_preferred_weapons",
         _ => return false,
     };
-    ItemInfo::get(stack.item).is_some_and(|i| levitas_registry::item_has_tag(i.name, tag))
+    stack
+        .info()
+        .is_some_and(|i| levitas_registry::item_has_tag(i.name, tag))
 }
 
 /// Whether `new` is better than `old` in `slot`, by the wiki's order.
@@ -673,7 +678,7 @@ fn better(kind: MobKind, slot: usize, new: Stack, old: Stack) -> bool {
     if old.enchants.level_of("minecraft:binding_curse") > 0 {
         return false;
     }
-    let (Some(n), Some(o)) = (ItemInfo::get(new.item), ItemInfo::get(old.item)) else {
+    let (Some(n), Some(o)) = (new.info(), old.info()) else {
         return false;
     };
     let enchants = |s: Stack| s.enchants.iter().count();
@@ -710,7 +715,8 @@ fn better(kind: MobKind, slot: usize, new: Stack, old: Stack) -> bool {
 }
 
 fn golden(stack: Stack) -> bool {
-    ItemInfo::get(stack.item)
+    stack
+        .info()
         .is_some_and(|i| !stack.is_empty() && i.name.starts_with("minecraft:golden_"))
 }
 
@@ -733,7 +739,7 @@ fn piglin_wants(mob: &Mob, stack: Stack, name: &str) -> Option<usize> {
 /// Where a piglin puts the gold it has just inspected: armour over anything not gold or
 /// worse, a sword or spear in place of a crossbow or a weapon that is not gold.
 pub(super) fn piglin_puts_on(mob: &Mob, stack: Stack) -> Option<usize> {
-    let name = ItemInfo::get(stack.item)?.name;
+    let name = stack.info()?.name;
     let slot = slot_for(stack);
     let old = get(mob, slot);
     if !golden(stack) || old.enchants.level_of("minecraft:binding_curse") > 0 {
@@ -750,7 +756,7 @@ pub(super) fn piglin_puts_on(mob: &Mob, stack: Stack) -> Option<usize> {
 
 /// Where the dropped `stack` would go on the mob, if it wants it.
 fn wants(mob: &Mob, stack: Stack) -> Option<usize> {
-    let name = ItemInfo::get(stack.item)?.name;
+    let name = stack.info()?.name;
     if name == "minecraft:glow_ink_sac" {
         return None;
     }

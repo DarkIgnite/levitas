@@ -361,7 +361,7 @@ impl Recipes {
         }
         if let [a, b] = stacks[..] {
             let banner = |s: &Stack| {
-                ItemInfo::get(s.item)
+                s.info()
                     .is_some_and(|i| crate::banners::banner_color(i.name).is_some())
             };
             // Banner copying: a blank banner takes the layers of one of its colour.
@@ -377,10 +377,10 @@ impl Recipes {
             // Shield decoration: a plain shield takes a banner's colour and layers.
             if self.shield_decoration {
                 for (shield, flag) in [(a, b), (b, a)] {
-                    let is_shield =
-                        ItemInfo::get(shield.item).is_some_and(|i| i.name == "minecraft:shield");
-                    let color =
-                        ItemInfo::get(flag.item).and_then(|i| crate::banners::banner_color(i.name));
+                    let is_shield = shield.info().is_some_and(|i| i.name == "minecraft:shield");
+                    let color = flag
+                        .info()
+                        .and_then(|i| crate::banners::banner_color(i.name));
                     if let (true, Some(color), None) = (is_shield, color, shield.base_color) {
                         return Stack {
                             count: 1,
@@ -507,7 +507,7 @@ impl Recipes {
         match &recipe.outcome {
             Outcome::Becomes(item) => result.item = *item,
             Outcome::Trim(pattern) => {
-                let material = ItemInfo::get(addition.item).and_then(|i| i.trim_material);
+                let material = addition.info().and_then(|i| i.trim_material);
                 let trim = material.and_then(|m| Trim::named(m, pattern));
                 if trim.is_none() || trim == base.trim {
                     return Stack::EMPTY;
@@ -707,7 +707,7 @@ fn ingredient(value: &Value) -> Option<Ingredient> {
 /// Two worn items of the same kind made into one: their uses left added up, plus 5% of
 /// the item's durability, up to new. Only curses stay on it. Empty if they do not combine.
 fn repair(a: Stack, b: Stack) -> Stack {
-    let Some(info) = ItemInfo::get(a.item) else {
+    let Some(info) = a.info() else {
         return Stack::EMPTY;
     };
     let max = info.max_damage;
@@ -870,12 +870,12 @@ fn firework_recipe(stacks: &[Stack]) -> Stack {
         return Stack::EMPTY;
     }
     let skull = |s: &Stack| {
-        ItemInfo::get(s.item)
+        s.info()
             .is_some_and(|i| i.name.ends_with("_skull") || i.name.ends_with("_head"))
     };
     let shapes: Vec<u8> = stacks
         .iter()
-        .filter_map(|s| match ItemInfo::get(s.item).map_or("", |i| i.name) {
+        .filter_map(|s| match s.info().map_or("", |i| i.name) {
             "minecraft:fire_charge" => Some(1),
             "minecraft:gold_nugget" => Some(2),
             "minecraft:feather" => Some(4),

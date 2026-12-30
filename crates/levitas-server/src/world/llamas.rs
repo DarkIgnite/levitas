@@ -109,7 +109,7 @@ pub fn carpet_item(mob: &Mob) -> Stack {
 #[cfg(test)]
 pub fn carpet(mob: &Mob) -> Option<&'static str> {
     let stack = peek(mob)?.carpet?;
-    ItemInfo::get(stack.item).map(|i| i.name)
+    stack.info().map(|i| i.name)
 }
 
 /// Puts a carpet on llama `id` (or with an empty stack takes it off), returning the packet its viewers
@@ -382,7 +382,7 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     }
     .and_then(Tag::as_compound)
     .map(Stack::from_nbt)
-    .filter(|s| ItemInfo::get(s.item).is_some_and(|i| is_carpet(i.name)));
+    .filter(|s| s.info().is_some_and(|i| is_carpet(i.name)));
     if let Some(c) = body {
         state(mob).carpet = Some(c.with_count(1));
     }

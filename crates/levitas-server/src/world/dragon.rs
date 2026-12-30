@@ -938,7 +938,7 @@ impl World {
         }
         let slot = p.hand_slot(0);
         let stack = p.inventory.slots[slot];
-        let item = ItemInfo::get(stack.item);
+        let item = stack.info();
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
         let cooldown = p.attack_ticks(speed);
         let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);

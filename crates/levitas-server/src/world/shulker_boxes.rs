@@ -19,7 +19,7 @@ pub struct Broken {
     pos: BlockPos,
     kind: i32,
     name: Option<&'static str>,
-    contents: Option<u32>,
+    contents: Option<crate::item_extras::Extra>,
 }
 
 /// The stacks in a shulker box item, with their slots.
@@ -40,7 +40,7 @@ fn contents(stack: &Stack) -> Vec<(usize, Stack)> {
 }
 
 /// The component handle that holds `items`, or `None` when they are all empty.
-fn pack(items: &[Stack]) -> Option<u32> {
+fn pack(items: &[Stack]) -> Option<crate::item_extras::Extra> {
     let list: Vec<Tag> = items
         .iter()
         .enumerate()
@@ -95,7 +95,8 @@ impl World {
     pub(super) fn keep_contents(&mut self, pos: BlockPos, stack: &mut Stack) {
         let fits = self.broken.as_ref().is_some_and(|b| {
             b.pos == pos
-                && ItemInfo::get(stack.item)
+                && stack
+                    .info()
                     .and_then(|i| BlockEntity::for_block(i.block))
                     .is_some_and(|e| e.type_id() == b.kind)
         });
@@ -109,7 +110,8 @@ impl World {
 
     /// A box in item form was destroyed at `at`: what was in it falls out.
     pub(super) fn spill_box(&mut self, stack: &Stack, at: [f64; 3]) {
-        if ItemInfo::get(stack.item)
+        if stack
+            .info()
             .is_none_or(|i| !levitas_registry::item_has_tag(i.name, "minecraft:shulker_boxes"))
         {
             return;
@@ -148,7 +150,7 @@ impl World {
 
     /// A dispenser places a box in the block at `pos`, opening towards `up`.
     pub(super) fn place_shulker_box(&mut self, pos: BlockPos, up: Dir, stack: Stack) -> bool {
-        let Some(info) = ItemInfo::get(stack.item).filter(|i| i.block != block::AIR) else {
+        let Some(info) = stack.info().filter(|i| i.block != block::AIR) else {
             return false;
         };
         let state = with(info.block, "facing", up.name());

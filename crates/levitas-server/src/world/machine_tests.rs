@@ -59,7 +59,8 @@ fn fire(w: &mut World, stack: Stack) -> Stack {
 }
 
 fn named(stack: Stack) -> &'static str {
-    ItemInfo::get(stack.item)
+    stack
+        .info()
         .filter(|_| !stack.is_empty())
         .map_or("", |i| i.name.trim_start_matches("minecraft:"))
 }

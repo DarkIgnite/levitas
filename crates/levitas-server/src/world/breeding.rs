@@ -111,7 +111,7 @@ impl World {
         let held = self
             .players
             .get(&player)
-            .and_then(|p| ItemInfo::get(p.inventory.slots[slot].item))
+            .and_then(|p| p.inventory.slots[slot].info())
             .map_or("", |i| i.name);
         if eaten && held.ends_with("_bucket") {
             // A tropical fish bucket leaves its water bucket.
@@ -283,7 +283,8 @@ impl World {
             .filter(|p| p.alive)
             .filter(|p| {
                 [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
-                    ItemInfo::get(p.inventory.slots[slot].item)
+                    p.inventory.slots[slot]
+                        .info()
                         .is_some_and(|i| is_food(mob.kind, i.name))
                 })
             })

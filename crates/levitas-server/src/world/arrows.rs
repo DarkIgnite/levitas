@@ -531,7 +531,7 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[p.hand_slot(hand)];
-        if ItemInfo::get(held.item).map(|i| i.name) != Some("minecraft:bow") {
+        if held.info().map(|i| i.name) != Some("minecraft:bow") {
             return false;
         }
         let has_arrows = !p.survival() || find_arrows(p).is_some();
@@ -568,7 +568,8 @@ impl World {
         let bow = p.inventory.slots[bow_slot].enchants;
         let ammo = arrow_slot.map_or(Stack::EMPTY, |slot| p.inventory.slots[slot]);
         let potion = ammo.potion.filter(|_| {
-            ItemInfo::get(ammo.item).is_some_and(|i| i.name == "minecraft:tipped_arrow")
+            ammo.info()
+                .is_some_and(|i| i.name == "minecraft:tipped_arrow")
         });
         // Infinity spares plain arrows only; tipped ones are used up.
         let spectral = ammo.is_named("minecraft:spectral_arrow");

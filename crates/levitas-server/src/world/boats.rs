@@ -270,7 +270,7 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
-        let Some(kind) = ItemInfo::get(stack.item).and_then(|i| boat_kind(i.name)) else {
+        let Some(kind) = stack.info().and_then(|i| boat_kind(i.name)) else {
             return false;
         };
         let (eye, look, reach) = p.eye_ray();
@@ -447,8 +447,9 @@ impl World {
             return true;
         };
         let creative = !p.survival();
-        let strength =
-            ItemInfo::get(p.inventory.slots[p.hand_slot(0)].item).map_or(1.0, |i| i.attack_damage);
+        let strength = p.inventory.slots[p.hand_slot(0)]
+            .info()
+            .map_or(1.0, |i| i.attack_damage);
         let boat = self.boats.get_mut(&target).expect("checked above");
         boat.hurt_direction = -boat.hurt_direction;
         boat.damage += strength * 10.0;

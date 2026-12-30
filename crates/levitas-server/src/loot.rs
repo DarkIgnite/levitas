@@ -260,7 +260,7 @@ impl LootTables {
     fn apply_to(&self, function: &Value, stack: &mut Stack, ctx: &mut LootContext) {
         match function["function"].as_str().unwrap_or_default() {
             "minecraft:set_damage" => {
-                if let Some(info) = ItemInfo::get(stack.item).filter(|i| i.max_damage > 0) {
+                if let Some(info) = stack.info().filter(|i| i.max_damage > 0) {
                     // The share of durability left.
                     let left = number(&function["damage"], ctx.rng).clamp(0.0, 1.0);
                     stack.damage = ((1.0 - left) * f64::from(info.max_damage)).round() as i32;
@@ -329,7 +329,7 @@ impl LootTables {
 
     /// Enchants a stack; a book becomes an enchanted book holding the enchantment.
     fn enchant(&self, stack: &mut Stack, id: i32, level: u32) {
-        if ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:book") {
+        if stack.info().is_some_and(|i| i.name == "minecraft:book") {
             if let Some(&book) = self.item_ids.get("minecraft:enchanted_book") {
                 stack.item = book;
             }
@@ -350,7 +350,7 @@ fn spread(stacks: Vec<Stack>, slots: &mut [Stack], rng: &mut Rng) {
     shuffle(&mut free, rng);
     let mut piles = Vec::new();
     for mut stack in stacks {
-        let max = ItemInfo::get(stack.item).map_or(64, |i| i32::from(i.max_stack.max(1)));
+        let max = stack.info().map_or(64, |i| i32::from(i.max_stack.max(1)));
         while stack.count > max {
             piles.push(Stack {
                 count: max,

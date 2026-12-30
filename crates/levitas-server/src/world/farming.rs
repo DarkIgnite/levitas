@@ -433,7 +433,7 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[slot];
-        let held_name = ItemInfo::get(held.item).map_or("", |i| i.name);
+        let held_name = held.info().map_or("", |i| i.name);
         match blocks::name(state) {
             "minecraft:sweet_berry_bush"
                 if age(state) >= 2 && held_name != "minecraft:bone_meal" =>
@@ -469,7 +469,7 @@ impl World {
         };
         let held = p.inventory.slots[slot];
         let survival = p.survival();
-        let chance = ItemInfo::get(held.item).map_or(0, |i| i.compost);
+        let chance = held.info().map_or(0, |i| i.compost);
         if held.is_empty() || chance == 0 || level >= COMPOSTER_FULL {
             return false;
         }

@@ -140,7 +140,7 @@ fn held(mob: &Mob) -> Option<Kinetic> {
     if stack.is_empty() {
         return None;
     }
-    ItemInfo::get(stack.item)?.kinetic
+    stack.info()?.kinetic
 }
 
 /// Whether the mob has its spear lowered.

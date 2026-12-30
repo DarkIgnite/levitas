@@ -196,7 +196,10 @@ impl World {
             return false;
         };
         let stack = p.inventory.slots[slot];
-        if ItemInfo::get(stack.item).is_none_or(|i| i.name != "minecraft:end_crystal") {
+        if stack
+            .info()
+            .is_none_or(|i| i.name != "minecraft:end_crystal")
+        {
             return false;
         }
         let survival = p.survival();

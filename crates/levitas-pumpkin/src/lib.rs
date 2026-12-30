@@ -28,6 +28,7 @@ use pumpkin_world::generation::generator::structure_finder::{
 use pumpkin_world::generation::generator::WorldGenerator;
 use pumpkin_world::generation::get_world_gen;
 use pumpkin_world::generation::proto_chunk::ProtoChunk;
+use pumpkin_world::generation::structure::placement::should_generate_structure;
 use pumpkin_world::world::{BlockAccessor, WorldPortalExt};
 
 /// Chunks per side of the square areas generated together.
@@ -121,6 +122,61 @@ impl PumpkinTerrain {
         let origin = pumpkin_util::math::position::BlockPos::new(x, 64, z);
         let (pos, _) = find_nearest_structure_start(origin, set, &[key], radius, &self.generator)?;
         Some([pos.0.x, pos.0.y, pos.0.z])
+    }
+
+    /// The pieces of every `structure` that starts within 8 chunks of chunk (`x`, `z`),
+    /// which is as far as one may reach: for each piece its lowest and highest block.
+    /// `None` while the strongholds are still being worked out.
+    pub fn structure_pieces(&self, structure: &str, x: i32, z: i32) -> Option<Vec<[[i32; 3]; 2]>> {
+        const REACH: i32 = 8;
+        let mut pieces = Vec::new();
+        let name = structure.strip_prefix("minecraft:").unwrap_or(structure);
+        let WorldGenerator::Noise(noise) = &*self.generator else {
+            return Some(pieces);
+        };
+        let Some(key) = StructureKeys::from_name(name) else {
+            return Some(pieces);
+        };
+        let Some(set) = StructureSet::ALL
+            .iter()
+            .find(|set| set.structures.iter().any(|entry| entry.structure == key))
+        else {
+            return Some(pieces);
+        };
+        if name == "stronghold" {
+            self.stronghold_near(x * 16, z * 16).ok()?;
+        }
+        let cache = &noise.global_structure_cache;
+        for cx in x - REACH..=x + REACH {
+            for cz in z - REACH..=z + REACH {
+                let calculator = &noise.structure_calculator;
+                if !should_generate_structure(&set.placement, calculator, cx, cz, cache) {
+                    continue;
+                }
+                // Working out where a chunk's structures start leaves them in the cache.
+                let proto = ProtoChunk::new(cx, cz, &self.generator);
+                let mut grid = Grid {
+                    x0: cx,
+                    z0: cz,
+                    size: 1,
+                    chunks: vec![Some(PumpkinChunk::Proto(Box::new(proto)))],
+                };
+                self.advance(&mut grid, cx, cz, StagedChunkEnum::Biomes, 0);
+                self.advance(&mut grid, cx, cz, StagedChunkEnum::StructureStart, 0);
+                // Of a set of several (a fortress or a bastion) only the one that was
+                // settled on is there.
+                let start = cache.get_or_compute_structure_start(key, cx, cz, || None);
+                let Some(start) = start else {
+                    continue;
+                };
+                let collector = start.collector.lock().unwrap_or_else(|e| e.into_inner());
+                pieces.extend(collector.pieces.iter().map(|piece| {
+                    let b = piece.bounding_box();
+                    [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]]
+                }));
+            }
+        }
+        Some(pieces)
     }
 
     fn of(seed: i64, dimension: Dimension, span: Span) -> Self {
@@ -774,5 +830,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn structures_have_pieces_around_their_start() {
+        let t = PumpkinTerrain::new(4);
+        let at = t
+            .structure_near("minecraft:trial_chambers", 0, 0, 3)
+            .unwrap();
+        let pieces = t
+            .structure_pieces("minecraft:trial_chambers", at[0] >> 4, at[2] >> 4)
+            .unwrap();
+        assert!(pieces.len() > 5, "{} pieces", pieces.len());
+        let nether = PumpkinTerrain::nether(4);
+        let found = ["minecraft:fortress", "minecraft:bastion_remnant"]
+            .iter()
+            .filter(|s| {
+                (-32..32).step_by(16).any(|x| {
+                    (-32..32)
+                        .step_by(16)
+                        .any(|z| !nether.structure_pieces(s, x, z).unwrap().is_empty())
+                })
+            })
+            .count();
+        assert_eq!(found, 2, "both nether structures are found");
     }
 }

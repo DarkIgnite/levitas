@@ -1026,8 +1026,8 @@ impl World {
         slot: i16,
         button: u8,
         mode: i32,
-        changed: Vec<(i16, Stack)>,
-        carried: Stack,
+        changed: Vec<(i16, Claim)>,
+        carried: impl Into<Claim>,
     ) {
         let Some(p) = self.players.get(&id) else {
             return;
@@ -1145,17 +1145,15 @@ impl World {
 
         // Compare with what the client says happened. Only the server computes crafting
         // results, so those are sent rather than counted as a disagreement.
-        let mut client = before.clone();
+        let mut client: Vec<Claim> = before.iter().map(|&s| s.into()).collect();
         for (s, stack) in changed {
             if let Some(s) = usize::try_from(s).ok().filter(|&s| s < client.len()) {
-                client[s] = stack;
+                client[s] = stack.into();
             }
         }
-        let same = |a: &Stack, b: &Stack| {
-            (a.is_empty() && b.is_empty()) || (a.item == b.item && a.count == b.count)
-        };
+        let same = |a: &Claim, b: &Stack| *a == Claim::from(*b);
         let result = layout.result_slot();
-        let agrees = same(&carried, &cursor)
+        let agrees = same(&carried.into(), &cursor)
             && (0..slots.len()).all(|i| Some(i) == result || same(&client[i], &slots[i]));
         if !agrees {
             self.resync_window(id, window, view);

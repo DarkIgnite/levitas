@@ -188,7 +188,7 @@ fn attack_speed(p: &Player) -> Vec<Modifier> {
     use levitas_registry::mob_effect::{HASTE, MINING_FATIGUE};
     let mut out = Vec::new();
     let held = p.inventory.held(p.held);
-    let item = ItemInfo::get(held.item).filter(|_| !held.is_empty());
+    let item = held.info().filter(|_| !held.is_empty());
     let own = item.map_or(0.0, |i| {
         f64::from(i.attack_speed) - base_value(attribute::ATTACK_SPEED)
     });
@@ -219,7 +219,7 @@ fn armor(p: &Player) -> (Vec<Modifier>, Vec<Modifier>) {
     let mut out = (Vec::new(), Vec::new());
     for (slot, piece) in pieces {
         let stack = p.inventory.slots[slot];
-        let Some(item) = ItemInfo::get(stack.item).filter(|_| !stack.is_empty()) else {
+        let Some(item) = stack.info().filter(|_| !stack.is_empty()) else {
             continue;
         };
         for (value, list) in [(item.armor, &mut out.0), (item.toughness, &mut out.1)] {

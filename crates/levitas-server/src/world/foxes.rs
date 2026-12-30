@@ -282,7 +282,7 @@ pub(super) fn killed(w: &mut World, mob: &mut Mob) {
 }
 
 fn is_food(stack: Stack) -> bool {
-    !stack.is_empty() && ItemInfo::get(stack.item).is_some_and(|i| i.food.is_some())
+    !stack.is_empty() && stack.info().is_some_and(|i| i.food.is_some())
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -350,7 +350,7 @@ fn chew(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) {
     w.send_to_viewers(mob, mouth_packet(id, Stack::EMPTY));
     w.send_to_viewers(mob, entity_event(id, ENTITY_EVENT_CHEW));
     w.play_sound_at("minecraft:entity.fox.eat", mob.pos, 1.0, 1.0, None);
-    let Some(info) = ItemInfo::get(food.item) else {
+    let Some(info) = food.info() else {
         return;
     };
     let Some(consumable) = info.consumable.as_ref() else {
@@ -692,7 +692,8 @@ fn hunt(w: &mut World, mob: &mut Mob, f: &mut Fox) -> bool {
 
 /// What the weapon in its mouth adds to its bite.
 fn weapon(f: &Fox) -> f32 {
-    ItemInfo::get(f.held.item)
+    f.held
+        .info()
         .filter(|_| !f.held.is_empty())
         .map_or(0.0, |i| (i.attack_damage - 1.0).max(0.0))
 }

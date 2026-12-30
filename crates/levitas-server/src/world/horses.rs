@@ -79,7 +79,7 @@ impl Horse {
 
 /// Whether `stack` is a saddle.
 fn is_saddle(stack: &Stack) -> bool {
-    !stack.is_empty() && ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:saddle")
+    !stack.is_empty() && stack.info().is_some_and(|i| i.name == "minecraft:saddle")
 }
 
 /// Whether `kind` is a horse of some kind.

@@ -22,7 +22,7 @@ pub(super) const OFFHAND_ACTIVE: u8 = 0x02;
 const SHIELD_KNOCKBACK: f64 = 0.5;
 
 fn is_shield(stack: Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:shield")
+    stack.info().is_some_and(|i| i.name == "minecraft:shield")
 }
 
 impl World {
@@ -140,7 +140,7 @@ impl World {
     pub(super) fn attacker(&self, source: i32) -> Option<([f64; 3], bool)> {
         if let Some(p) = self.players.get(&source) {
             let held = p.inventory.slots[p.hand_slot(0)];
-            let axe = ItemInfo::get(held.item).is_some_and(|i| i.name.ends_with("_axe"));
+            let axe = held.info().is_some_and(|i| i.name.ends_with("_axe"));
             return Some((p.pos, axe));
         }
         self.known_mob(source).map(|m| (m.pos, false))

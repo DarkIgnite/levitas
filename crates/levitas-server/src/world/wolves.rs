@@ -884,7 +884,7 @@ impl World {
                 && distance(p.pos, mob.pos) <= BEG_RANGE
                 && (p.pos[1] - mob.pos[1]).abs() <= BEG_RANGE
                 && [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
-                    ItemInfo::get(p.inventory.slots[slot].item).is_some_and(|i| {
+                    p.inventory.slots[slot].info().is_some_and(|i| {
                         i.name == "minecraft:bone" || (tamed && meat_health(i.name).is_some())
                     })
                 })

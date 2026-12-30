@@ -28,7 +28,7 @@ pub struct AnvilResult {
 }
 
 fn name(stack: &Stack) -> &'static str {
-    ItemInfo::get(stack.item).map_or("", |i| i.name)
+    stack.info().map_or("", |i| i.name)
 }
 
 fn is_book(stack: &Stack) -> bool {
@@ -36,12 +36,12 @@ fn is_book(stack: &Stack) -> bool {
 }
 
 fn max_damage(stack: &Stack) -> i32 {
-    ItemInfo::get(stack.item).map_or(0, |i| i.max_damage)
+    stack.info().map_or(0, |i| i.max_damage)
 }
 
 /// Whether `material` repairs `stack` (iron ingots for iron tools, ...).
 fn repairs(stack: &Stack, material: &Stack) -> bool {
-    let Some(spec) = ItemInfo::get(stack.item).and_then(|i| i.repair_with) else {
+    let Some(spec) = stack.info().and_then(|i| i.repair_with) else {
         return false;
     };
     match spec.strip_prefix('#') {

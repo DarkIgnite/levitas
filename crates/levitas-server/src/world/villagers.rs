@@ -1268,7 +1268,8 @@ impl World {
             .collect();
         let at = [f64::from(pos.x), f64::from(pos.y), f64::from(pos.z)];
         for (slot, mut stack) in pending {
-            let treasure = ItemInfo::get(stack.item)
+            let treasure = stack
+                .info()
                 .is_some_and(|i| i.name == "minecraft:buried_treasure_map");
             let drawn = self.draw_explorer_map(&mut stack, at, if treasure { 1 } else { 2 });
             if let Some(entity) = self.block_entities.get_mut(&pos) {

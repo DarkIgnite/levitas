@@ -130,8 +130,7 @@ impl World {
             .into_iter()
             .map(|hand| p.hand_slot(hand))
             .find(|&slot| {
-                ItemInfo::get(p.inventory.slots[slot].item).map(|i| i.name)
-                    == Some("minecraft:fishing_rod")
+                p.inventory.slots[slot].info().map(|i| i.name) == Some("minecraft:fishing_rod")
             })
     }
 
@@ -150,7 +149,7 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let rod = p.inventory.slots[slot];
-        if ItemInfo::get(rod.item).map(|i| i.name) != Some("minecraft:fishing_rod") {
+        if rod.info().map(|i| i.name) != Some("minecraft:fishing_rod") {
             return false;
         }
         if !p.alive {

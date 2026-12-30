@@ -49,7 +49,7 @@ fn holds_items(entity: &BlockEntity) -> bool {
 /// (pointing from the container to where the item comes from).
 fn in_slots(entity: &BlockEntity, from: Dir, stack: &Stack) -> Range<usize> {
     const NONE: Range<usize> = 0..0;
-    let name = ItemInfo::get(stack.item).map_or("", |i| i.name);
+    let name = stack.info().map_or("", |i| i.name);
     match entity {
         // Furnaces take what to cook from above and fuel from the sides and below.
         BlockEntity::Furnace(_) => match from {
@@ -106,7 +106,7 @@ fn may_leave(entity: &BlockEntity, slot: usize, stack: &Stack, to: Dir) -> bool 
             to == Dir::Down
                 && (slot == 2
                     || (slot == 1
-                        && ItemInfo::get(stack.item).is_some_and(|i| {
+                        && stack.info().is_some_and(|i| {
                             matches!(i.name, "minecraft:bucket" | "minecraft:water_bucket")
                         })))
         }

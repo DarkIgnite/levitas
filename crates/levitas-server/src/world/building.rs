@@ -92,7 +92,7 @@ impl World {
             return self.ack(id, sequence);
         }
 
-        let block_state = ItemInfo::get(stack.item).map_or(block::AIR, |i| i.block);
+        let block_state = stack.info().map_or(block::AIR, |i| i.block);
         if !stack.is_empty() && block_state != block::AIR {
             let ctx = PlaceContext {
                 clicked: pos,
