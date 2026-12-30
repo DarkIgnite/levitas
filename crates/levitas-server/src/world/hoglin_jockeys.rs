@@ -250,6 +250,7 @@ mod tests {
         let mut mob = Mob::new(kind, at, &mut w.rng);
         mob.age = if kind == MobKind::Hoglin { -20_000 } else { -1 };
         mob.gear = None;
+        mob.persistent = true; // however far from Alice they stray
         let id = next_entity_id();
         w.mobs.insert(id, mob);
         id
