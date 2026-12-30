@@ -699,16 +699,22 @@ fn a_trap_reaching_into_an_unloaded_chunk_stays_strung() {
 
 #[test]
 fn washed_away_blocks_go_unheard_and_broken_things_are_heard() {
-    let mut w = flat_world();
     let sensor = at(8, 0, 2);
     let spot = at(5, 0, 2);
-    put(&mut w, sensor, "sculk_sensor");
     let torch = state("torch");
+    let mut w = flat_world();
+    put(&mut w, sensor, "sculk_sensor");
     w.set_block(spot, torch);
-    w.wash_away(spot, torch);
+    w.set_block_updating(at(4, 0, 2), block::WATER);
+    for _ in 0..12 {
+        run_quiet(&mut w, 1);
+        w.tick_fluids();
+        assert_eq!(has(&w, sensor, "sculk_sensor_phase"), "inactive");
+    }
+    assert_ne!(w.block(spot), torch, "the water took it");
     assert_eq!(w.items.len(), 1, "it still drops");
-    w.items.clear();
-    assert_eq!(heard_next(&mut w, sensor), None);
+    let mut w = flat_world();
+    put(&mut w, sensor, "sculk_sensor");
     w.set_block(spot, torch);
     w.pop_block(spot, torch);
     w.items.clear();

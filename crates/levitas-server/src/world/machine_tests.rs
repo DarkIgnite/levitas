@@ -967,12 +967,11 @@ fn a_disc_that_ended_stays_silent_after_a_save_and_a_hopper_takes_it() {
     play(&mut w, 71 * 20 + 20);
     assert_eq!(w.container_signal(machine), Some(0));
     let mut w = reload(w);
-    play(&mut w, 20);
-    assert_eq!(
-        w.container_signal(machine),
-        Some(0),
-        "it does not start over"
-    );
+    for _ in 0..30 {
+        play(&mut w, 1);
+        let signal = w.container_signal(machine);
+        assert_eq!(signal, Some(0), "it does not start over");
+    }
     put(&mut w, at(8, 0, 8), "hopper");
     run(&mut w, 20);
     assert_eq!(total(&w, at(8, 0, 8), "music_disc_11"), 1);
