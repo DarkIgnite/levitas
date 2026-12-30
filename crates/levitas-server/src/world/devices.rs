@@ -6,8 +6,9 @@
 //! detectors give power by how much sky light reaches them and how high the sun is, or
 //! the opposite when inverted; they check once a second.
 
-use levitas_registry::{block_entity_type, STATE_BLOCK};
+use levitas_registry::STATE_BLOCK;
 
+use super::vibrations::{Cause, Event};
 use super::*;
 use crate::blocks::{self, offset, prop, with, with_bool, Dir};
 
@@ -75,6 +76,7 @@ impl World {
         self.block_event(pos, state, 0, 0);
         // Allays near it hear it.
         super::allays::note_played(self, pos);
+        self.block_event_heard(Event::NoteBlockPlay, pos, Cause::NONE);
     }
 
     /// Using a note block raises its note and plays it.
@@ -110,6 +112,7 @@ impl World {
         let state = self.block(pos);
         self.block_event(pos, state, BELL_RING, from.face() as u8);
         self.play_sound("minecraft:block.bell.use", pos, None);
+        self.block_event_heard(Event::BlockChange, pos, Cause::NONE);
         // Villagers within 32 blocks run home for a while.
         let until = self.tick + BELL_ALARM_TICKS;
         self.bell_alarms.retain(|&(p, _)| p != pos);
@@ -187,23 +190,6 @@ impl World {
         true
     }
 
-    /// A projectile striking a bell rings it.
-    pub(super) fn projectile_rings_bell(&mut self, at: [f64; 3], vel: [f64; 3]) {
-        let ahead = [0, 1, 2].map(|i| at[i] + vel[i] * 0.1);
-        let pos = BlockPos::new(
-            ahead[0].floor() as i32,
-            ahead[1].floor() as i32,
-            ahead[2].floor() as i32,
-        );
-        if self
-            .loaded_state(pos)
-            .is_some_and(|s| blocks::name(s) == "minecraft:bell")
-        {
-            let from = Dir::from_yaw((-vel[0]).atan2(vel[2]).to_degrees() as f32).opposite();
-            self.ring_bell(pos, from);
-        }
-    }
-
     /// Whether a bell rang near `pos` lately: villagers there hide at home.
     pub(super) fn bell_alarm_near(&self, pos: [f64; 3]) -> bool {
         let now = self.tick;
@@ -246,9 +232,18 @@ impl World {
         if blocks::name(state) != "minecraft:daylight_detector" {
             return;
         }
-        let sky = self.light_at(pos).map_or(0, |(sky, _)| i32::from(sky));
-        let mut power = sky - self.sky_darken();
-        if prop(state, "inverted") == Some("true") {
+        let inverted = prop(state, "inverted") == Some("true");
+        // The Nether has no light from above; the End is as at noon, but only for the
+        // inverted ones.
+        let mut power = match self.dimension {
+            Dimension::Overworld => {
+                let sky = self.light_at(pos).map_or(0, |(sky, _)| i32::from(sky));
+                sky - self.sky_darken()
+            }
+            Dimension::End if inverted => self.raw_light_at(pos).map_or(15, |(s, _)| i32::from(s)),
+            _ => 0,
+        };
+        if inverted {
             power = 15 - power;
         } else if power > 0 {
             // The sun low in the sky gives less.
@@ -273,13 +268,7 @@ impl World {
         if !self.tick.is_multiple_of(DAYLIGHT_PERIOD) {
             return;
         }
-        let detectors: Vec<BlockPos> = self
-            .block_entities
-            .iter()
-            .filter(|(_, e)| e.type_id() == block_entity_type::DAYLIGHT_DETECTOR)
-            .map(|(&pos, _)| pos)
-            .collect();
-        for pos in detectors {
+        for pos in self.block_index.all(super::block_index::Watch::Detector) {
             self.update_daylight_detector(pos);
         }
     }

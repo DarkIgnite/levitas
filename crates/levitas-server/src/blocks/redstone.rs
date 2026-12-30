@@ -129,6 +129,26 @@ pub fn is_source(state: u16) -> bool {
         || n == "minecraft:detector_rail"
         || block_has_tag(state, "minecraft:lightning_rods")
         || n == "minecraft:lectern"
+        || n == "minecraft:trapped_chest"
+        || is_sensor(state)
+}
+
+/// Blocks that sense something other than redstone and give power for it.
+fn is_sensor(state: u16) -> bool {
+    matches!(
+        name(state),
+        "minecraft:tripwire_hook"
+            | "minecraft:target"
+            | "minecraft:sculk_sensor"
+            | "minecraft:calibrated_sculk_sensor"
+    )
+}
+
+/// The side of a calibrated sculk sensor with the amethyst, which takes a signal and
+/// gives none.
+fn is_input_side(state: u16, to: Dir) -> bool {
+    name(state) == "minecraft:calibrated_sculk_sensor"
+        && super::facing(state).map(Dir::opposite) == Some(to)
 }
 
 /// Whether a block carries power: solid and opaque, with the exceptions the wiki lists
@@ -255,6 +275,13 @@ pub fn weak(state: u16, to: Dir) -> u8 {
     if is_pressure_plate(state) || n == "minecraft:daylight_detector" {
         return plate_power(state);
     }
+    if is_sensor(state) {
+        return if is_input_side(state, to) {
+            0
+        } else {
+            plate_power(state)
+        };
+    }
     if n == "minecraft:detector_rail" {
         return if is_on(state, "powered") {
             MAX_POWER
@@ -306,6 +333,17 @@ pub fn strong(state: u16, to: Dir) -> u8 {
     let n = name(state);
     // A lectern turning a page powers the block under it.
     if n == "minecraft:lectern" {
+        return if to == Dir::Down { weak(state, to) } else { 0 };
+    }
+    // A tripwire hook powers what it hangs on, a sculk sensor what it stands on.
+    if n == "minecraft:tripwire_hook" {
+        return if super::facing(state).map(Dir::opposite) == Some(to) {
+            weak(state, to)
+        } else {
+            0
+        };
+    }
+    if n == "minecraft:sculk_sensor" || n == "minecraft:calibrated_sculk_sensor" {
         return if to == Dir::Down { weak(state, to) } else { 0 };
     }
     // A struck lightning rod powers the block it stands on or hangs from.
@@ -520,6 +558,8 @@ fn answers_power(state: u16) -> bool {
         || block_has_tag(state, "minecraft:fence_gates")
         || n == "minecraft:redstone_lamp"
         || n == "minecraft:tnt"
+        || n.ends_with("copper_bulb")
+        || n.ends_with("_shelf")
         || is_torch(state)
         || is_diode(state)
         || super::piston::is_piston(state)

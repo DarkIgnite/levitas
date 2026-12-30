@@ -386,6 +386,11 @@ impl World {
             self.send_to_viewers(mob, attach_data(id, mob.variant));
             self.send_to_viewers(mob, peek_data(id, 0));
             self.play_sound_at("minecraft:entity.shulker.teleport", mob.pos, 1.0, 1.0, None);
+            self.game_event(
+                super::vibrations::Event::Teleport,
+                mob.pos,
+                super::vibrations::Cause::mob(id),
+            );
             return true;
         }
         false
@@ -493,6 +498,7 @@ impl World {
                     .loaded_block(cell)
                     .is_none_or(|s| !collision_boxes(s).is_empty())
             {
+                self.projectile_landed(b.pos, b.vel, false, b.shooter);
                 self.play_sound_at("minecraft:entity.shulker_bullet.hit", b.pos, 1.0, 1.0, None);
                 self.broadcast(items::remove_entity(id), None);
                 continue;

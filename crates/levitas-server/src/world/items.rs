@@ -4,6 +4,7 @@
 
 use levitas_nbt::{Compound, Tag};
 
+use super::vibrations::{Cause, Event, Who};
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
 
@@ -13,6 +14,9 @@ const PICKUP_DELAY_THROWN: u32 = 40;
 /// Items vanish after five minutes.
 const DESPAWN_AGE: u32 = 6000;
 const GRAVITY: f64 = 0.04;
+/// An item's height, and half its width.
+pub(super) const SIZE: f64 = 0.25;
+pub(super) const HALF: f64 = 0.125;
 /// How hard flowing water pushes an item each tick.
 const WATER_PUSH: f64 = 0.014;
 /// Entity data index of the item stack, and the item stack serializer.
@@ -26,6 +30,8 @@ pub struct ItemEntity {
     on_ground: bool,
     age: u32,
     pickup_delay: u32,
+    /// The player who threw it, to blame for the noise it makes.
+    thrower: Option<i32>,
     /// Players who have it shown: those with its chunk loaded.
     pub(super) viewers: HashSet<i32>,
 }
@@ -100,6 +106,7 @@ impl ItemEntity {
             on_ground: nbt.int("OnGround").unwrap_or(0) != 0,
             age: nbt.int("Age").unwrap_or(0).max(0) as u32,
             pickup_delay: nbt.int("PickupDelay").unwrap_or(0).max(0) as u32,
+            thrower: None,
             viewers: HashSet::new(),
         })
     }
@@ -138,11 +145,6 @@ pub(super) fn remove_entity(id: i32) -> Writer {
         .varint(id)
 }
 
-/// Whether an item rests on (or is blocked by) this block.
-fn solid(state: u16) -> bool {
-    !is_air(state) && !block_has_tag(state, "minecraft:replaceable")
-}
-
 impl World {
     /// Drops an item flying off with `vel`, as a caught fish is thrown to the angler.
     pub(super) fn spawn_item_moving(&mut self, stack: Stack, pos: [f64; 3], vel: [f64; 3]) {
@@ -158,9 +160,9 @@ impl World {
         }
     }
 
-    fn spawn_item(&mut self, stack: Stack, pos: [f64; 3], vel: [f64; 3], pickup_delay: u32) {
+    fn spawn_item(&mut self, stack: Stack, pos: [f64; 3], vel: [f64; 3], pickup_delay: u32) -> i32 {
         if stack.is_empty() {
-            return;
+            return 0;
         }
         let id = next_entity_id();
         let mut item = ItemEntity {
@@ -170,6 +172,7 @@ impl World {
             on_ground: false,
             age: 0,
             pickup_delay,
+            thrower: None,
             viewers: HashSet::new(),
         };
         item.viewers = self.watchers_of(chunk_of(pos));
@@ -183,10 +186,12 @@ impl World {
             }
         }
         self.items.insert(id, item);
+        id
     }
 
     /// Pops an item out of a broken block, like vanilla's block drops.
-    pub(super) fn drop_at_block(&mut self, pos: BlockPos, stack: Stack) {
+    pub(super) fn drop_at_block(&mut self, pos: BlockPos, mut stack: Stack) {
+        self.keep_contents(pos, &mut stack);
         let jitter = |rng: &mut Rng| rng.f64() * 0.5 - 0.25;
         let at = [
             f64::from(pos.x) + 0.5 + jitter(&mut self.rng),
@@ -209,39 +214,6 @@ impl World {
             item.stack = stack;
             self.broadcast(item_data(id, stack), None);
         }
-    }
-
-    pub(super) fn hopper_pickup(&mut self, pos: BlockPos) -> bool {
-        let x = f64::from(pos.x);
-        let z = f64::from(pos.z);
-        let y = f64::from(pos.y);
-        let on_top: Vec<i32> = self
-            .items
-            .iter()
-            .filter(|(_, i)| {
-                (x..x + 1.0).contains(&i.pos[0])
-                    && (z..z + 1.0).contains(&i.pos[2])
-                    && (y + 0.5..y + 2.0).contains(&i.pos[1])
-            })
-            .map(|(&id, _)| id)
-            .collect();
-        let mut took = false;
-        for id in on_top {
-            let stack = self.items[&id].stack;
-            let rest = self.insert_stack(pos, crate::blocks::Dir::Up, stack);
-            if rest == stack {
-                continue;
-            }
-            took = true;
-            if rest.is_empty() {
-                self.items.remove(&id);
-                self.broadcast(remove_entity(id), None);
-            } else {
-                self.items.get_mut(&id).expect("listed").stack = rest;
-                self.broadcast(item_data(id, rest), None);
-            }
-        }
-        took
     }
 
     /// Scatters an item in a random direction, as a dying player's inventory does.
@@ -280,7 +252,10 @@ impl World {
             levitas_registry::custom_stat::DROP,
             1,
         );
-        self.spawn_item(stack, at, vel, PICKUP_DELAY_THROWN);
+        let item = self.spawn_item(stack, at, vel, PICKUP_DELAY_THROWN);
+        if let Some(item) = self.items.get_mut(&item) {
+            item.thrower = Some(id);
+        }
     }
 
     /// Drops one item, or the whole stack, from the selected hotbar slot (the Q key).
@@ -320,6 +295,7 @@ impl World {
                 .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Lava);
             if in_lava {
                 self.play_sound_at("minecraft:entity.generic.burn", item.pos, 0.4, 2.0, None);
+                self.spill_box(&item.stack, item.pos);
             }
             if in_lava || item.age > DESPAWN_AGE || item.pos[1] < f64::from(MIN_Y - 64) {
                 self.broadcast(remove_entity(id), None);
@@ -345,8 +321,8 @@ impl World {
             return;
         }
         if item.on_ground {
-            let below = cell([item.pos[0], item.pos[1] - 0.01, item.pos[2]]);
-            if !solid(self.block(below)) {
+            // Whatever it lay on may be gone.
+            if self.clip_move(item.pos, HALF, SIZE, 1, -0.01) < -0.005 {
                 item.on_ground = false;
             }
         }
@@ -377,29 +353,50 @@ impl World {
         } else if !item.on_ground {
             item.vel[1] -= GRAVITY;
         }
-        for axis in [0, 2] {
-            let mut next = item.pos;
-            next[axis] += item.vel[axis];
-            if solid(self.block(cell(next))) {
-                item.vel[axis] = 0.0;
-            } else {
-                item.pos = next;
-            }
-        }
-        let mut next = item.pos;
-        next[1] += item.vel[1];
-        let landing = cell(next);
-        if item.vel[1] <= 0.0 && solid(self.block(landing)) {
-            item.pos[1] = f64::from(landing.y) + 1.0;
+        // Closed in by a block: out through its top.
+        if self.point_in_block([item.pos[0], item.pos[1] + HALF, item.pos[2]]) {
+            item.pos[1] = item.pos[1].floor() + 1.0;
             item.vel[1] = 0.0;
             item.on_ground = true;
-        } else {
-            item.pos = next;
+            return;
+        }
+        for axis in [0, 2] {
+            let moved = self.clip_move(item.pos, HALF, SIZE, axis, item.vel[axis]);
+            item.pos[axis] += moved;
+            if moved != item.vel[axis] {
+                item.vel[axis] = 0.0;
+            }
+        }
+        let moved = self.clip_move(item.pos, HALF, SIZE, 1, item.vel[1]);
+        item.pos[1] += moved;
+        if moved != item.vel[1] {
+            if item.vel[1] < 0.0 {
+                if !item.on_ground {
+                    self.item_lands(item);
+                }
+                item.on_ground = true;
+            }
+            item.vel[1] = 0.0;
         }
         let friction = if item.on_ground { 0.6 * 0.98 } else { 0.98 };
         item.vel[0] *= friction;
         item.vel[1] *= 0.98;
         item.vel[2] *= friction;
+    }
+
+    /// Sculk sensors hear an item come down, unless it or what it falls on is wool.
+    fn item_lands(&mut self, item: &ItemEntity) {
+        let cell = super::block_index::cell_of;
+        let below = cell([item.pos[0], item.pos[1] - 0.2, item.pos[2]]);
+        let floor = [cell(item.pos), below]
+            .into_iter()
+            .filter_map(|p| self.loaded_block(p))
+            .find(|&s| !is_air(s))
+            .unwrap_or(block::AIR);
+        let cause = Cause::thing_of(item.thrower.map(Who::Player))
+            .with_item(item.stack.item)
+            .with_block(floor);
+        self.game_event(Event::HitGround, item.pos, cause);
     }
 
     /// A mob takes one item off the dropped stack `id`, with the pickup animation.

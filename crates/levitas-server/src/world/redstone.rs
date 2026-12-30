@@ -37,8 +37,6 @@ const BURNOUT_CHANGES: usize = 8;
 const BURNOUT_TICKS: u64 = 60;
 const BURNOUT_REST: u64 = 160;
 const LEVEL_EVENT_TORCH_BURNOUT: i32 = 1502;
-/// How long pressure plates stay down after something leaves them.
-const PLATE_TICKS: u64 = 20;
 /// Observers pulse for two ticks, two ticks after what they watch changes.
 pub(super) const OBSERVER_TICKS: u64 = 2;
 const COMPARATOR_DELAY: u64 = 2;
@@ -78,8 +76,6 @@ pub struct Circuits {
     comparators: HashMap<BlockPos, u8>,
     /// When torches last turned off.
     torches: HashMap<BlockPos, VecDeque<u64>>,
-    /// The frequency each sculk sensor last heard.
-    pub(super) sculk: HashMap<BlockPos, u8>,
 }
 
 /// What of a block's state its power output comes from.
@@ -110,6 +106,14 @@ impl World {
                 MAX_POWER
             } else {
                 0
+            };
+        }
+        // As strong as there are players and copper golems at it; strong below it.
+        if blocks::name(state) == "minecraft:trapped_chest" {
+            return if strong_only && to != Dir::Down {
+                0
+            } else {
+                self.chest_openers(pos)
             };
         }
         if strong_only {
@@ -357,11 +361,6 @@ impl World {
     fn forget_replaced(&mut self, pos: BlockPos, old: u16, new: u16) {
         if is_comparator(old) && !is_comparator(self.state_at(pos)) {
             self.circuits.comparators.remove(&pos);
-        }
-        if !self.circuits.sculk.is_empty()
-            && !blocks::name(self.state_at(pos)).ends_with("sculk_sensor")
-        {
-            self.circuits.sculk.remove(&pos);
         }
         self.piston_part_replaced(pos, old, new);
     }
@@ -638,6 +637,10 @@ impl World {
             } else if !powered && lit {
                 self.schedule(pos, state, LAMP_OFF_DELAY);
             }
+        } else if n.ends_with("copper_bulb") {
+            super::targets::react_bulb(self, pos, state);
+        } else if super::shelves::is_shelf(state) {
+            self.react_shelf(pos, state);
         } else if n == "minecraft:tnt" {
             if self.power_at(pos) > 0 {
                 self.set_block_updating(pos, block::AIR);
@@ -707,6 +710,7 @@ impl World {
     }
 
     fn play_open_sound(&mut self, pos: BlockPos, state: u16, open: bool) {
+        super::vibrations::opened(self, None, pos, open);
         let n = blocks::name(state);
         let kind = if n.contains("iron") {
             "iron"
@@ -842,7 +846,6 @@ impl World {
     pub(super) fn unload_circuits(&mut self, chunk: (i32, i32)) {
         self.circuits.torches.retain(|p, _| p.chunk() != chunk);
         self.circuits.comparators.retain(|p, _| p.chunk() != chunk);
-        self.circuits.sculk.retain(|p, _| p.chunk() != chunk);
     }
 
     /// The comparators of a chunk as vanilla saves them, with their output levels.
@@ -911,11 +914,7 @@ impl World {
         } else if is_torch(state) {
             self.torch_tick(pos, state);
         } else if n.ends_with("_pressure_plate") {
-            if !self.someone_on(pos) {
-                self.set_plate(pos, state, false);
-            } else {
-                self.schedule(pos, state, PLATE_TICKS);
-            }
+            self.plate_tick(pos, state);
         }
     }
 
@@ -936,68 +935,6 @@ impl World {
         self.set_block(pos, on);
         if !input {
             self.schedule_with(pos, on, repeater_delay(on), -2);
-        }
-    }
-
-    /// Whether a player stands on the block at `pos`.
-    fn someone_on(&self, pos: BlockPos) -> bool {
-        self.players.values().any(|p| {
-            p.alive
-                && p.pos[0].floor() as i32 == pos.x
-                && p.pos[2].floor() as i32 == pos.z
-                && (p.pos[1] - f64::from(pos.y)).abs() < 0.5
-        })
-    }
-
-    fn set_plate(&mut self, pos: BlockPos, state: u16, down: bool) {
-        let new = if prop(state, "power").is_some() {
-            with(state, "power", if down { "15" } else { "0" })
-        } else {
-            with_bool(state, "powered", down)
-        };
-        if new == state {
-            return;
-        }
-        self.set_block(pos, new);
-        let wooden =
-            !blocks::name(state).contains("stone") && !blocks::name(state).contains("weighted");
-        let sound = match (wooden, down) {
-            (true, true) => "minecraft:block.wooden_pressure_plate.click_on",
-            (true, false) => "minecraft:block.wooden_pressure_plate.click_off",
-            (false, true) => "minecraft:block.stone_pressure_plate.click_on",
-            (false, false) => "minecraft:block.stone_pressure_plate.click_off",
-        };
-        self.play_sound(sound, pos, None);
-    }
-
-    /// Players press down the pressure plates they stand on.
-    pub(super) fn tick_pressure_plates(&mut self) {
-        let feet: Vec<BlockPos> = self
-            .players
-            .values()
-            .filter(|p| p.alive)
-            .map(|p| {
-                BlockPos::new(
-                    p.pos[0].floor() as i32,
-                    p.pos[1].floor() as i32,
-                    p.pos[2].floor() as i32,
-                )
-            })
-            .collect();
-        for pos in feet {
-            let Some(state) = self.loaded_block(pos) else {
-                continue;
-            };
-            if !blocks::name(state).ends_with("_pressure_plate") {
-                continue;
-            }
-            let down = prop(state, "powered") == Some("true")
-                || prop(state, "power").is_some_and(|p| p != "0");
-            if !down {
-                self.set_plate(pos, state, true);
-                let state = self.state_at(pos);
-                self.schedule(pos, state, PLATE_TICKS);
-            }
         }
     }
 }

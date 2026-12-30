@@ -72,6 +72,7 @@ impl World {
         attached: Option<i32>,
         angled: bool,
     ) {
+        super::vibrations::shot(self, shooter.unwrap_or(0), pos);
         let flight = u32::from(crate::fireworks::get(stack.firework).flight.max(1));
         let life = 10 * flight + self.rng.below(6) + self.rng.below(7);
         let rocket = Rocket {
@@ -177,6 +178,7 @@ impl World {
                 }
                 let next = [0, 1, 2].map(|i| r.pos[i] + r.vel[i]);
                 if (r.angled && self.shoot_knot(next)) || self.point_in_block(next) {
+                    self.projectile_landed(r.pos, r.vel, false, r.shooter.unwrap_or(0));
                     burst = true;
                 } else {
                     r.pos = next;
@@ -222,6 +224,7 @@ impl World {
             None,
         );
         self.broadcast(super::items::remove_entity(id), None);
+        super::vibrations::entity_gone(self, r.pos);
         let stars = crate::fireworks::get(r.stack.firework).explosions.len();
         if stars == 0 {
             return;

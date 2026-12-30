@@ -429,6 +429,7 @@ impl World {
             let state = self.block(door);
             self.set_block_updating(door, with_bool(state, "open", true));
             self.play_sound(&super::building::toggle_sound(state, true), door, None);
+            super::vibrations::opened(self, None, door, true);
             if !mob.ai.opened.contains(&door) {
                 mob.ai.opened.push(door);
             }
@@ -469,6 +470,7 @@ impl World {
             }
             self.set_block_updating(door, with_bool(state, "open", false));
             self.play_sound(&super::building::toggle_sound(state, false), door, None);
+            super::vibrations::opened(self, None, door, false);
             false
         });
         mob.ai.opened = opened;

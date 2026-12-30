@@ -64,17 +64,15 @@ impl World {
                 }
             }
             "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor" => {
-                self.circuits.sculk.get(&pos).copied().unwrap_or(0)
+                self.sensor_signal(pos, state)
             }
             "minecraft:detector_rail" => self.cart_signal(pos, state),
             "minecraft:creaking_heart" => self.heart_signal(pos),
-            "minecraft:chiseled_bookshelf" => self.bookshelf_signal(pos),
             _ if n.ends_with("command_block") => self
                 .kept_block_entity(pos)
                 .and_then(|nbt| nbt.int("SuccessCount"))
                 .unwrap_or(0)
                 .clamp(0, 15) as u8,
-            _ if n.ends_with("_shelf") => self.shelf_signal(pos),
             _ if n.ends_with("candle_cake") => 14,
             _ if n.ends_with("copper_bulb") => {
                 if prop(state, "lit") == Some("true") {
@@ -100,6 +98,7 @@ impl World {
             Some(BlockEntity::Lectern(l)) => return l.signal(),
             Some(BlockEntity::Crafter(c)) => return c.signal(),
             Some(BlockEntity::Jukebox(j)) => return j.signal(),
+            Some(BlockEntity::Shelf(s)) => return s.signal(),
             _ => {}
         }
         let own = self.block_entities.get(&pos);
@@ -153,32 +152,6 @@ impl World {
             })
             .max()
             .unwrap_or(0)
-    }
-
-    /// The slot a book last went into or came out of, counted from one.
-    fn bookshelf_signal(&self, pos: BlockPos) -> u8 {
-        self.kept_block_entity(pos)
-            .and_then(|nbt| nbt.int("last_interacted_slot"))
-            .map_or(0, |slot| (slot + 1).clamp(0, 6) as u8)
-    }
-
-    /// One, two and four for an item in a shelf's first, second and third slot.
-    fn shelf_signal(&self, pos: BlockPos) -> u8 {
-        self.kept_block_entity(pos)
-            .and_then(|nbt| nbt.list("Items"))
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|i| i.as_compound()?.int("Slot"))
-            .filter(|slot| (0..3).contains(slot))
-            .fold(0, |bits, slot| bits | 1 << slot)
-    }
-
-    /// Notes the frequency of the vibration a sculk sensor last picked up (1 to 15, 0
-    /// for none yet), which is what a comparator reads from it.
-    #[allow(dead_code)] // for the sensors themselves, which are not in the game yet
-    pub(super) fn set_sculk_frequency(&mut self, pos: BlockPos, frequency: u8) {
-        self.circuits.sculk.insert(pos, frequency.min(MAX_POWER));
-        self.redstone_dirty.push(pos);
     }
 
     /// An item frame in `pos` facing `facing`, as a comparator reads it: its item's

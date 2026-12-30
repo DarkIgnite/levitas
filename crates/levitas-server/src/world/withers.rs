@@ -893,7 +893,7 @@ fn break_around(w: &mut World, mob: &Mob) {
 
 /// Breaks one block the way the wither does, dropping what it would. Fluids only go
 /// when `fluids` is set (blue skulls). Returns whether something broke.
-fn wither_breaks(w: &mut World, pos: BlockPos, fluids: bool) -> bool {
+pub(super) fn wither_breaks(w: &mut World, pos: BlockPos, fluids: bool) -> bool {
     if !(MIN_Y..=MAX_Y).contains(&pos.y) {
         return false;
     }
@@ -917,6 +917,8 @@ fn wither_breaks(w: &mut World, pos: BlockPos, fluids: bool) -> bool {
     } else {
         block::AIR
     };
+    // Before the drops: a shulker box keeps its items in the one it drops.
+    w.remove_block_entity(pos);
     if !liquid {
         let drops = w.loot.block_drops(&mut LootContext {
             state,
@@ -930,7 +932,6 @@ fn wither_breaks(w: &mut World, pos: BlockPos, fluids: bool) -> bool {
         }
     }
     w.level_event(LEVEL_EVENT_BLOCK_DESTROYED, pos, i32::from(state));
-    w.remove_block_entity(pos);
     w.set_block(pos, after);
     true
 }
@@ -973,6 +974,9 @@ fn tick_skulls(w: &mut World, state: &mut State) {
         }
         if let Some(hit) = skull_flight(w, &mut s) {
             w.broadcast(items::remove_entity(id), None);
+            if matches!(hit, Hit::Block) {
+                w.projectile_landed(s.pos, s.vel, false, s.shooter);
+            }
             skull_hits(w, &s, hit);
             continue;
         }

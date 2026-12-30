@@ -42,6 +42,11 @@ impl World {
         power: f32,
         by: &'static str,
     ) -> Vec<BlockPos> {
+        self.game_event(
+            super::vibrations::Event::Explode,
+            centre,
+            super::vibrations::Cause::NONE,
+        );
         // Mobs' explosions (creepers, fireballs) leave blocks alone without `mobGriefing`.
         let by_mob = !matches!(by, "TNT" | "End Crystal" | "[Intentional Game Design]");
         let destroyed = if by_mob && !crate::rules::bool("mob_griefing") {
@@ -59,7 +64,11 @@ impl World {
                 self.prime_tnt_by_explosion(pos);
                 continue;
             }
-            if self.rng.f64() < 1.0 / f64::from(power) {
+            // First what is in it falls out, or stays with the item of a shulker box,
+            // which always drops.
+            self.remove_block_entity(pos);
+            let boxed = block_has_tag(state, "minecraft:shulker_boxes");
+            if boxed || self.rng.f64() < 1.0 / f64::from(power) {
                 let drops = self.loot.block_drops(&mut LootContext {
                     state,
                     tool: 0,
@@ -71,7 +80,6 @@ impl World {
                     self.drop_at_block(pos, Stack::new(item, count));
                 }
             }
-            self.remove_block_entity(pos);
             self.set_block(pos, block::AIR);
         }
         for &pos in &destroyed {

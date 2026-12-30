@@ -1035,12 +1035,56 @@ fn comparators_read_what_the_wiki_lists() {
     ] {
         assert_eq!(read(&mut w, s), power, "{}", name(s));
     }
-    // A sculk sensor's last frequency, through a solid block.
+}
+
+#[test]
+fn a_sculk_sensor_hears_a_piston_and_a_comparator_tells_how() {
+    let mut w = world();
+    // Read through a solid block.
+    let sensor = at(-1, 0, 0);
+    w.set_block(sensor, state("sculk_sensor"));
+    w.block_entities.insert(
+        sensor,
+        BlockEntity::for_block(state("sculk_sensor")).unwrap(),
+    );
     w.set_block(at(0, 0, 0), gold());
-    w.set_block(at(-1, 0, 0), state("sculk_sensor"));
-    w.set_sculk_frequency(at(-1, 0, 0), 9);
-    run(&mut w, 4);
-    assert_eq!(wire_power(w.block(at(2, 0, 0))), 9);
+    w.set_block(at(1, 0, 0), towards("comparator", Dir::East));
+    w.set_block(at(2, 0, 0), state("redstone_wire"));
+    let (piston, power) = (at(-1, 0, 5), at(-2, 0, 5));
+    w.set_block(piston, facing("piston", Dir::East));
+    run(&mut w, 5);
+    let heard = |w: &mut World| {
+        (0..30)
+            .map(|_| {
+                w.tick();
+                wire_power(w.block(at(2, 0, 0)))
+            })
+            .max()
+    };
+    w.set_block(power, state("redstone_block"));
+    assert_eq!(heard(&mut w), Some(10), "going out");
+    run(&mut w, 60);
+    w.set_block(power, block::AIR);
+    assert_eq!(heard(&mut w), Some(9), "coming back");
+}
+
+#[test]
+fn a_shulker_box_a_piston_breaks_keeps_its_contents() {
+    let mut w = world();
+    let boxed = at(1, 0, 0);
+    w.set_block(at(0, 0, 0), facing("piston", Dir::East));
+    w.set_block(boxed, state("shulker_box"));
+    let mut entity = BlockEntity::for_block(state("shulker_box")).unwrap();
+    let BlockEntity::Chest(c) = &mut entity else {
+        panic!("a box holds items");
+    };
+    c.items[4] = stack("gold_ingot", 5);
+    w.block_entities.insert(boxed, entity);
+    w.set_block(at(0, 1, 0), state("redstone_block"));
+    run(&mut w, 2);
+    let dropped: Vec<Stack> = w.items.values().map(|i| i.stack()).collect();
+    assert_eq!(dropped.len(), 1, "only the box");
+    assert!(dropped[0].extra.is_some(), "with what was in it");
 }
 
 #[test]
@@ -1435,7 +1479,7 @@ fn an_observer_pulses_once_when_a_piston_moves_it() {
 }
 
 #[test]
-fn comparators_read_what_is_kept_as_saved() {
+fn comparators_read_shelves_and_command_blocks() {
     let mut w = world();
     let pos = at(0, 0, 0);
     w.set_block(at(1, 0, 0), towards("comparator", Dir::East));
@@ -1466,8 +1510,24 @@ fn comparators_read_what_is_kept_as_saved() {
         ("command_block", Compound::new().with("SuccessCount", 7), 7),
     ] {
         w.set_block(pos, state(block));
-        w.kept.entry(pos.chunk()).or_default().block_entities =
-            vec![(pos, BlockInfo::of(state(block)).name, nbt)];
+        w.block_entities.remove(&pos);
+        // As a loaded chunk has it.
+        let id = match block {
+            "oak_shelf" => "minecraft:shelf".to_owned(),
+            other => format!("minecraft:{other}"),
+        };
+        let saved = nbt
+            .clone()
+            .with("id", id)
+            .with("x", pos.x)
+            .with("y", pos.y)
+            .with("z", pos.z);
+        if let Some((_, entity)) = BlockEntity::from_nbt(&saved) {
+            w.block_entities.insert(pos, entity);
+        } else {
+            w.kept.entry(pos.chunk()).or_default().block_entities =
+                vec![(pos, BlockInfo::of(state(block)).name, nbt)];
+        }
         w.redstone_changed(pos);
         run(&mut w, 4);
         assert_eq!(wire_power(w.block(at(2, 0, 0))), power, "{block}");

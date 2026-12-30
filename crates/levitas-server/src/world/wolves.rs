@@ -874,6 +874,7 @@ impl World {
             if event == ENTITY_EVENT_SHAKE {
                 let pitch = 0.8 + self.rng.f64() as f32 * 0.4;
                 self.play_sound_at("minecraft:entity.wolf.shake", mob.pos, 0.4, pitch, None);
+                super::vibrations::acted(self, id, mob.pos);
             }
         }
         // Begging while a player close by holds a bone or its food.

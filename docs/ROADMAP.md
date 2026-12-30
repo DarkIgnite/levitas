@@ -312,7 +312,7 @@ Known gaps are listed under each phase instead of being hidden.
       break blocks by blast resistance (dropping them 1 in `power` times, containers
       spilling), and damage and push entities; creepers use them. TNT (`world/tnt.rs`)
       is lit by flint and steel, fire or other explosions (on a short fuse), and falls
-      and bounces until it goes off. Redstone does not light it yet (Phase 7).
+      and bounces until it goes off. Redstone and dispensers light it, too.
 
 ## Phase 5: Mobs
 
@@ -574,29 +574,33 @@ Known gaps are listed under each phase instead of being hidden.
 
 ## Phase 7: Redstone
 
-- [ ] Redstone wire, torches, repeaters, comparators, blocks of redstone. Working
+- [x] Redstone wire, torches, repeaters, comparators, blocks of redstone
       (`world/redstone.rs`, `blocks/redstone.rs`): strong and weak power through solid
-      blocks, dust networks losing one power per block and connecting up and down
-      steps, torches inverting after 2 ticks, repeaters with their delays (set by
-      using them), repeater locking, comparators (compare and subtract, reading how
-      full chests, barrels and furnaces are, also through a block), blocks of
-      redstone. Missing: torch burnout, comparators reading other blocks (cake,
-      composters, item frames, ...).
-- [ ] Buttons, levers, pressure plates, tripwires, daylight sensors, observers,
-      target blocks, sculk sensors. Buttons, levers, pressure plates (pressed by
-      players), observers and daylight detectors (inverted by using them) give power;
-      tripwires, target blocks and sculk sensors are missing.
-- [ ] Pistons and sticky pistons (moving blocks and entities). Pistons
-      (`world/piston.rs`) push up to 12 blocks, break fragile ones, stop at obsidian,
-      unbreakable blocks and blocks holding things, answer quasi-connectivity, and
-      sticky ones pull a block back; clients animate the move. Missing: moving
-      entities, slime and honey blocks, zero-tick behaviour.
-- [ ] Hoppers, droppers, dispensers (with their item behaviours), crafters. Hoppers
-      (`world/hoppers.rs`) move an item every 8 ticks between containers (furnaces by
-      side), pick up items on top and lock when powered. Droppers fill containers or
-      drop; dispensers shoot arrows, pour and scoop fluids, use bone meal, flint and
-      steel and TNT, and drop the rest. Missing: crafters, minecart hoppers, other
-      dispenser items (armor, shulker boxes, spawn eggs, boats, ...).
+      blocks, dust networks losing one power per block, climbing steps and turning from a
+      cross to a dot by hand, torches that burn out after 8 changes in 60 ticks, repeaters
+      with their delays, locking and priorities, comparators comparing and subtracting.
+      Comparators (`world/measuring.rs`) read every block the wiki lists, among them
+      containers (a large chest as one), cakes, composters, hives, lecterns, jukeboxes,
+      shelves, item frames and sculk sensors; their output is saved.
+- [x] Buttons, levers, pressure plates, tripwires, daylight sensors, observers,
+      target blocks, sculk sensors. Plates (`world/plates.rs`) feel what their material
+      says: players, mobs, items; weighted ones count. Arrows hold wooden buttons down.
+      Tripwire traps (`world/tripwire.rs`), targets (`world/targets.rs`), sculk sensors
+      and calibrated ones (`world/vibrations.rs`: the wiki's frequencies, wool, sneaking,
+      amethyst resonance), copper bulbs and trapped chests give power. Silent so far:
+      goat horns, boat paddling, and a few things mobs do.
+- [x] Pistons and sticky pistons (`world/piston.rs`, `world/piston_push.rs`): up to 12
+      blocks, slime and honey structures, short and 0-tick pulses that leave a block
+      behind, quasi-connectivity. They push entities; slime flings them and honey carries
+      them. Blocks on their way are saved. Known gap: a head coming back does not move the
+      entities behind it.
+- [x] Hoppers, droppers, dispensers (with their item behaviours), crafters. Hoppers and
+      hopper minecarts (`world/hoppers.rs`, `world/stores.rs`) follow the wiki's order and
+      timing. Dispensers (`world/dispensing.rs`) use every item the wiki lists, except
+      saddles on pigs and striders and command block minecarts. Shulker boxes keep their
+      contents however they break, and shelves and chiseled bookshelves hold items. Known
+      gap: clients are not told what a box in the inventory holds, so there is no tooltip,
+      and moving a filled box in the creative inventory empties it.
 - [x] Rails: powered, detector, activator. Powered and activator rails take power
       from redstone and pass it along up to 8 rails of their kind; detector rails
       give off power (strong into the block below) while a minecart is on them
@@ -605,7 +609,14 @@ Known gaps are listed under each phase instead of being hidden.
       (iron ones too), trapdoors, fence gates, lamps and TNT answer power. Note blocks
       (`world/devices.rs`) take their instrument from the block below, are tuned by
       using them and play when hit or powered; bells ring when used or powered.
-- [ ] Update order and timing faithful enough that common farms and machines work
+- [x] Update order and timing faithful enough that common farms and machines work.
+      Everything a cause sets off is worked out at once, in the wiki's order; block ticks
+      (`world/block_ticks.rs`) run by due tick, priority and age, and block events after
+      them. `world/redstone_machines.rs` runs whole machines through the real tick: clocks,
+      T flip-flops, 0-tick pulses, a 2x2 piston door, a two-way flying machine, a cane farm,
+      an item sorter, restarts in the middle of a move, and random slime structures. One
+      tick does at most 20,000 redstone steps; machines beyond that run slower. Not
+      compared with a real client or a vanilla server yet.
 
 ## Phase 8: Progression
 

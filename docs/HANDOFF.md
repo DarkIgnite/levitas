@@ -387,6 +387,20 @@ their server.
   `GAMEPLAY_LOOT_JSON`; entry `quality` times `EntityProps.luck` changes weights, and the
   `minecraft:type_specific/fishing_hook` `in_open_water` condition reads `EntityProps.in_open_water`.
 
+- Redstone (2026-12-30, Phase 7 done):
+  - `World::set_block` notes every change in `Circuits.changes`; `tick_redstone` works them off depth first and
+    is called after each block tick, block event and client event. Something that changes without its state
+    changing (what a container holds, who is at a trapped chest) must call `redstone_changed(pos)`.
+  - `schedule` does nothing if a tick already waits for that block at that place.
+  - Blocks that watch for things (plates, tripwire, sensors, detectors, hoppers) are found through
+    `world/block_index.rs`, filled by `set_block` and chunk loads.
+  - Vibrations: `World::game_event(Event, at, Cause)`; helpers for common cases are at the end of
+    `world/vibrations.rs`. New actions of players and mobs should call one.
+  - Broken containers: `remove_block_entity` then `drop_at_block`, which gives a shulker box its contents back. Use
+    `pop_block` (or `wash_away`, unheard) rather than doing it by hand.
+  - Test worlds are named by process ID, which Windows reuses: clear the folder first, or a test may open an old world.
+  - Open: `minecraft:container` is not sent to clients. Check its layout against a real 26.3 server first; a
+    wrong one disconnects clients. Our own numbers: 20,000 steps and 10,000 block events per tick.
 
 ## 9. Testing pattern
 

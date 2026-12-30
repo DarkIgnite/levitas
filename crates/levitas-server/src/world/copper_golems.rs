@@ -361,7 +361,7 @@ fn within_reach(feet: BlockPos, chest: BlockPos) -> bool {
 }
 
 /// The block of copper a pumpkin at `head` was placed next to, if any: below first.
-fn copper_next_to(w: &World, head: BlockPos) -> Option<(BlockPos, u8)> {
+pub(super) fn copper_next_to(w: &World, head: BlockPos) -> Option<(BlockPos, u8)> {
     Dir::ALL.into_iter().find_map(|d| {
         let q = offset(head, d);
         let stage = copper_block_stage(w.loaded_block(q)?)?;
@@ -1098,9 +1098,22 @@ impl World {
         }
     }
 
+    /// Whether a golem has the chest at `pos` open.
+    pub(super) fn golem_at_chest(&self, pos: BlockPos) -> bool {
+        shared_ref(self)
+            .and_then(|s| s.busy.get(&pos))
+            .is_some_and(|&(_, until)| until > self.tick)
+    }
+
     /// Tells clients how many have the chest at `pos` open (players and a golem), so
     /// the lid shows it, with the lid's sound when it opens or shuts.
     fn sync_lid(&mut self, pos: BlockPos) {
+        if self
+            .loaded_block(pos)
+            .is_some_and(|s| blocks::name(s) == "minecraft:trapped_chest")
+        {
+            self.redstone_dirty.push(pos); // it powers what is around it
+        }
         let Some(state) = self
             .loaded_block(pos)
             .filter(|&s| is_copper_chest(s) || is_wooden_chest(s))

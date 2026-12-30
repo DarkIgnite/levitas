@@ -59,6 +59,7 @@ impl World {
                 || self.interact(id, pos, clicked)
                 || self.use_farm_block(id, slot, pos, clicked)
                 || self.use_decorated_pot(id, slot, pos, clicked)
+                || self.use_shelf(id, slot, pos, clicked, face, cursor)
                 || self.use_jukebox(id, slot, pos, clicked)
                 || self.use_lectern(id, slot, pos, clicked)
                 || self.use_cauldron(id, slot, pos, clicked)
@@ -101,6 +102,7 @@ impl World {
                         self.set_block(q, state);
                         if let Some(mut entity) = BlockEntity::for_block(state) {
                             super::bees::fill_from_item(&mut entity, &stack);
+                            super::shulker_boxes::fill_from_item(&mut entity, &stack);
                             if let (BlockEntity::Pot(pot), Some(sides)) =
                                 (&mut entity, stack.sherds)
                             {
@@ -194,6 +196,7 @@ impl World {
                 self.set_block_updating(pos, with_bool(state, "powered", true));
                 self.schedule(pos, state, delay);
                 self.play_sound(&button_sound(name, true), pos, Some(id));
+                super::vibrations::switched(self, id, pos, true);
             }
             return true;
         }
@@ -243,6 +246,7 @@ impl World {
                 Some(id),
                 if on { 0.6 } else { 0.5 },
             );
+            super::vibrations::switched(self, id, pos, on);
             return true;
         }
         // Doors keep their open state on the lower half; the upper half follows it.
@@ -263,6 +267,7 @@ impl World {
         }
         self.set_block_updating(pos, new);
         self.play_sound(&toggle_sound(state, opening), pos, Some(id));
+        super::vibrations::opened(self, Some(id), pos, opening);
         true
     }
 
@@ -321,6 +326,12 @@ impl World {
 
     /// A block knocked off by an update: it disappears and drops its loot.
     pub(super) fn pop_block(&mut self, pos: BlockPos, state: u16) {
+        super::vibrations::popped(self, pos, state);
+        self.wash_away(pos, state);
+    }
+
+    /// Breaks a block a fluid flows into, which sculk sensors do not hear.
+    pub(super) fn wash_away(&mut self, pos: BlockPos, state: u16) {
         // Pots and banners drop with their sherds and layers.
         let own = self.pot_item(pos).or_else(|| self.banner_item(pos, state));
         self.set_block(pos, block::AIR);
@@ -403,7 +414,10 @@ impl World {
         {
             self.set_block_updating(pos, with_bool(state, "powered", false));
         }
-        if block_has_tag(state, "minecraft:buttons") && prop(state, "powered") == Some("true") {
+        if block_has_tag(state, "minecraft:buttons")
+            && prop(state, "powered") == Some("true")
+            && !self.button_held(pos, state)
+        {
             self.set_block_updating(pos, with_bool(state, "powered", false));
             self.play_sound(&button_sound(blocks::name(state), false), pos, None);
         }
@@ -516,7 +530,7 @@ pub(super) fn toggle_sound(state: u16, opening: bool) -> String {
     format!("minecraft:block.{kind}.{action}")
 }
 
-fn button_sound(name: &str, on: bool) -> String {
+pub(super) fn button_sound(name: &str, on: bool) -> String {
     let family = match sound_family(name) {
         "wooden" if name.contains("stone") || name.contains("blackstone") => "stone",
         family => family,

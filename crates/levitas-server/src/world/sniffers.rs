@@ -572,6 +572,7 @@ impl World {
                 let drop_at = self.tick + u64::from(DROP_AFTER);
                 self.send_to_viewers(mob, drop_seed_data(id, drop_at));
                 self.play_sound_at("minecraft:entity.sniffer.digging", mob.pos, 1.0, 1.0, None);
+                super::vibrations::acted(self, id, mob.pos);
                 return true;
             }
         }

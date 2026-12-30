@@ -474,7 +474,7 @@ pub struct KeptChunkData {
     /// Structure starts and references (fortresses, outposts, ...).
     structures: Option<Tag>,
     inhabited_time: Option<Tag>,
-    /// Block entities of kinds Levitas does not know yet (shulker boxes, beehives,
+    /// Block entities of kinds Levitas does not know yet (ender chests,
     /// lecterns, banners, ...), with the block they belong to: one is dropped once its
     /// block is gone.
     pub(super) block_entities: Vec<(BlockPos, &'static str, Compound)>,
@@ -805,6 +805,9 @@ impl World {
                     let seed = nbt.int("LootTableSeed").unwrap_or(0);
                     self.loot.fill(table, seed, entity.items_mut())
                 });
+                if matches!(&entity, BlockEntity::Crafter(c) if c.open_left > 0) {
+                    self.open_crafters.push(pos);
+                }
                 self.block_entities.insert(pos, entity);
                 if rolled {
                     self.draw_loot_maps(pos);
@@ -945,6 +948,7 @@ impl World {
             }
             self.chunks.remove(&(x, z));
             self.block_entities.retain(|pos, _| pos.chunk() != (x, z));
+            super::block_index::chunk_unloaded(self, (x, z));
             self.kept.remove(&(x, z));
             self.unreadable.remove(&(x, z));
             self.drop_scheduled_ticks(x, z);
@@ -1011,7 +1015,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// What a saved chunk holds that Levitas does not handle (a shulker box's block
+    /// What a saved chunk holds that Levitas does not handle (an ender chest's block
     /// entity, structure starts) is written back unchanged, until its block is gone.
     #[test]
     fn unknown_chunk_data_survives_a_save() {
@@ -1026,12 +1030,12 @@ mod tests {
         );
         w.chunk(0, 0);
         let pos = BlockPos::new(1, -60, 1);
-        w.set_block(pos, block::BLUE_SHULKER_BOX);
+        w.set_block(pos, block::ENDER_CHEST);
         w.save_chunk(0, 0);
         // Put an unknown block entity and structure data into the saved chunk.
         let mut nbt = w.storage.read(0, 0).unwrap().unwrap();
         let shulker = Compound::new()
-            .with("id", "minecraft:shulker_box")
+            .with("id", "minecraft:ender_chest")
             .with("x", pos.x)
             .with("y", pos.y)
             .with("z", pos.z)

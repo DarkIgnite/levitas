@@ -1,239 +1,193 @@
-//! Hoppers, droppers and dispensers, following the Minecraft Wiki.
+//! Hoppers and droppers, following the Minecraft Wiki, and what droppers and dispensers
+//! have in common (`dispensing.rs` has what dispensers do with their items).
 //!
-//! A hopper moves one item every 8 ticks: first out into the container it points at,
-//! then in from the container above or from items lying on top of it. Power locks it.
-//! Droppers and dispensers fire one item from a random slot 4 ticks after they get
-//! power: a dropper into the container in front or onto the ground, a dispenser using
-//! the item where it can (arrows, buckets, bone meal, flint and steel, TNT) and dropping
-//! it otherwise.
+//! A hopper that is not locked by power or cooling down moves one item every 8 ticks:
+//! first out into the container it points at, then in from the container above it or,
+//! with none there, from the items lying in it and in the block above. What may go where
+//! is up to `stores.rs`. Droppers and dispensers fire one item from a random slot 4 ticks
+//! after they get power: a dropper into the container in front or onto the ground.
+//!
+//! Hoppers are found through `block_index.rs`; one with nothing to do looks at two
+//! blocks a tick.
 
-use levitas_registry::block_entity_type;
+use levitas_registry::{block_entity_type, is_full_cube};
 
 use super::containers::BlockEntity;
+use super::stores::Store;
 use super::*;
 use crate::blocks::{self, offset, prop, with_bool, Dir};
-use crate::recipes::fuel_ticks;
 
+/// Ticks between two moves of a hopper, and the ticks an empty one waits after
+/// something is put into it.
 const HOPPER_COOLDOWN: u32 = 8;
+pub(super) const SETTLE_TICKS: u32 = 7;
 const DISPENSE_DELAY: u64 = 4;
-const LEVEL_EVENT_DISPENSE: i32 = 1000;
-const LEVEL_EVENT_DISPENSE_FAIL: i32 = 1001;
-const LEVEL_EVENT_SHOOT: i32 = 1002;
-const LEVEL_EVENT_SMOKE: i32 = 2000;
+pub(super) const LEVEL_EVENT_DISPENSE: i32 = 1000;
+pub(super) const LEVEL_EVENT_DISPENSE_FAIL: i32 = 1001;
+pub(super) const LEVEL_EVENT_SHOOT: i32 = 1002;
+pub(super) const LEVEL_EVENT_SMOKE: i32 = 2000;
+/// The bottom of a hopper's bowl.
+const BOWL: f64 = 11.0 / 16.0;
+
+/// The items lying about, by each block they reach into.
+type ItemsByBlock = HashMap<BlockPos, Vec<i32>>;
+
+/// Whether `slots` have room for one of `stack`.
+fn fits(slots: &[Stack], stack: &Stack) -> bool {
+    slots
+        .iter()
+        .any(|s| s.is_empty() || (s.same_kind(stack) && s.count < s.max_stack()))
+}
 
 impl World {
-    /// The slots a container takes items into from the side `from` (pointing from the
-    /// container to where the item comes from).
-    fn insert_slots(entity: &BlockEntity, from: Dir, stack: &Stack) -> Vec<usize> {
-        match entity {
-            // Furnaces take what to cook from above and fuel from the sides.
-            BlockEntity::Furnace(_) => match from {
-                Dir::Up => vec![0],
-                Dir::Down => Vec::new(),
-                _ if fuel_ticks(stack.item) > 0 => vec![1],
-                _ => Vec::new(),
-            },
-            BlockEntity::Chest(c) => (0..c.items.len()).collect(),
-            // Brewing stands take ingredients from above, and fuel and bottles from the
-            // sides.
-            BlockEntity::Brewing(_) => match from {
-                Dir::Up if crate::potions::is_ingredient(*stack) => vec![brewing::INGREDIENT],
-                Dir::Up | Dir::Down => Vec::new(),
-                _ if ItemInfo::get(stack.item)
-                    .is_some_and(|i| i.name == "minecraft:blaze_powder") =>
-                {
-                    vec![brewing::FUEL]
-                }
-                _ if crate::potions::is_potion(*stack) => brewing::BOTTLES.collect(),
-                _ => Vec::new(),
-            },
-            BlockEntity::Campfire(_)
-            | BlockEntity::Plain(_)
-            | BlockEntity::Spawner(_)
-            | BlockEntity::Sign(_)
-            | BlockEntity::Beacon(_)
-            | BlockEntity::Conduit(_)
-            | BlockEntity::Brushable(_) => Vec::new(),
-            // A decorated pot is one slot that hoppers fill and empty.
-            BlockEntity::Pot(_) => vec![0],
-            BlockEntity::Crafter(c) => c.insert_slot(stack).into_iter().collect(),
-            BlockEntity::Lectern(_) | BlockEntity::Banner(_) | BlockEntity::Beehive(_) => {
-                Vec::new()
-            }
-            // An empty jukebox takes a disc.
-            BlockEntity::Jukebox(j) => {
-                if j.items[0].is_empty()
-                    && ItemInfo::get(stack.item)
-                        .is_some_and(|i| i.name.starts_with("minecraft:music_disc_"))
-                {
-                    vec![0]
-                } else {
-                    Vec::new()
-                }
+    pub(super) fn tick_hoppers(&mut self) {
+        let hoppers = self.block_index.take_hoppers();
+        if hoppers.is_empty() {
+            return;
+        }
+        for pos in &hoppers {
+            if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(pos) {
+                c.cooldown = c.cooldown.saturating_sub(1);
             }
         }
-    }
-
-    /// The slots a container gives items out of towards `to`.
-    fn extract_slots(entity: &BlockEntity, to: Dir) -> Vec<usize> {
-        match entity {
-            // A hopper under a furnace takes its output.
-            BlockEntity::Furnace(_) => {
-                if to == Dir::Down {
-                    vec![2]
-                } else {
-                    vec![1]
-                }
-            }
-            BlockEntity::Chest(c) => (0..c.items.len()).collect(),
-            // Only finished bottles come out of a brewing stand.
-            BlockEntity::Brewing(_) => brewing::BOTTLES.collect(),
-            BlockEntity::Campfire(_)
-            | BlockEntity::Plain(_)
-            | BlockEntity::Spawner(_)
-            | BlockEntity::Sign(_)
-            | BlockEntity::Beacon(_)
-            | BlockEntity::Conduit(_)
-            | BlockEntity::Brushable(_) => Vec::new(),
-            // A decorated pot is one slot that hoppers fill and empty.
-            BlockEntity::Pot(_) => vec![0],
-            BlockEntity::Crafter(c) => (0..c.items.len()).collect(),
-            BlockEntity::Lectern(_) | BlockEntity::Banner(_) | BlockEntity::Beehive(_) => {
-                Vec::new()
-            }
-            // A disc comes out once its song is over.
-            BlockEntity::Jukebox(j) => {
-                if j.done() {
-                    vec![0]
-                } else {
-                    Vec::new()
-                }
-            }
+        let mut items = None;
+        for &pos in &hoppers {
+            self.tick_hopper(pos, &mut items);
         }
+        self.block_index.give_back_hoppers(hoppers);
     }
 
-    /// Puts as much of `stack` as fits into the container at `pos`, entering from the
-    /// side `from`. Returns what is left.
-    pub(super) fn insert_stack(&mut self, pos: BlockPos, from: Dir, mut stack: Stack) -> Stack {
-        let Some(entity) = self.block_entities.get_mut(&pos) else {
-            return stack;
+    fn tick_hopper(&mut self, pos: BlockPos, items: &mut Option<ItemsByBlock>) {
+        let Some(BlockEntity::Chest(c)) = self.block_entities.get(&pos) else {
+            return;
         };
-        let slots = Self::insert_slots(entity, from, &stack);
-        let items = entity.stacks_mut();
-        let mut changed = Vec::new();
-        // Topping up stacks of the same kind first, then empty slots.
-        for &i in &slots {
-            let s = items[i];
-            if !s.is_empty() && s.same_kind(&stack) && s.count < s.max_stack() {
-                let moved = (s.max_stack() - s.count).min(stack.count);
-                items[i] = s.with_count(s.count + moved);
-                stack = stack.with_count(stack.count - moved);
-                changed.push(i);
-            }
-            if stack.is_empty() {
-                break;
-            }
+        if c.cooldown > 0 {
+            return;
         }
-        for &i in &slots {
-            if stack.is_empty() {
-                break;
-            }
-            if items[i].is_empty() {
-                let moved = stack.count.min(stack.max_stack());
-                items[i] = stack.with_count(moved);
-                stack = stack.with_count(stack.count - moved);
-                changed.push(i);
-            }
-        }
-        if !changed.is_empty() {
-            self.container_changed(pos, &changed);
-        }
-        stack
-    }
-
-    /// Takes one item out of a slot of the container at `pos`.
-    fn take_one(&mut self, pos: BlockPos, slot: usize) -> Stack {
-        let Some(entity) = self.block_entities.get_mut(&pos) else {
-            return Stack::EMPTY;
+        let (Ok(slots), Some(state)) = (
+            <[Stack; super::containers::HOPPER_SLOTS]>::try_from(&c.items[..]),
+            self.loaded_block(pos),
+        ) else {
+            return;
         };
-        let s = entity.stacks_mut()[slot];
-        if s.is_empty() {
-            return Stack::EMPTY;
+        if prop(state, "enabled") == Some("false") {
+            return;
         }
-        entity.stacks_mut()[slot] = s.with_count(s.count - 1);
-        self.container_changed(pos, &[slot]);
-        s.with_count(1)
-    }
-
-    /// Saves, shows and tells comparators about changed container slots.
-    pub(super) fn container_changed(&mut self, pos: BlockPos, slots: &[usize]) {
-        self.dirty.insert(pos.chunk());
-        self.redstone_dirty.push(pos);
-        self.notify_viewers(pos, slots, None);
-    }
-
-    /// Moves items one at a time from the container at `from` towards `dir` into the
-    /// container there. Returns whether one moved.
-    fn transfer(&mut self, from: BlockPos, dir: Dir, to: BlockPos) -> bool {
-        let Some(source) = self.block_entities.get(&from) else {
-            return false;
-        };
-        if !self.block_entities.contains_key(&to) {
-            return false;
-        }
-        let slots = Self::extract_slots(source, dir);
-        let stacks: Vec<Stack> = source.stacks().to_vec();
-        for slot in slots {
-            let s = stacks[slot];
-            if s.is_empty() {
-                continue;
+        let mut moved = false;
+        if slots.iter().any(|s| !s.is_empty()) {
+            let facing = blocks::facing(state).unwrap_or(Dir::Down);
+            if let Some(to) = self.store_at(offset(pos, facing)) {
+                moved = self.push_one(pos, &slots, to, facing);
             }
-            let rest = self.insert_stack(to, dir.opposite(), s.with_count(1));
-            if rest.is_empty() {
-                self.take_one(from, slot);
+        }
+        let above = offset(pos, Dir::Up);
+        moved |= match self.store_at(above) {
+            Some(from) => self.pull_one(from, pos),
+            None => self.hopper_collects(pos, above, items),
+        };
+        if moved {
+            if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(&pos) {
+                c.cooldown = HOPPER_COOLDOWN;
+            }
+        }
+    }
+
+    /// Pushes one item, of the leftmost stack that `to` takes. Returns whether it did.
+    fn push_one(&mut self, pos: BlockPos, slots: &[Stack], to: Store, facing: Dir) -> bool {
+        for (slot, stack) in slots.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
+            if self
+                .put(to, facing.opposite(), stack.with_count(1))
+                .is_empty()
+            {
+                self.take_one(pos, slot);
                 return true;
             }
         }
         false
     }
 
-    pub(super) fn tick_hoppers(&mut self) {
-        let mut hoppers: Vec<BlockPos> = self
-            .block_entities
-            .iter_mut()
-            .filter_map(|(&pos, e)| match e {
-                BlockEntity::Chest(c) if c.kind == block_entity_type::HOPPER => {
-                    c.cooldown = c.cooldown.saturating_sub(1);
-                    (c.cooldown == 0).then_some(pos)
-                }
-                _ => None,
-            })
-            .collect();
-        // Always in the same order, whatever the map's.
-        hoppers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
-        for pos in hoppers {
-            let Some(state) = self.loaded_block(pos) else {
+    /// Pulls one item out of the container above the hopper at `pos`.
+    fn pull_one(&mut self, from: Store, pos: BlockPos) -> bool {
+        let Some(BlockEntity::Chest(c)) = self.block_entities.get(&pos) else {
+            return false;
+        };
+        let Ok(slots) = <[Stack; super::containers::HOPPER_SLOTS]>::try_from(&c.items[..]) else {
+            return false;
+        };
+        match self.take_first(from, Dir::Down, |s| fits(&slots, s)) {
+            Some(stack) => {
+                self.put(Store::Block(pos), Dir::Up, stack);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Collects the first item entity that lies in the hopper or in the block above,
+    /// unless a full block there keeps out all but what lies in the bowl.
+    fn hopper_collects(
+        &mut self,
+        pos: BlockPos,
+        above: BlockPos,
+        items: &mut Option<ItemsByBlock>,
+    ) -> bool {
+        if self.items.is_empty() {
+            return false;
+        }
+        let map = items.get_or_insert_with(|| self.items_by_block());
+        if map.is_empty() {
+            return false;
+        }
+        let closed = self.loaded_block(above).is_some_and(|s| {
+            is_full_cube(s) && !block_has_tag(s, "minecraft:does_not_block_hoppers")
+        });
+        let mut near: Vec<i32> = map.get(&pos).into_iter().flatten().copied().collect();
+        near.retain(|id| {
+            self.items
+                .get(id)
+                .is_some_and(|i| i.pos()[1] + items::SIZE > f64::from(pos.y) + BOWL)
+        });
+        if !closed {
+            near.extend(map.get(&above).into_iter().flatten());
+        }
+        near.sort_unstable();
+        near.dedup();
+        for id in near {
+            let Some(stack) = self.items.get(&id).map(|i| i.stack_ref()) else {
                 continue;
             };
-            if prop(state, "enabled") == Some("false") {
+            let rest = self.put(Store::Block(pos), Dir::Up, stack);
+            if rest.count == stack.count {
                 continue;
             }
-            let facing = blocks::facing(state).unwrap_or(Dir::Down);
-            let target = offset(pos, facing);
-            let pushed = self.transfer(pos, facing, target)
-                || (facing == Dir::Down && self.hopper_into_composter(pos, target))
-                || self.hopper_push_cart(pos, target);
-            let above = offset(pos, Dir::Up);
-            let pulled = self.transfer(above, Dir::Down, pos)
-                || self.composter_into_hopper(above, pos)
-                || self.hopper_pull_cart(pos)
-                || self.hopper_pickup(pos);
-            if pushed || pulled {
-                if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(&pos) {
-                    c.cooldown = HOPPER_COOLDOWN;
+            if rest.is_empty() {
+                self.items.remove(&id);
+                self.broadcast(items::remove_entity(id), None);
+            } else {
+                self.set_item_stack(id, rest);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The items that are in hoppers' reach at all, by the blocks they touch.
+    fn items_by_block(&self) -> ItemsByBlock {
+        let mut map = ItemsByBlock::new();
+        for (&id, item) in &self.items {
+            let p = item.pos();
+            let span = |v: f64, below: f64, above: f64| {
+                (v - below).floor() as i32..=(v + above).floor() as i32
+            };
+            for x in span(p[0], items::HALF, items::HALF) {
+                for z in span(p[2], items::HALF, items::HALF) {
+                    for y in span(p[1], 0.0, items::SIZE) {
+                        map.entry(BlockPos::new(x, y, z)).or_default().push(id);
+                    }
                 }
             }
         }
+        map
     }
 
     /// Power locks a hopper; it opens again when the power goes.
@@ -251,7 +205,10 @@ impl World {
         if powered && !triggered {
             let on = with_bool(state, "triggered", true);
             self.set_block(pos, on);
-            self.schedule(pos, on, DISPENSE_DELAY);
+            // What comes while it is about to fire is ignored.
+            if !self.is_scheduled(pos, on) {
+                self.schedule(pos, on, DISPENSE_DELAY);
+            }
         } else if !powered && triggered {
             self.set_block(pos, with_bool(state, "triggered", false));
         }
@@ -273,187 +230,44 @@ impl World {
         }
         let slot = full[self.rng.below(full.len() as u32) as usize];
         let stack = c.items[slot];
-        let front = offset(pos, facing);
-
-        if dropper {
-            if self.block_entities.contains_key(&front) {
-                let rest = self.insert_stack(front, facing.opposite(), stack.with_count(1));
-                if rest.is_empty() {
-                    self.take_one(pos, slot);
-                    self.level_event(LEVEL_EVENT_DISPENSE, pos, 0);
-                }
-                return;
-            }
-            self.shoot_out(pos, facing, slot, stack);
+        if !dropper {
+            super::dispensing::dispense(self, pos, facing, slot, stack);
             return;
         }
-
-        if self.dispense_at_hive(pos, facing, slot, stack) {
-            self.level_event(LEVEL_EVENT_DISPENSE, pos, 0);
-            return;
-        }
-        let name = ItemInfo::get(stack.item).map_or("", |i| i.name);
-        let front_state = self.loaded_block(front).unwrap_or(block::AIR);
-        let replaceable =
-            is_air(front_state) || block_has_tag(front_state, "minecraft:replaceable");
-        let used: Option<Option<&str>> = match name {
-            "minecraft:firework_rocket" => {
-                let step = facing.step().map(f64::from);
-                let from =
-                    [0, 1, 2].map(|i| f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.7 * step[i]);
-                self.launch_rocket(
-                    stack.with_count(1),
-                    from,
-                    step.map(|v| v * 0.5),
-                    None,
-                    None,
-                    true,
-                );
+        // Into a container without a sound; if that will not have it, nothing happens.
+        if let Some(to) = self.store_at(offset(pos, facing)) {
+            if self
+                .put(to, facing.opposite(), stack.with_count(1))
+                .is_empty()
+            {
                 self.take_one(pos, slot);
-                Some(None)
             }
-            "minecraft:arrow" | "minecraft:tipped_arrow" => {
-                let from = [0, 1, 2].map(|i| {
-                    f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.7 * f64::from(facing.step()[i])
-                });
-                let dir = facing.step().map(f64::from);
-                self.shoot_arrow(
-                    0,
-                    false,
-                    arrows::Shot {
-                        from,
-                        dir: [dir[0], dir[1] + 0.1, dir[2]],
-                        speed: 1.1,
-                        inaccuracy: 6.0,
-                        critical: false,
-                        base_damage: 2.0,
-                        pickup: false,
-                        flaming: false,
-                        potion: stack.potion,
-                        hit_effect: None,
-                        punch: 0,
-                        ..Default::default()
-                    },
-                );
-                self.level_event(LEVEL_EVENT_SHOOT, pos, 0);
-                Some(None)
-            }
-            "minecraft:water_bucket" if replaceable && self.dimension.ultrawarm() => {
-                self.play_sound("minecraft:block.fire.extinguish", front, None);
-                Some(Some("minecraft:bucket"))
-            }
-            "minecraft:water_bucket" | "minecraft:lava_bucket" if replaceable => {
-                let fluid = if name == "minecraft:water_bucket" {
-                    block::WATER
-                } else {
-                    block::LAVA
-                };
-                self.set_block_updating(front, fluid);
-                Some(Some("minecraft:bucket"))
-            }
-            // A bucket of mob lets its mob out too; in the Nether, the mob alone.
-            _ if replaceable && super::critters::mob_in_bucket(name).is_some() => {
-                if self.dimension.ultrawarm() {
-                    self.play_sound("minecraft:block.fire.extinguish", front, None);
-                } else {
-                    self.set_block_updating(front, block::WATER);
-                }
-                self.release_from_bucket(stack, front);
-                Some(Some("minecraft:bucket"))
-            }
-            "minecraft:bucket" => {
-                let filled = match blocks::name(front_state) {
-                    "minecraft:water" if prop(front_state, "level") == Some("0") => {
-                        Some("minecraft:water_bucket")
-                    }
-                    "minecraft:lava" if prop(front_state, "level") == Some("0") => {
-                        Some("minecraft:lava_bucket")
-                    }
-                    _ => None,
-                };
-                match filled {
-                    Some(filled) => {
-                        self.set_block_updating(front, block::AIR);
-                        Some(Some(filled))
-                    }
-                    None => None,
-                }
-            }
-            "minecraft:bone_meal" => {
-                if self.fertilize_from_dispenser(front, front_state) {
-                    Some(None)
-                } else {
-                    self.level_event(LEVEL_EVENT_DISPENSE_FAIL, pos, 0);
-                    return;
-                }
-            }
-            // Nothing to shear: they stay in, unworn.
-            "minecraft:shears" => {
-                self.level_event(LEVEL_EVENT_DISPENSE_FAIL, pos, 0);
-                return;
-            }
-            "minecraft:honeycomb" if self.dispense_wax(front, front_state) => Some(None),
-            "minecraft:tnt" if replaceable => {
-                self.prime_tnt(front, tnt::FUSE);
-                Some(None)
-            }
-            "minecraft:flint_and_steel" => {
-                if blocks::name(front_state) == "minecraft:tnt" {
-                    self.set_block_updating(front, block::AIR);
-                    self.prime_tnt(front, tnt::FUSE);
-                } else if let Some(fire) =
-                    crate::blocks::fire::fire_for(front, &mut |q| self.block(q))
-                {
-                    self.light_fire(front, fire);
-                } else {
-                    self.level_event(LEVEL_EVENT_DISPENSE_FAIL, pos, 0);
-                    return;
-                }
-                // The flint and steel wears instead of being used up.
-                if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(&pos) {
-                    let s = &mut c.items[slot];
-                    s.damage += 1;
-                    if s.damage >= ItemInfo::get(s.item).map_or(0, |i| i.max_damage) {
-                        *s = Stack::EMPTY;
-                    }
-                }
-                self.container_changed(pos, &[slot]);
-                self.level_event(LEVEL_EVENT_DISPENSE, pos, 0);
-                return;
-            }
-            _ => None,
-        };
-        match used {
-            Some(left) => {
-                if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(&pos) {
-                    let s = c.items[slot];
-                    c.items[slot] = match left.and_then(ItemInfo::id_of) {
-                        // A bucket swaps for the bucket it becomes.
-                        Some(other) if s.count == 1 => Stack::new(other, 1),
-                        _ => s.with_count(s.count - 1),
-                    };
-                }
-                self.container_changed(pos, &[slot]);
-                self.level_event(LEVEL_EVENT_DISPENSE, pos, 0);
-            }
-            None => self.shoot_out(pos, facing, slot, stack),
+            return;
         }
+        self.shoot_out(pos, facing, slot, stack);
     }
 
     /// Drops one item out of the front of a dropper or dispenser.
-    fn shoot_out(&mut self, pos: BlockPos, facing: Dir, slot: usize, stack: Stack) {
+    pub(super) fn shoot_out(&mut self, pos: BlockPos, facing: Dir, slot: usize, stack: Stack) {
         self.take_one(pos, slot);
+        self.eject_item(pos, facing, stack.with_count(1));
+        self.level_event(LEVEL_EVENT_DISPENSE, pos, 0);
+        self.level_event(LEVEL_EVENT_SMOKE, pos, facing.face() as i32);
+    }
+
+    /// Throws a stack out of the front of the block at `pos`.
+    pub(super) fn eject_item(&mut self, pos: BlockPos, facing: Dir, stack: Stack) {
         let step = facing.step().map(f64::from);
-        let at = [0, 1, 2].map(|i| f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.7 * step[i]);
+        let mut at = [0, 1, 2].map(|i| f64::from([pos.x, pos.y, pos.z][i]) + 0.5 + 0.7 * step[i]);
+        // Its middle leaves the middle of the side.
+        at[1] -= items::SIZE / 2.0;
         let speed = self.rng.f64() * 0.1 + 0.2;
         let mut vel = step.map(|v| v * speed);
         vel[1] += 0.2;
         for v in &mut vel {
             *v += (self.rng.f64() - 0.5) * 0.0172 * 6.0;
         }
-        self.spawn_dropped(stack.with_count(1), at, vel);
-        self.level_event(LEVEL_EVENT_DISPENSE, pos, 0);
-        self.level_event(LEVEL_EVENT_SMOKE, pos, facing.face() as i32);
+        self.spawn_dropped(stack, at, vel);
     }
 
     pub(super) fn level_event(&mut self, event: i32, pos: BlockPos, data: i32) {

@@ -444,6 +444,17 @@ pub fn connect(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> u16)
         }
         return s;
     }
+    if name(state) == "minecraft:tripwire" {
+        let mut s = state;
+        for dir in Dir::HORIZONTAL {
+            let neighbor = get(offset(pos, dir));
+            let connects = same_block(neighbor, state)
+                || (name(neighbor) == "minecraft:tripwire_hook"
+                    && facing(neighbor) == Some(dir.opposite()));
+            s = with_bool(s, dir.name(), connects);
+        }
+        return s;
+    }
     if is_pane(state) {
         let mut s = state;
         for dir in Dir::HORIZONTAL {
@@ -894,12 +905,15 @@ pub fn toggles(state: u16) -> bool {
     (is_door(state) && n != "minecraft:iron_door")
         || (block_has_tag(state, "minecraft:trapdoors") && n != "minecraft:iron_trapdoor")
         || block_has_tag(state, "minecraft:fence_gates")
-        || n == "minecraft:lever"
-        || n == "minecraft:repeater"
-        || n == "minecraft:comparator"
-        || n == "minecraft:note_block"
-        || n == "minecraft:daylight_detector"
-        || n == "minecraft:redstone_wire"
+        || matches!(
+            n,
+            "minecraft:lever"
+                | "minecraft:repeater"
+                | "minecraft:comparator"
+                | "minecraft:daylight_detector"
+                | "minecraft:note_block"
+                | "minecraft:redstone_wire"
+        )
         || block_has_tag(state, "minecraft:buttons")
 }
 

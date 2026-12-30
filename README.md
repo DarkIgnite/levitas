@@ -11,7 +11,7 @@
   <img alt="Java Edition 26.3" src="https://img.shields.io/badge/Java%20Edition-26.3-f74c00">
   <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-b7410e?logo=rust">
   <img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue">
-  <img alt="Progress: about 89%" src="https://img.shields.io/badge/progress-~89%25-orange">
+  <img alt="Progress: about 91%" src="https://img.shields.io/badge/progress-~91%25-orange">
 </p>
 
 # Levitas
@@ -26,7 +26,7 @@ needs, with a plugin API for survival-economy servers on top.
 > **Status: playable.** You can join a generated world and play survival: mine, craft,
 > farm, fight monsters, enchant, brew, build redstone, trade with villagers, and go to
 > the Nether and the End to fight the dragon, fish, and tame wolves and cats. Plugins
-> and the economy are still to come. Overall progress: **about 89%** of the [roadmap](docs/ROADMAP.md).
+> and the economy are still to come. Overall progress: **about 91%** of the [roadmap](docs/ROADMAP.md).
 >
 > **Now on 26.3.** The server speaks Minecraft 26.3 (protocol 777), saves worlds in the
 > 26.3 layout, upgrades 1.21.8 worlds when it opens them, and the blocks new in 26.3
@@ -49,7 +49,7 @@ what is missing in each one.
 | 4. Combat and basic entities | 100% | `██████████` |
 | 5. Mobs | 100% | `██████████` |
 | 6. Farming, nature and time | 100% | `██████████` |
-| 7. Redstone | 68% | `██████▊░░░` |
+| 7. Redstone | 100% | `██████████` |
 | 8. Progression (enchanting, brewing, ...) | 100% | `██████████` |
 | 9. Dimensions (Nether, End) | 60% | `██████░░░░` |
 | 10. Villagers and raids | 100% | `██████████` |
@@ -57,7 +57,7 @@ what is missing in each one.
 | 12. World generation | 100% | `██████████` |
 | 13. Plugins and economy | 0% | `░░░░░░░░░░` |
 | Infrastructure (CI, parallel ticking, benchmarks) | 33% | `███▎░░░░░░` |
-| **Overall** | **~89%** | `████████▉░` |
+| **Overall** | **~91%** | `█████████▏` |
 
 ## What works today
 
@@ -80,11 +80,14 @@ what is missing in each one.
   daylight, explode or shoot arrows; armor; bows; villagers with trading and professions;
   village raids with ominous bottles, Bad Omen, Raid Omen, raider waves (pillagers, vindicators,
   ravagers, witches, evokers with fangs), boss bar, and Hero of the Village trading discounts.
+- **Redstone:** dust, repeaters, comparators and observers with vanilla's delays, pistons
+  with slime and honey, hoppers, droppers, dispensers and crafters, tripwires, targets and
+  sculk sensors; clocks, piston doors, flying machines and item sorters are tested.
 - **Saving:** everything is stored the way vanilla 26.3 stores it (Anvil regions under
   `dimensions/minecraft/`, `players/data/`, `data/minecraft/`, `level.dat`), so vanilla
   can open Levitas worlds; worlds saved by 1.21.8 builds are upgraded when opened.
 
-Not there yet: storage and TNT minecarts and plugins. See the [roadmap](docs/ROADMAP.md) for the
+Not there yet: the rest of the Nether and the End, and plugins. See the [roadmap](docs/ROADMAP.md) for the
 full list.
 
 ## Playing

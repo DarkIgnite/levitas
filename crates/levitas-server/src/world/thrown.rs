@@ -28,6 +28,13 @@ pub enum ThrownKind {
     Egg,
     SplashPotion,
     LingeringPotion,
+    ExperienceBottle,
+}
+
+impl Thrown {
+    pub(super) fn pos(&self) -> [f64; 3] {
+        self.pos
+    }
 }
 
 impl ThrownKind {
@@ -38,6 +45,7 @@ impl ThrownKind {
             "minecraft:egg" | "minecraft:brown_egg" | "minecraft:blue_egg" => Some(ThrownKind::Egg),
             "minecraft:splash_potion" => Some(ThrownKind::SplashPotion),
             "minecraft:lingering_potion" => Some(ThrownKind::LingeringPotion),
+            "minecraft:experience_bottle" => Some(ThrownKind::ExperienceBottle),
             _ => None,
         }
     }
@@ -49,6 +57,7 @@ impl ThrownKind {
             ThrownKind::Egg => entity_type::EGG,
             ThrownKind::SplashPotion => entity_type::SPLASH_POTION,
             ThrownKind::LingeringPotion => entity_type::LINGERING_POTION,
+            ThrownKind::ExperienceBottle => entity_type::EXPERIENCE_BOTTLE,
         }
     }
 
@@ -60,6 +69,7 @@ impl ThrownKind {
             ThrownKind::SplashPotion | ThrownKind::LingeringPotion => {
                 "minecraft:entity.splash_potion.throw"
             }
+            ThrownKind::ExperienceBottle => "minecraft:entity.experience_bottle.throw",
         }
     }
 }
@@ -142,6 +152,7 @@ impl World {
         self.thrown.insert(t_id, thrown);
         let pitch = 0.4 / (self.rng.f64() as f32 * 0.4 + 0.8);
         self.play_sound_at(kind.sound(), eye, 0.5, pitch, None);
+        super::vibrations::shot(self, id, eye);
         let p = self.players.get_mut(&id).expect("player exists");
         if survival {
             p.inventory.take(slot, 1);
@@ -162,6 +173,29 @@ impl World {
         true
     }
 
+    /// Something a dispenser throws.
+    pub(super) fn throw_from_block(
+        &mut self,
+        kind: ThrownKind,
+        stack: Stack,
+        pos: [f64; 3],
+        vel: [f64; 3],
+    ) {
+        let thrown = Thrown {
+            kind,
+            pos,
+            vel,
+            thrower: 0,
+            age: 0,
+            stack,
+        };
+        let id = next_entity_id();
+        self.broadcast(spawn_packet(id, &thrown), None);
+        self.broadcast(item_data(id, &thrown), None);
+        self.thrown.insert(id, thrown);
+        super::vibrations::shot(self, 0, pos);
+    }
+
     /// A snowball thrown by a mob (a snow golem).
     pub(super) fn throw_snowball(&mut self, thrower: i32, pos: [f64; 3], vel: [f64; 3]) {
         let Some(item) = ItemInfo::id_of("minecraft:snowball") else {
@@ -179,6 +213,7 @@ impl World {
         self.broadcast(spawn_packet(t_id, &thrown), None);
         self.broadcast(item_data(t_id, &thrown), None);
         self.thrown.insert(t_id, thrown);
+        super::vibrations::shot(self, thrower, pos);
     }
 
     /// Throws a splash potion from an entity (like a witch).
@@ -205,6 +240,7 @@ impl World {
         self.broadcast(item_data(t_id, &thrown), None);
         self.thrown.insert(t_id, thrown);
         self.play_sound_at("minecraft:entity.splash_potion.throw", pos, 0.5, 1.0, None);
+        super::vibrations::shot(self, thrower, pos);
     }
 
     /// Thrown things in flight, for a player who just arrived.
@@ -229,6 +265,9 @@ impl World {
             match self.thrown_flight(&mut t) {
                 Some(hit) => {
                     self.broadcast(items::remove_entity(id), None);
+                    if matches!(hit, Hit::Block) {
+                        self.projectile_landed(t.pos, t.vel, false, t.thrower);
+                    }
                     self.thrown_hits(&t, hit);
                 }
                 None => {
@@ -337,6 +376,12 @@ impl World {
                 if has_effects {
                     self.spawn_lingering_cloud(cloud_pos, t.stack.potion, thrower);
                 }
+            }
+            ThrownKind::ExperienceBottle => {
+                // It bursts in blue drops and leaves 3 to 11 experience, 7 on average.
+                self.splash_drops(t.pos);
+                let amount = 3 + self.rng.below(5) + self.rng.below(5);
+                self.spawn_xp(t.pos, amount as i32);
             }
             ThrownKind::EnderPearl => {
                 let Some(id) = thrower.filter(|id| self.players[id].alive) else {

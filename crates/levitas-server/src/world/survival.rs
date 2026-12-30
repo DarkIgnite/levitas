@@ -3,6 +3,7 @@
 
 use levitas_registry::{mob_effect, BlockInfo, OnConsume};
 
+use super::vibrations::{Cause, Event};
 use super::*;
 
 pub const MAX_HEALTH: f32 = 20.0;
@@ -390,7 +391,10 @@ impl World {
         }) {
             self.thorns(id, attacker);
         }
+        let at = self.players[&id].pos;
+        self.game_event(Event::EntityDamage, at, Cause::player(id));
         if dead {
+            self.game_event(Event::EntityDie, at, Cause::player(id));
             self.die(id, kind);
         }
         true
@@ -726,6 +730,7 @@ impl World {
             }
             let to = [x, f64::from(y), z];
             self.play_sound_at("minecraft:item.chorus_fruit.teleport", from, 1.0, 1.0, None);
+            self.game_event(Event::Teleport, from, Cause::player(id));
             self.teleport(id, to);
             self.play_sound_at("minecraft:item.chorus_fruit.teleport", to, 1.0, 1.0, None);
             if let Some(p) = self.players.get_mut(&id) {
@@ -968,6 +973,7 @@ impl World {
             );
         }
         self.stat(id, levitas_registry::stat_type::USED, eaten.item, 1);
+        super::vibrations::consumed(self, id, eaten.item);
         self.advance(id, super::advancements::Trigger::ConsumeItem(eaten));
     }
 

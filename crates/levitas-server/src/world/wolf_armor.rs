@@ -91,6 +91,26 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     }
 }
 
+/// A dispenser's armour on the tamed, grown wolf in front, if it wears none. Returns
+/// whether it took it.
+pub(super) fn dispensed(w: &mut World, id: i32, name: &str, stack: Stack) -> bool {
+    let Some(mut mob) = w.mobs.remove(&id) else {
+        return false;
+    };
+    let takes = name == ARMOR
+        && mob.kind == MobKind::Wolf
+        && mob.owner.is_some()
+        && mob.age >= 0
+        && worn(&mob).is_empty();
+    if takes {
+        pet_mut(&mut mob).armor = stack;
+        w.send_to_viewers(&mob, armor_packet(id, stack));
+        w.play_sound_at("minecraft:item.armor.equip_wolf", mob.pos, 1.0, 1.0, None);
+    }
+    w.mobs.insert(id, mob);
+    takes
+}
+
 impl World {
     /// The owner uses `held` on their wolf: armour goes on, a scute mends it, shears
     /// take it off. Returns whether it was one of those.

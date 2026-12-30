@@ -36,6 +36,11 @@ impl World {
                 return false;
             };
             self.light_fire(target, fire);
+            self.block_event_heard(
+                super::vibrations::Event::BlockPlace,
+                target,
+                super::vibrations::Cause::player(id).with_block(fire),
+            );
         }
         self.play_sound("minecraft:item.flintandsteel.use", pos, None);
         if self.players.get(&id).is_some_and(|p| p.survival()) {

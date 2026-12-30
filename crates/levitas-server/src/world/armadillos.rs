@@ -212,6 +212,19 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     false
 }
 
+/// Brushes a scute off it.
+pub(super) fn brush(w: &mut World, target: i32) {
+    let Some(mob) = w.mobs.get(&target) else {
+        return;
+    };
+    let (pos, baby) = (mob.pos, mob.age < 0);
+    w.drop_scute(pos);
+    // Each of its sounds plays at full, 80% or 90% of the usual pitch.
+    let base = if baby { 1.3 } else { 0.8 };
+    let pitch = (base + w.rng.f64() as f32 * 0.4) * [1.0, 0.8, 0.9][w.rng.below(3) as usize];
+    w.play_sound_at("minecraft:entity.armadillo.brush", pos, 0.9, pitch, None);
+}
+
 pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held: &str) -> bool {
     let Some(mob) = w.mobs.get(&target) else {
         return false;
@@ -221,12 +234,7 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
         return false;
     }
     if held == "minecraft:brush" {
-        let (pos, baby) = (mob.pos, mob.age < 0);
-        w.drop_scute(pos);
-        // Each of its sounds plays at full, 80% or 90% of the usual pitch.
-        let base = if baby { 1.3 } else { 0.8 };
-        let pitch = (base + w.rng.f64() as f32 * 0.4) * [1.0, 0.8, 0.9][w.rng.below(3) as usize];
-        w.play_sound_at("minecraft:entity.armadillo.brush", pos, 0.9, pitch, None);
+        brush(w, target);
         if w.players.get(&player).is_some_and(|p| p.survival()) {
             let event = if slot == OFFHAND {
                 ENTITY_EVENT_OFFHAND_BREAK
@@ -523,6 +531,7 @@ impl World {
         mob.panic = 0;
         let pitch = self.armadillo_pitch(mob);
         self.play_sound_at("minecraft:entity.armadillo.roll", mob.pos, 1.0, pitch, None);
+        super::vibrations::acted(self, id, mob.pos);
     }
 
     /// Starts unrolling.
@@ -531,6 +540,7 @@ impl World {
             return;
         }
         self.set_posture(id, mob, a, Posture::Unrolling);
+        super::vibrations::acted(self, id, mob.pos);
         self.play_sound_at(
             "minecraft:entity.armadillo.unroll_start",
             mob.pos,

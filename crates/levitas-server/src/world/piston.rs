@@ -23,6 +23,7 @@ use levitas_registry::{block_entity_type, STATE_BLOCK};
 use levitas_world::anvil::{state_from_nbt, state_nbt};
 
 use super::redstone::OBSERVER_TICKS;
+use super::vibrations::{Cause, Event};
 use super::*;
 use crate::blocks::piston::{
     arrives_as, can_be_pulled, drags, head, is_extended, is_head, is_moving, is_piston, is_sticky,
@@ -339,6 +340,8 @@ impl World {
         self.unsettle(touched);
         let pitch = 0.6 + self.rng.f64() as f32 * 0.25;
         self.piston_sound("minecraft:block.piston.extend", pos, pitch);
+        let cause = Cause::by(None).with_block(state);
+        self.block_event_heard(Event::BlockActivate, pos, cause);
     }
 
     fn retract(&mut self, pos: BlockPos, state: u16, facing: Dir) {
@@ -398,6 +401,8 @@ impl World {
         self.unsettle(touched);
         let pitch = 0.6 + self.rng.f64() as f32 * 0.2;
         self.piston_sound("minecraft:block.piston.contract", pos, pitch);
+        let cause = Cause::by(None).with_block(state);
+        self.block_event_heard(Event::BlockDeactivate, pos, cause);
     }
 
     /// Lets the blocks around places a move emptied or filled see to their support.

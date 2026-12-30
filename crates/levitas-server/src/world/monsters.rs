@@ -76,7 +76,7 @@ impl World {
         Some((if self.dimension.has_sky() { sky } else { 0 }, block))
     }
 
-    fn raw_light_at(&self, pos: BlockPos) -> Option<(u8, u8)> {
+    pub(super) fn raw_light_at(&self, pos: BlockPos) -> Option<(u8, u8)> {
         if !(MIN_Y..=MAX_Y).contains(&pos.y) {
             return Some((15, 0));
         }
@@ -230,6 +230,11 @@ impl World {
                 mob.fuse = Some(0);
                 self.send_to_viewers(mob, creeper_swell(id, true));
                 self.play_sound_at("minecraft:entity.creeper.primed", mob.pos, 1.0, 0.5, None);
+                self.game_event(
+                    super::vibrations::Event::PrimeFuse,
+                    mob.pos,
+                    super::vibrations::Cause::mob(id),
+                );
             } else if mob.fuse.is_some() && distance > FUSE_CANCEL_DISTANCE {
                 mob.fuse = None;
                 self.send_to_viewers(mob, creeper_swell(id, false));

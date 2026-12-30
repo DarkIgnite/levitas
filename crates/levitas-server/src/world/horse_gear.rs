@@ -297,6 +297,61 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     false
 }
 
+/// A dispenser's saddle, horse armour, carpet or chest on the animal in front, if it is
+/// tamed, grown and has none. Returns whether it took it.
+pub(super) fn dispensed(w: &mut World, id: i32, name: &str, stack: Stack) -> bool {
+    let Some(mob) = w.mobs.get_mut(&id) else {
+        return false;
+    };
+    // A zombie horse takes its gear untamed.
+    let tame = is_tame(mob) || mob.kind == MobKind::ZombieHorse;
+    let (kind, pos) = (mob.kind, mob.pos);
+    if mob.age < 0 || !tame {
+        return false;
+    }
+    if name.ends_with("_carpet") {
+        if !super::llamas::is_llama(kind) || !super::llamas::carpet_item(mob).is_empty() {
+            return false;
+        }
+        let shown = super::llamas::set_carpet(id, mob, stack);
+        mob.persistent = true;
+        w.show_gear(id, shown);
+        w.play_sound_at("minecraft:entity.llama.swag", pos, 1.0, 1.0, None);
+        return true;
+    }
+    let Some(horse) = mob.horse.as_mut() else {
+        return false;
+    };
+    let (shown, sound) = match name {
+        "minecraft:saddle" if horses::takes_saddle(kind) && !horse.saddled => {
+            horse.put_saddle(stack);
+            (
+                horses::saddle_packet(id, horse.saddle_item()),
+                "minecraft:entity.horse.saddle".to_owned(),
+            )
+        }
+        "minecraft:chest" if takes_chest(kind) && horse.chest.is_none() => {
+            horse.chest = Some(vec![Stack::EMPTY; chest_size(kind, horse)]);
+            (
+                has_chest_data(id, true),
+                format!("minecraft:entity.{}.chest", kind.sound()),
+            )
+        }
+        _ if is_horse_armor(name) && wears_armor(kind) && horse.armor.is_empty() => {
+            horse.armor = stack;
+            (
+                body_packet(id, stack),
+                "minecraft:entity.horse.armor".to_owned(),
+            )
+        }
+        _ => return false,
+    };
+    mob.persistent = true;
+    w.show_gear(id, shown);
+    w.play_sound_at(&sound, pos, 1.0, 1.0, None);
+    true
+}
+
 /// A rider pressed the inventory key: the inventory of the tamed horse they sit on opens
 /// (from a camel's back seat too), or a chest boat's chest.
 pub(super) fn open_vehicle_inventory(w: &mut World, id: i32) {

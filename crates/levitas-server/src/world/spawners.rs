@@ -178,6 +178,7 @@ impl World {
             if stands && self.mob_fits(kind, at) {
                 let mob = Mob::new(kind, at, &mut self.rng);
                 super::jockeys::spawn_natural(self, mob);
+                super::vibrations::entity_placed(self, None, at);
                 self.broadcast(
                     Writer::packet(clientbound::LEVEL_EVENT)
                         .i32(LEVEL_EVENT_SPAWNER_SPAWN)

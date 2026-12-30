@@ -62,7 +62,7 @@ pub(super) const BOAT_WIDTH: f64 = 1.375;
 pub(super) const BOAT_HEIGHT: f64 = 0.5625;
 
 /// The boat a placed item makes, if it is one this server places.
-fn boat_kind(item: &str) -> Option<&'static str> {
+pub(super) fn boat_kind(item: &str) -> Option<&'static str> {
     let kind = levitas_registry::ITEMS
         .iter()
         .map(|i| i.name)
@@ -295,12 +295,28 @@ impl World {
         }
         self.boats.insert(boat_id, boat);
         self.play_sound_at("minecraft:entity.boat.paddle_water", at, 1.0, 1.0, None);
+        super::vibrations::entity_placed(self, Some(id), at);
         if survival {
             let p = self.players.get_mut(&id).expect("player exists");
             p.inventory.take(slot, 1);
             let update = p.inventory.set_slot_packet(slot);
             self.send(id, update);
         }
+        true
+    }
+
+    /// Sets the boat called `name` on the water at `at`. Returns whether it is a boat.
+    pub(super) fn launch_boat(&mut self, name: &str, at: [f64; 3], yaw: f32) -> bool {
+        let Some(kind) = boat_kind(name) else {
+            return false;
+        };
+        let boat = Boat::new(kind, at, yaw, &mut self.rng);
+        let boat_id = next_entity_id();
+        for packet in spawn_packets(boat_id, &boat) {
+            self.broadcast(packet, None);
+        }
+        self.boats.insert(boat_id, boat);
+        super::vibrations::entity_placed(self, None, at);
         true
     }
 
@@ -479,6 +495,7 @@ impl World {
             }
         }
         self.broadcast(items::remove_entity(boat_id), None);
+        super::vibrations::entity_gone(self, boat.pos);
         for &s in boat.chest.iter().flat_map(|c| c.iter()) {
             if !s.is_empty() {
                 self.scatter_item(boat.pos, s);

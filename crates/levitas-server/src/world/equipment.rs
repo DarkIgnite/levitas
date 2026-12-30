@@ -603,6 +603,23 @@ pub(super) fn cured(w: &mut World, mob: &mut Mob) {
     }
 }
 
+/// Puts what a dispenser dispenses on a mob that takes up items, if the slot is free.
+/// It keeps it for good, and drops it when it dies.
+pub(super) fn dress(w: &mut World, id: i32, mob: &mut Mob, slot: usize, stack: Stack) -> bool {
+    // These pick things up without the flag that others roll when they spawn.
+    let always = matches!(
+        mob.kind,
+        MobKind::Villager | MobKind::Piglin | MobKind::Pillager
+    );
+    if !(always || picks_up_loot(mob)) || !get(mob, slot).is_empty() {
+        return false;
+    }
+    set_always_dropping(mob, slot, stack);
+    mob.persistent = true;
+    w.send_to_viewers(mob, slot_packet(id, slot, stack));
+    true
+}
+
 /// The slot a picked-up item goes to.
 fn slot_for(stack: Stack) -> usize {
     let Some(info) = ItemInfo::get(stack.item) else {

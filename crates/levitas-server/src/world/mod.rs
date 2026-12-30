@@ -16,6 +16,7 @@ mod axolotls;
 mod bats;
 mod beacon;
 mod bees;
+mod block_index;
 mod block_ticks;
 mod boats;
 mod breeding;
@@ -42,6 +43,7 @@ mod creakings;
 mod critters;
 mod devices;
 pub mod dimension;
+mod dispensing;
 mod dolphins;
 mod dragon;
 mod effects;
@@ -78,6 +80,8 @@ mod kin;
 mod leads;
 mod lectern;
 mod llamas;
+#[cfg(test)]
+mod machine_tests;
 mod maps;
 mod measuring;
 mod minecarts;
@@ -92,6 +96,7 @@ mod pathfinding;
 mod piglins;
 mod piston;
 mod piston_push;
+mod plates;
 mod player_looks;
 mod player_spears;
 mod portal;
@@ -104,7 +109,11 @@ mod redstone_machines;
 mod riding_input;
 mod rockets;
 mod saved_entities;
+#[cfg(test)]
+mod sensing_tests;
+mod shelves;
 mod shields;
+mod shulker_boxes;
 mod shulkers;
 mod signs;
 mod sniffers;
@@ -113,15 +122,20 @@ mod spears;
 mod spiders;
 mod stats;
 mod storage;
+mod stores;
 mod sulfur;
 mod survival;
 mod tablist;
+mod targets;
 mod thrown;
 mod time;
 mod tnt;
+mod touch;
 mod towing;
 pub mod travel;
+mod tripwire;
 mod vehicles;
+mod vibrations;
 mod village_life;
 mod villagers;
 mod wardens;
@@ -816,9 +830,16 @@ struct World {
     /// Ender pearls, snowballs and eggs in flight.
     thrown: HashMap<i32, thrown::Thrown>,
     bullets: HashMap<i32, shulkers::Bullet>,
+    /// Crafters whose mouths are open.
+    open_crafters: Vec<BlockPos>,
+    /// The container broken last, until its item drops (`shulker_boxes.rs`).
+    broken: Option<shulker_boxes::Broken>,
     /// Module-wide state of the mob modules behind `kin.rs`, by module name.
     #[allow(dead_code)]
     kin_state: HashMap<&'static str, Box<dyn std::any::Any + Send>>,
+    /// Where the blocks that feel or hear what goes on around them are.
+    block_index: block_index::BlockIndex,
+    vibrations: vibrations::Vibrations,
     /// Fishing bobbers out, by entity ID.
     bobbers: HashMap<i32, fishing::Bobber>,
     /// Lightning bolts on show: their entity IDs and the tick they go.
@@ -967,7 +988,11 @@ impl World {
             fireballs: HashMap::new(),
             thrown: HashMap::new(),
             bullets: HashMap::new(),
+            open_crafters: Vec::new(),
+            broken: None,
             kin_state: HashMap::new(),
+            block_index: Default::default(),
+            vibrations: Default::default(),
             bobbers: HashMap::new(),
             bolts: Vec::new(),
             area_effect_clouds: HashMap::new(),
@@ -1094,7 +1119,9 @@ impl World {
                 face,
                 cursor,
                 sequence,
-            } => self.use_item_on(id, hand, pos, face, cursor, sequence),
+            } => vibrations::using_block(self, id, hand, pos, |w| {
+                w.use_item_on(id, hand, pos, face, cursor, sequence)
+            }),
             Event::UseItem { id, hand, sequence } => self.use_item(id, hand, sequence),
             Event::CreativeSlot { id, slot, stack } => self.creative_slot(id, slot, stack),
             Event::ContainerClick {
@@ -1712,6 +1739,7 @@ impl World {
             }
             DROP_STACK | DROP_ITEM if alive => self.drop_held(id, status == DROP_STACK),
             RELEASE_USE_ITEM => {
+                vibrations::item_let_go(self, id);
                 if let Some(p) = self.players.get_mut(&id) {
                     p.eating = None;
                     p.brushing = None;
@@ -1850,6 +1878,8 @@ impl World {
                 }
             }
             self.wear_tool(id, state);
+        } else if crate::blocks::name(state).ends_with("shulker_box") {
+            self.drop_full_box(pos, state);
         } else if let Some(other) = crate::blocks::other_part(state, pos) {
             // In creative the other half goes too, without dropping anything.
             if crate::blocks::same_block(self.block(other), state) {
@@ -1994,7 +2024,7 @@ impl World {
             self.tick_time();
         }
         self.tick_weather_effects();
-        self.tick_pressure_plates();
+        self.tick_touched_blocks();
         self.tick_falling_blocks();
         self.tick_tnt();
         self.tick_mobs();
@@ -2039,6 +2069,7 @@ impl World {
         self.tick_furnaces();
         self.tick_campfires();
         self.tick_hoppers();
+        self.tick_crafters();
         self.track_ground_entities();
         self.tick_brushing();
         self.tick_brushables();
@@ -2352,6 +2383,7 @@ impl World {
         self.dirty.insert((cx, cz));
         if old != state {
             self.block_changed(pos, old, state);
+            self.block_index.changed(pos, old, state);
         }
         self.light
             .block_changed(&mut self.chunks, [pos.x, pos.y, pos.z], old, state);

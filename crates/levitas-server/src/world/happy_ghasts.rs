@@ -701,6 +701,35 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
     took
 }
 
+/// A dispenser's harness on the grown happy ghast in front, if it wears none. Returns
+/// whether it took it.
+pub(super) fn dispensed(w: &mut World, id: i32, name: &str, stack: Stack) -> bool {
+    if !levitas_registry::item_has_tag(name, HARNESSES) {
+        return false;
+    }
+    let Some(mut mob) = w.mobs.remove(&id) else {
+        return false;
+    };
+    let takes =
+        mob.kind == MobKind::HappyGhast && mob.age >= 0 && ghast(&mut mob).harness.is_empty();
+    if takes {
+        put_on(w, id, &mut mob, stack);
+    }
+    w.mobs.insert(id, mob);
+    takes
+}
+
+/// Puts a harness on.
+fn put_on(w: &mut World, id: i32, mob: &mut Mob, worn: Stack) {
+    let at = mob.pos;
+    let st = ghast(mob);
+    st.harness = worn;
+    st.set_home(at);
+    mob.persistent = true;
+    w.send_to_viewers(mob, harness_packet(id, worn));
+    w.play_sound_at("minecraft:entity.happy_ghast.equip", at, 1.0, 1.0, None);
+}
+
 fn use_on_ghast(
     w: &mut World,
     player: i32,
@@ -760,13 +789,7 @@ fn use_on_ghast(
         if worn.is_empty() {
             return false;
         }
-        let at = mob.pos;
-        let st = ghast(mob);
-        st.harness = worn;
-        st.set_home(at);
-        mob.persistent = true;
-        w.send_to_viewers(mob, harness_packet(id, worn));
-        w.play_sound_at("minecraft:entity.happy_ghast.equip", at, 1.0, 1.0, None);
+        put_on(w, id, mob, worn);
         if survival {
             use_up(w, player, slot);
         }

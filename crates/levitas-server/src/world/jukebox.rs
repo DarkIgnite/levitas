@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use levitas_nbt::Compound;
+use levitas_nbt::{Compound, Tag};
 use levitas_registry::SyncedRegistry;
 use serde_json::Value;
 
@@ -95,7 +95,13 @@ impl Jukebox {
                 .map_or(Stack::EMPTY, Stack::from_nbt)],
             ..Default::default()
         };
-        j.played = nbt.int("ticks_since_song_started").unwrap_or(0).max(0) as u64;
+        j.played = nbt
+            .get("ticks_since_song_started")
+            .and_then(Tag::as_i64)
+            .unwrap_or(0)
+            .max(0) as u64;
+        // A disc that has played to its end does not start over.
+        j.finished = song_of(j.items[0]).is_some_and(|s| j.played >= s.ticks);
         j
     }
 
@@ -194,6 +200,22 @@ impl World {
         let state = self.block(pos);
         self.set_block(pos, blocks::with_bool(state, "has_record", true));
         self.jukebox_changed(pos);
+    }
+
+    /// A hopper or dropper put `disc` into the jukebox at `pos`.
+    pub(super) fn disc_put_in(&mut self, pos: BlockPos, disc: Stack) {
+        self.insert_disc(pos, disc);
+    }
+
+    /// A hopper took the disc out of the jukebox at `pos`.
+    pub(super) fn disc_taken_out(&mut self, pos: BlockPos) {
+        if let Some(BlockEntity::Jukebox(j)) = self.block_entities.get_mut(&pos) {
+            j.playing = false;
+            j.played = 0;
+            j.finished = false;
+        }
+        let state = self.block(pos);
+        self.set_block(pos, blocks::with_bool(state, "has_record", false));
     }
 
     fn jukebox_changed(&mut self, pos: BlockPos) {

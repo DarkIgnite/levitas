@@ -43,6 +43,10 @@ pub const KNOWN: &[&str] = &[
     crate::buckets::TROPICAL_PATTERN_COLOR,
 ];
 
+/// How many different sets of components are kept. Nothing is ever forgotten, as a stack
+/// anywhere may still hold a handle, so this only stops a runaway.
+const MOST: usize = 1 << 20;
+
 struct Store {
     all: Vec<Compound>,
     index: HashMap<Vec<u8>, u32>,
@@ -75,7 +79,7 @@ pub fn unknown_of(components: &Compound) -> Option<u32> {
     if let Some(&id) = s.index.get(&key) {
         return Some(id);
     }
-    if s.all.len() >= 1 << 16 {
+    if s.all.len() >= MOST {
         return None;
     }
     let id = s.all.len() as u32;

@@ -125,6 +125,15 @@ impl PalettedContainer {
         }
     }
 
+    /// Whether a value `wanted` picks might be in the container (see `may_contain`).
+    pub fn may_contain_any(&self, wanted: impl Fn(u16) -> bool) -> bool {
+        match &self.storage {
+            Storage::Single(v) => wanted(*v),
+            Storage::Indirect { palette, .. } => palette.iter().any(|&v| wanted(v)),
+            Storage::Direct(_) => true,
+        }
+    }
+
     /// Builds a container holding `values` (one per entry), in the most compact form.
     pub fn from_values(kind: Kind, values: &[u16]) -> Self {
         assert_eq!(values.len(), kind.entries);
