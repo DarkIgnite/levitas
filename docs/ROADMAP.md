@@ -234,6 +234,7 @@ Known gaps are listed under each phase instead of being hidden.
       damage and speed from the data generator, charge, critical hits, sprint knockback,
       sweeping sword blows, weapon wear, attack sounds. Players get vanilla's short
       invulnerability after a hit.
+      Missing: spears in players' hands (charging, their reach, several targets, Lunge).
 - [x] Armor and armor toughness, shields, damage types and immunities. Worn armor
       reduces mob and explosion damage by the wiki's formula and wears down;
       protection enchantments work. Shields (`world/shields.rs`) block hits, arrows,
@@ -498,8 +499,17 @@ Known gaps are listed under each phase instead of being hidden.
       work (`world/leads.rs`): leashing, pulling and snapping, leash knots on fences,
       saved as vanilla. Cats, parrots, horses and llamas are tamed too. Mobs hold leads too, and shears cut
       them.
-- [ ] Last details: leads on boats and on a happy ghast's harness, mobs charging with
-      spears, hoglin jockeys, armour of magma cubes, wolves' anger saved with them.
+- [x] Last details. Boats and rafts take leads, are towed, and hang with big mobs under a
+      happy ghast on four leads (`world/towing.rs`); rockets used while gliding and
+      projectiles hitting the knot break leads. Mobs ride boats and minecarts and are saved
+      in them (`world/vehicles.rs`). Anger is saved as `anger_end_time` and `angry_at`
+      (`world/anger.rs`). Mobs with spears charge, back off and charge again
+      (`world/spears.rs`); baby piglins ride baby hoglins, three high
+      (`world/hoglin_jockeys.rs`); zombie horsemen spawn (`world/zombie_horsemen.rs`); mobs
+      hit by a stray blow turn on whoever dealt it (`world/grudges.rs`). Figures the wiki
+      does not give (pull of a towed boat, retreat distances) are Levitas' own. Small gaps:
+      a shot through the rope of a lead does nothing, anger at other mobs is not saved,
+      flying mobs do not chase a mob that hurt them.
 
 ## Phase 6: Farming, nature and time
 

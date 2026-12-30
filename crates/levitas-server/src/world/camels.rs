@@ -123,15 +123,25 @@ fn roll(rng: &mut Rng, (lo, hi): (u32, u32)) -> u32 {
     lo + rng.below(hi - lo + 1)
 }
 
-/// A camel husk no player has had to do with yet: it comes and goes as monsters do.
+/// A camel husk or zombie horse no player has had to do with yet: it comes and goes as
+/// monsters do.
 pub(super) fn wild_husk(mob: &Mob) -> bool {
-    mob.kind == MobKind::CamelHusk && !mob.persistent && mob.name.is_none() && mob.leash.is_none()
+    monster_mount(mob.kind)
+        && !mob.persistent
+        && mob.name.is_none()
+        && mob.leash.is_none()
+        && mob.owner.is_none()
 }
 
-/// A player used something on the mob: a camel husk stays from then on.
+/// The mounts that spawn as monsters, under a rider.
+fn monster_mount(kind: MobKind) -> bool {
+    matches!(kind, MobKind::CamelHusk | MobKind::ZombieHorse)
+}
+
+/// A player used something on the mob: a camel husk or zombie horse stays from then on.
 pub(super) fn touched(w: &mut World, target: i32) {
     if let Some(mob) = w.mobs.get_mut(&target) {
-        mob.persistent |= mob.kind == MobKind::CamelHusk;
+        mob.persistent |= monster_mount(mob.kind);
     }
 }
 

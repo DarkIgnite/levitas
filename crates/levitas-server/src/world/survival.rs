@@ -63,6 +63,8 @@ pub enum Damage {
     FallingStalactite,
     /// Hit by a mob, named as in death messages ("Zombie").
     Mob(&'static str),
+    /// Run through by the spear of a mob, named as in death messages.
+    Spear(&'static str),
     /// Caught in an explosion caused by what is named.
     Explosion(&'static str),
     /// Shot by an arrow from what is named.
@@ -99,6 +101,7 @@ impl Damage {
             Damage::FallingBlock => "minecraft:falling_block",
             Damage::FallingStalactite => "minecraft:falling_stalactite",
             Damage::Mob(_) => "minecraft:mob_attack",
+            Damage::Spear(_) => "minecraft:spear",
             Damage::Explosion(_) => "minecraft:explosion",
             Damage::Arrow(_) => "minecraft:arrow",
             Damage::Drown => "minecraft:drown",
@@ -122,6 +125,7 @@ impl Damage {
         matches!(
             self,
             Damage::Mob(_)
+                | Damage::Spear(_)
                 | Damage::Player(_)
                 | Damage::Arrow(_)
                 | Damage::Fireball(_)
@@ -140,6 +144,7 @@ impl Damage {
             Damage::FallingBlock => format!("{name} was squashed by a falling block"),
             Damage::FallingStalactite => format!("{name} was skewered by a falling stalactite"),
             Damage::Mob(mob) => format!("{name} was slain by {mob}"),
+            Damage::Spear(mob) => format!("{name} was speared by {mob}"),
             Damage::Explosion(by) => format!("{name} was blown up by {by}"),
             Damage::Arrow(by) => format!("{name} was shot by {by}"),
             Damage::Drown => format!("{name} drowned"),
@@ -164,6 +169,7 @@ impl Damage {
         matches!(
             self,
             Damage::Mob(_)
+                | Damage::Spear(_)
                 | Damage::Player(_)
                 | Damage::Explosion(_)
                 | Damage::Arrow(_)
@@ -269,7 +275,9 @@ impl World {
         if let Some((from, axe)) = source.and_then(|s| self.attacker(s)) {
             let axe = axe && matches!(kind, Damage::Player(_));
             if kind.blockable() && self.shield_blocks(id, amount, from, axe) {
-                if let (Some(attacker), Damage::Mob(_) | Damage::Player(_)) = (source, kind) {
+                if let (Some(attacker), Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_)) =
+                    (source, kind)
+                {
                     self.shield_knockback(id, attacker);
                 }
                 return false;
@@ -305,7 +313,11 @@ impl World {
         if let Some(attacker) = source.filter(|_| {
             matches!(
                 kind,
-                Damage::Mob(_) | Damage::Player(_) | Damage::Arrow(_) | Damage::Fireball(_)
+                Damage::Mob(_)
+                    | Damage::Spear(_)
+                    | Damage::Player(_)
+                    | Damage::Arrow(_)
+                    | Damage::Fireball(_)
             )
         }) {
             self.fox_defences.push((id, attacker));
@@ -363,7 +375,7 @@ impl World {
         }
         // Thorns hurts whoever struck in melee.
         if let Some(attacker) =
-            source.filter(|_| matches!(kind, Damage::Mob(_) | Damage::Player(_)))
+            source.filter(|_| matches!(kind, Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_)))
         {
             self.thorns(id, attacker);
         }

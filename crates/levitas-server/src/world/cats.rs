@@ -207,7 +207,8 @@ pub(super) fn keeps_away(w: &mut World, mob: &mut Mob) -> bool {
         // One already hissing goes on.
         MobKind::Creeper if mob.fuse.is_none() => CREEPER_KEEPS,
         MobKind::Phantom => PHANTOM_KEEPS,
-        kind if skeleton(kind) => SKELETON_KEEPS,
+        // Once a wolf has bitten it, a skeleton fights that wolf instead.
+        kind if skeleton(kind) && mob.grudge.is_none() => SKELETON_KEEPS,
         _ => return false,
     };
     let scarer = w

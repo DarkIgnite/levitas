@@ -46,8 +46,8 @@ what is missing in each one.
 | 1. Persistence (saving worlds, players, chunks) | 100% | `██████████` |
 | 2. Blocks behave correctly | 100% | `██████████` |
 | 3. Fluids, gravity and light | 100% | `██████████` |
-| 4. Combat and basic entities | 100% | `██████████` |
-| 5. Mobs | 98% | `█████████▊` |
+| 4. Combat and basic entities | 98% | `█████████▊` |
+| 5. Mobs | 100% | `██████████` |
 | 6. Farming, nature and time | 100% | `██████████` |
 | 7. Redstone | 68% | `██████▊░░░` |
 | 8. Progression (enchanting, brewing, ...) | 100% | `██████████` |

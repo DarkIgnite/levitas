@@ -401,7 +401,12 @@ pub(super) fn attack_bonus(mob: &Mob) -> f32 {
 
 /// The mob's armour points and toughness: its natural armour and what it wears.
 pub(super) fn armor(mob: &Mob) -> (f32, f32) {
-    let natural = mob.kind.stats().map_or(0.0, |s| s.armor);
+    let natural = if mob.kind == MobKind::MagmaCube {
+        // Three points a size, as its page has it: 3, 6 and 12 (slimes have none).
+        3.0 * f32::from(mob.slime_size)
+    } else {
+        mob.kind.stats().map_or(0.0, |s| s.armor)
+    };
     let Some(g) = &mob.gear else {
         return (natural, 0.0);
     };
@@ -1213,5 +1218,19 @@ mod tests {
         assert!(!wears_helmet(&z), "it broke");
         assert!(shielded > 0);
         assert!(!helmet_shields(&mut w, id, &mut z));
+    }
+
+    #[test]
+    fn magma_cubes_have_three_points_of_armor_a_size_and_slimes_none() {
+        let mut w = flat_world();
+        for (size, points) in [(1, 3.0), (2, 6.0), (4, 12.0)] {
+            for (kind, points) in [(MobKind::MagmaCube, points), (MobKind::Slime, 0.0)] {
+                let mut m = Mob::new(kind, [0.5, -60.0, 0.5], &mut w.rng);
+                m.slime_size = size;
+                assert_eq!(armor(&m), (points, 0.0), "{kind:?} {size}");
+                let left = after_armor(&m, 4.0, "minecraft:player_attack");
+                assert_eq!(left < 4.0, points > 0.0, "{kind:?} {size}: {left}");
+            }
+        }
     }
 }

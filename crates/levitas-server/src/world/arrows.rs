@@ -398,7 +398,7 @@ impl World {
                     );
                 }
                 if !arrow.by_player {
-                    self.wolf_struck_by(id, arrow.shooter);
+                    super::grudges::provoke(self, id, arrow.shooter);
                 }
                 if arrow.punch > 0 {
                     let punch = 0.6 * f64::from(arrow.punch);

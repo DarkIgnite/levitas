@@ -235,18 +235,19 @@ mod tests {
     }
 
     #[test]
-    fn the_husk_strikes_players_standing_by_the_camel() {
+    fn the_husk_charges_at_players_from_the_camel() {
         let mut w = flat_world();
-        let (alice, _frames) = add_player(&mut w, [2.0, -60.0, 0.5]);
-        let (camel, _, parched) = jockey(&mut w);
+        let (alice, _frames) = add_player(&mut w, [8.5, -60.0, 0.5]);
+        let (_camel, husk, parched) = jockey(&mut w);
         w.mobs.remove(&parched);
-        let hurt = (0..100).any(|_| {
+        let mut lowered = false;
+        let hurt = (0..600).any(|_| {
             w.tick += 1;
-            w.mobs.get_mut(&camel).unwrap().pos = [0.5, -60.0, 0.5];
             w.tick_mobs();
+            lowered |= super::super::spears::charging(&w.mobs[&husk]);
             w.players[&alice].health < 20.0
         });
-        assert!(hurt);
+        assert!(lowered && hurt);
     }
 
     #[test]

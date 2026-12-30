@@ -1166,7 +1166,7 @@ pub struct Mob {
     pub health: f32,
     pub(super) fall_distance: f64,
     pub(super) hurt_ticks: u32,
-    last_damage: f32,
+    pub(super) last_damage: f32,
     dying: Option<u32>,
     pub(super) panic: u32,
     /// Where the mob is walking to, and for how many more ticks it tries.
@@ -1284,6 +1284,10 @@ pub struct Mob {
     pub jockey: Option<Box<super::jockeys::Jockey>>,
     /// What it holds and wears, and whether it picks up loot (`equipment.rs`).
     pub gear: Option<Box<super::equipment::Equipment>>,
+    /// The spear charge it is making (`spears.rs`).
+    pub(super) spear: Option<Box<super::spears::Charge>>,
+    /// The mob that hurt it last and that it has turned on (`grudges.rs`).
+    pub(super) grudge: Option<i32>,
     /// A zombie drowning or a skeleton freezing into another kind (`conversions.rs`).
     pub(super) conversion: super::conversions::Conversion,
 }
@@ -1430,6 +1434,8 @@ impl Mob {
             sitting: false,
             collar: super::wolves::DEFAULT_COLLAR,
             gear: None,
+            spear: None,
+            grudge: None,
             conversion: Default::default(),
         };
         super::equipment::give_defaults(&mut mob);
@@ -1589,6 +1595,7 @@ impl Mob {
             packets.push(self.mooshroom_data(id));
         }
         packets.extend(super::equipment::spawn_extras(id, self));
+        packets.extend(super::spears::spawn_extras(id, self));
         packets.extend(super::conversions::spawn_extras(id, self));
         if let Some(name) = self.name {
             packets.push(name_data(id, name));
@@ -2267,7 +2274,10 @@ impl World {
                 mob.unseen.saturating_add(1)
             };
             if self.despawns(&mob)
-                || (peaceful && (mob.kind.is_monster() || super::camels::wild_husk(&mob)))
+                || (peaceful
+                    && (mob.kind.is_monster()
+                        // Zombie horses do without a rider in peace.
+                        || (mob.kind != MobKind::ZombieHorse && super::camels::wild_husk(&mob))))
             {
                 self.stop_breaking(id, &mut mob);
                 self.send_to_viewers(&mob, items::remove_entity(id));
@@ -2409,6 +2419,7 @@ impl World {
                 continue; // a skeleton trap that ran out
             }
             super::equipment::tick(self, id, &mut mob);
+            super::spears::tick(self, id, &mut mob);
             super::conversions::tick(self, id, &mut mob);
             if self.ride_along(id, &mut mob) {
                 // Sitting in a boat or minecart: carried, not walking.
@@ -3240,6 +3251,7 @@ impl World {
                 .map_or(Enchantments::NONE, |p| p.inventory.held(p.held).enchants);
             if mob.kind.is_monster() {
                 mob.hunting = Some(attacker);
+                mob.grudge = None;
             }
         }
         if mob.kind == MobKind::IronGolem {
