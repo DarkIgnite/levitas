@@ -702,6 +702,7 @@ impl World {
                 let length = d[0].hypot(d[1]).max(1e-6);
                 let away = [d[0] / length, d[1] / length];
                 self.bite_prey(mob, prey, damage, away);
+                super::grudges::provoke(self, prey, id);
             }
             (None, None) => {}
         }
@@ -751,8 +752,8 @@ impl World {
         else {
             return;
         };
-        let spared = self.mobs.get(&foe).is_none_or(|f| {
-            !f.alive()
+        let spared = self.known_mob(foe).is_none_or(|f| {
+            !f.alive
                 || (owner.is_some()
                     && (f.owner == owner || matches!(f.kind, MobKind::Creeper | MobKind::Ghast)))
         });

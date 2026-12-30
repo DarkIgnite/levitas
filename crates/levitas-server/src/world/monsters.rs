@@ -103,6 +103,8 @@ impl World {
     /// the monster is gone (a creeper that exploded).
     pub(super) fn hunt(&mut self, id: i32, mob: &mut Mob) -> bool {
         mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
+        // A mob that hurt it comes before any player (`grudges.rs`).
+        let grudge = super::grudges::held(self, mob);
         // Creepers and phantoms keep away from cats, skeletons from wolves (`cats.rs`).
         if super::cats::keeps_away(self, mob) {
             return false;
@@ -113,7 +115,7 @@ impl World {
         // Zombified piglins and endermen leave players alone unless angered.
         if matches!(mob.kind, MobKind::ZombifiedPiglin | MobKind::Enderman) {
             mob.anger = mob.anger.saturating_sub(1);
-            if mob.anger == 0 {
+            if mob.anger == 0 && grudge.is_none() {
                 mob.hunting = None;
                 return false;
             }
@@ -139,7 +141,7 @@ impl World {
         }
         // Spiders only turn hostile in the dark (unless something provoked them).
         let hostile = mob.kind.family() != MobKind::Spider || self.light_level(head) <= 7;
-        if mob.hunting.is_none() && hostile {
+        if mob.hunting.is_none() && hostile && grudge.is_none() {
             mob.hunting = self
                 .players
                 .iter()
@@ -161,13 +163,15 @@ impl World {
         } else if mob.kind.is_raider()
             || mob.kind.family() == MobKind::Zombie
             || mob.kind == MobKind::ZombieVillager
+            || grudge.is_some()
         {
             let prey_valid = mob
                 .prey
                 .and_then(|mid| self.mobs.get(&mid))
                 .is_some_and(|m| {
                     m.alive()
-                        && matches!(m.kind, MobKind::Villager | MobKind::IronGolem)
+                        && (matches!(m.kind, MobKind::Villager | MobKind::IronGolem)
+                            || mob.prey == grudge)
                         && horizontal_distance(m.pos, mob.pos) <= range
                 });
             if !prey_valid {
@@ -198,6 +202,11 @@ impl World {
             return false;
         };
         mob.head_yaw = yaw_towards(mob.pos, target);
+        // Those with a spear charge with it (`spears.rs`).
+        let foe = mob.prey.filter(|_| target_is_mob).or(mob.hunting);
+        if foe.is_some_and(|foe| super::spears::fight(self, id, mob, foe)) {
+            return false;
+        }
         if super::jockeys::mount_of(mob).is_some() {
             // A rider's mount finds the way (spiders' paths go up walls, `spiders.rs`).
             mob.target = Some(([target[0], target[2]], 20));
@@ -298,14 +307,20 @@ impl World {
             reach += mount.size().0 / 2.0;
             above_ground = (mob.pos[1] - mount.pos[1]).max(0.0);
         }
-        if distance <= reach
-            && dy < 1.5
+        // A spear in any other hands jabs from further off, but not close by.
+        let jab = super::spears::jab_range(mob);
+        if jab.map_or(distance <= reach, |(near, far)| {
+            (near..=far).contains(&distance)
+        }) && dy < 1.5
             && dy > -1.5 - above_ground
             && mob.attack_cooldown == 0
             && mob.attack_damage() > 0.0
         {
             mob.attack_cooldown = ATTACK_TICKS;
             self.send_to_viewers(mob, super::swing(id, 0));
+            if jab.is_some() {
+                super::spears::jabbed(self, mob);
+            }
             if mob.kind == MobKind::Ravager {
                 self.play_sound_at("minecraft:entity.ravager.attack", mob.pos, 1.0, 1.0, None);
             }
@@ -319,44 +334,8 @@ impl World {
                 if let Some(mid) = mob.prey {
                     if let Some(mut target_mob) = self.mobs.remove(&mid) {
                         let will_kill = target_mob.health - damage <= 0.0;
-                        // Villagers killed by zombies turn: never on Easy, half the time
-                        // on Normal, always on Hard.
-                        let turns = match crate::rules::difficulty() {
-                            crate::rules::Difficulty::Hard => true,
-                            crate::rules::Difficulty::Normal => self.rng.below(2) == 0,
-                            _ => false,
-                        };
-                        if will_kill
-                            && turns
-                            && target_mob.kind == MobKind::Villager
-                            && (mob.kind.family() == MobKind::Zombie
-                                || mob.kind == MobKind::ZombieVillager)
-                        {
-                            let pos = target_mob.pos;
-                            let mut villager = target_mob.villager.take();
-                            if let Some(v) = villager.as_mut() {
-                                v.customer = None;
-                            }
-                            let mut zv = Mob::new(MobKind::ZombieVillager, pos, &mut self.rng);
-                            zv.villager = villager;
-                            // The same creature, turned.
-                            zv.uuid = target_mob.uuid;
-                            zv.name = target_mob.name;
-                            zv.age = target_mob.age;
-                            zv.yaw = target_mob.yaw;
-                            zv.viewers = std::mem::take(&mut target_mob.viewers);
-                            self.send_to_viewers(&zv, items::remove_entity(mid));
-                            for p in zv.spawn_packets(mid) {
-                                self.send_to_viewers(&zv, p);
-                            }
-                            self.play_sound_at(
-                                "minecraft:entity.zombie_villager.converted",
-                                pos,
-                                1.0,
-                                1.0,
-                                None,
-                            );
-                            self.mobs.insert(mid, zv);
+                        if will_kill && self.infects(mob.kind, target_mob.kind) {
+                            self.infect(mid, target_mob);
                         } else {
                             self.hurt_mob(mid, &mut target_mob, damage, "mob");
                             // Dead ones too: their death plays out and clients drop them.
@@ -377,6 +356,47 @@ impl World {
             }
         }
         false
+    }
+
+    /// Whether a villager `killer` kills turns: only for zombies, never on Easy, half
+    /// the time on Normal, always on Hard.
+    pub(super) fn infects(&mut self, killer: MobKind, victim: MobKind) -> bool {
+        victim == MobKind::Villager
+            && (killer.family() == MobKind::Zombie || killer == MobKind::ZombieVillager)
+            && match crate::rules::difficulty() {
+                crate::rules::Difficulty::Hard => true,
+                crate::rules::Difficulty::Normal => self.rng.below(2) == 0,
+                _ => false,
+            }
+    }
+
+    /// A villager killed by a zombie turns into a zombie villager.
+    pub(super) fn infect(&mut self, mid: i32, mut target_mob: Mob) {
+        let pos = target_mob.pos;
+        let mut villager = target_mob.villager.take();
+        if let Some(v) = villager.as_mut() {
+            v.customer = None;
+        }
+        let mut zv = Mob::new(MobKind::ZombieVillager, pos, &mut self.rng);
+        zv.villager = villager;
+        // The same creature, turned.
+        zv.uuid = target_mob.uuid;
+        zv.name = target_mob.name;
+        zv.age = target_mob.age;
+        zv.yaw = target_mob.yaw;
+        zv.viewers = std::mem::take(&mut target_mob.viewers);
+        self.send_to_viewers(&zv, items::remove_entity(mid));
+        for p in zv.spawn_packets(mid) {
+            self.send_to_viewers(&zv, p);
+        }
+        self.play_sound_at(
+            "minecraft:entity.zombie_villager.converted",
+            pos,
+            1.0,
+            1.0,
+            None,
+        );
+        self.mobs.insert(mid, zv);
     }
 
     /// Whether a monster may appear at `pos`: husks, strays and parched only where the sky
@@ -1083,7 +1103,10 @@ impl World {
             } else {
                 self.monster_can_spawn(pos, any_light) && self.mob_fits(kind, at)
             };
-            if placed && self.sky_allows(kind, pos) {
+            if placed
+                && self.sky_allows(kind, pos)
+                && (kind != MobKind::ZombieHorse || super::zombie_horsemen::place(self, pos))
+            {
                 let actual_kind = if kind == MobKind::Zombie && self.rng.below(20) == 0 {
                     MobKind::ZombieVillager
                 } else {

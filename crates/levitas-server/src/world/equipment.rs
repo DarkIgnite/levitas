@@ -401,7 +401,12 @@ pub(super) fn attack_bonus(mob: &Mob) -> f32 {
 
 /// The mob's armour points and toughness: its natural armour and what it wears.
 pub(super) fn armor(mob: &Mob) -> (f32, f32) {
-    let natural = mob.kind.stats().map_or(0.0, |s| s.armor);
+    let natural = if mob.kind == MobKind::MagmaCube {
+        // Three points a size, as its page has it: 3, 6 and 12 (slimes have none).
+        3.0 * f32::from(mob.slime_size)
+    } else {
+        mob.kind.stats().map_or(0.0, |s| s.armor)
+    };
     let Some(g) = &mob.gear else {
         return (natural, 0.0);
     };

@@ -223,6 +223,33 @@ pub struct ItemInfo {
     /// The chance in percent that the item raises a composter's level (the first layer
     /// always takes); 0 for items that cannot be composted.
     pub compost: u8,
+    /// How it strikes in a charge, for spears.
+    pub kinetic: Option<Kinetic>,
+}
+
+/// The `minecraft:kinetic_weapon` component of a spear: its charge attack, which hurts
+/// by the speed of the two meeting each other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Kinetic {
+    /// Ticks from lowering it until it strikes.
+    pub delay: u32,
+    /// Damage for each block a second of the relative speed (rounded down).
+    pub damage_multiplier: f32,
+    /// When it hurts (by the relative speed), pushes back and throws off mounts (by the
+    /// attacker's own speed).
+    pub damage: KineticLimit,
+    pub knockback: KineticLimit,
+    pub dismount: KineticLimit,
+    pub sound: &'static str,
+    pub hit_sound: &'static str,
+}
+
+/// For how many ticks past the delay one effect of a charge lasts, and the speed in
+/// blocks a second it takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KineticLimit {
+    pub ticks: u32,
+    pub speed: f64,
 }
 
 impl ItemInfo {

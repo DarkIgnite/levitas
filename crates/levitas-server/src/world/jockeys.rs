@@ -99,6 +99,9 @@ const SEAT_HEIGHT: f64 = 0.75;
 /// gives no figures).
 const FRONT_SEAT: f64 = 0.5;
 const BACK_SEAT: f64 = -0.7;
+/// How much faster a mount goes while its rider charges with a spear. The wiki says the
+/// rider's own haste is applied to its mount's walking speed, but not how much it is.
+const GALLOP: f64 = 2.0;
 /// Ticks a lightning bolt is shown.
 const BOLT_TICKS: u64 = 10;
 
@@ -117,6 +120,8 @@ pub struct Jockey {
     pub reinforce: Option<f64>,
     /// Ticks until a drowned can throw its trident again.
     pub throw_cooldown: u32,
+    /// A mount whose rider charges with a spear: it gallops.
+    pub gallop: bool,
 }
 
 fn state(mob: &mut Mob) -> &mut Jockey {
@@ -141,6 +146,9 @@ fn item(name: &str) -> Option<Stack> {
 
 /// How much faster than its kind it walks: babies of the zombies are quicker.
 pub(super) fn speed_factor(mob: &Mob) -> f64 {
+    if mob.jockey.as_ref().is_some_and(|j| j.gallop) {
+        return GALLOP;
+    }
     if mob.age < 0 && zombie_kin(mob.kind) {
         BABY_SPEED
     } else if mob.age < 0 && mob.kind == MobKind::Piglin {
@@ -259,6 +267,66 @@ pub(super) fn link(w: &mut World, rider: i32, mount: i32) {
     w.mobs.insert(mount, m);
 }
 
+/// The mob `mob` gets on the mob `mount` during its own turn (`link` is for two mobs
+/// both in the world). Returns whether it did.
+pub(super) fn get_on(w: &mut World, id: i32, mob: &mut Mob, mount: i32) -> bool {
+    let Some(mut m) = w.mobs.remove(&mount) else {
+        return false;
+    };
+    let alive = m.alive();
+    if alive {
+        let j = state(&mut m);
+        if !j.passengers.contains(&id) {
+            j.passengers.push(id);
+        }
+        let packet = passengers_packet(mount, &j.passengers);
+        w.send_to_viewers(&m, packet);
+        mob.pos = m.pos;
+        mob.vehicle = Some(mount);
+        mob.fall_distance = 0.0;
+        state(mob).mount = Some(mount);
+    }
+    w.mobs.insert(mount, m);
+    alive
+}
+
+/// The mob `mob`, which is not in `World::mobs` now, gets off the mob it rides, if any.
+/// Returns whether it was riding one.
+pub(super) fn get_off(w: &mut World, id: i32, mob: &mut Mob) -> bool {
+    let Some(mount) = mob.jockey.as_mut().and_then(|j| j.mount.take()) else {
+        return false;
+    };
+    if mob.vehicle == Some(mount) {
+        mob.vehicle = None;
+    }
+    let ground = w.mobs.get(&root(w, id, Some(mount))).map(|m| m.pos);
+    if let Some(mut m) = w.mobs.remove(&mount) {
+        // Down where its mount stands, not up where it sat.
+        mob.pos = ground.unwrap_or(m.pos);
+        if let Some(j) = m.jockey.as_mut() {
+            j.passengers.retain(|&p| p != id);
+            let packet = passengers_packet(mount, &j.passengers);
+            w.send_to_viewers(&m, packet);
+        }
+        w.mobs.insert(mount, m);
+    }
+    true
+}
+
+/// The lowest mount under the mob `id` (whose own is `mount`), or itself.
+pub(super) fn root(w: &World, id: i32, mount: Option<i32>) -> i32 {
+    let mut at = id;
+    let mut below = mount;
+    for _ in 0..8 {
+        let Some(m) = below else {
+            break;
+        };
+        at = m;
+        below = w.mobs.get(&m).and_then(mount_of);
+    }
+    at
+}
+
 /// The regional difficulty at `pos` (0 to 6.75), from the difficulty, the days the
 /// world has run and the moon; Levitas does not count the time chunks are inhabited.
 pub(super) fn regional_difficulty(w: &World, difficulty: Difficulty) -> f64 {
@@ -309,6 +377,9 @@ pub(super) fn spawn_natural(w: &mut World, mut mob: Mob) -> i32 {
         let rider = next_entity_id();
         w.mobs.insert(rider, skeleton);
         link(w, rider, id);
+    }
+    if kind == MobKind::ZombieHorse {
+        super::zombie_horsemen::mount(w, id);
     }
     if baby && zombie_kin(kind) {
         chicken_for(w, id, pos, kind);
@@ -463,6 +534,9 @@ fn keep_seats(w: &mut World, id: i32, mob: &mut Mob) {
                 .filter(|m| m.alive())
                 .map(|m| m.pos)
         });
+    // A rider with a spear also says when to turn away, and when to gallop (`spears.rs`).
+    let goal = goal.map(|g| super::spears::steers(rider).unwrap_or(g));
+    j.gallop = goal.is_some() && super::spears::charging(rider);
     let Some(goal) = goal else {
         return;
     };

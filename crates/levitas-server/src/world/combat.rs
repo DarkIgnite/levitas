@@ -28,7 +28,7 @@ const PLAYER_HEIGHT: f64 = 1.8;
 
 /// Something a player can hit.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Target {
+pub(super) enum Target {
     Player(i32),
     Mob(i32),
 }
@@ -263,7 +263,7 @@ impl World {
 
     /// Extra damage from the weapon's enchantments against this target: sharpness
     /// against anything, smite against the undead, bane of arthropods against spiders.
-    fn enchant_damage(&self, enchants: &Enchantments, target: Target) -> f32 {
+    pub(super) fn enchant_damage(&self, enchants: &Enchantments, target: Target) -> f32 {
         let level = |name: &str| enchants.level_of(name) as f32;
         let mut extra = 0.0;
         let sharpness = level("minecraft:sharpness");

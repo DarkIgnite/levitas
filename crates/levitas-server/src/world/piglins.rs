@@ -132,6 +132,8 @@ struct Nether {
     /// Ticks spent trying to get to loved items, and left ignoring those out of reach.
     seek_ticks: u32,
     seek_rest: u32,
+    /// A baby playing with baby hoglins (`hoglin_jockeys.rs`).
+    play: super::hoglin_jockeys::Play,
 }
 
 /// A piglin or hoglin running away.
@@ -155,6 +157,11 @@ fn state(mob: &mut Mob) -> &mut Nether {
         .as_mut()
         .and_then(|k| k.downcast_mut::<Nether>())
         .expect("made above")
+}
+
+/// How a baby piglin plays with baby hoglins (`hoglin_jockeys.rs`).
+pub(super) fn play(mob: &mut Mob) -> &mut super::hoglin_jockeys::Play {
+    &mut state(mob).play
 }
 
 /// A mob starts running from `from`, or keeps running (on its way there already).
@@ -568,7 +575,11 @@ impl World {
         }
         if self.piglin_flees(id, mob, scan) {
             state(mob).seek = None;
+            super::hoglin_jockeys::stop(self, id, mob);
             return true;
+        }
+        if super::hoglin_jockeys::ride(self, id, mob) {
+            return true; // carried about on a baby hoglin
         }
         if self.piglin_celebrates(id, mob) {
             return true;
@@ -582,6 +593,9 @@ impl World {
         let baby = mob.age < 0;
         if !baby && mob.hunting.is_none() && self.hunt_hoglins(id, mob) {
             return true;
+        }
+        if baby {
+            super::hoglin_jockeys::play(self, id, mob, scan);
         }
         // Babies never attack.
         baby
@@ -784,7 +798,7 @@ impl World {
     /// Walks a mob to `goal` without searching for a path more than once a second, however
     /// hard the goal is to reach: `fresh` when the goal is new. At the end of a path that
     /// only came close it waits for the next search.
-    fn piglin_walks(&mut self, mob: &mut Mob, goal: BlockPos, fresh: bool) {
+    pub(super) fn piglin_walks(&mut self, mob: &mut Mob, goal: BlockPos, fresh: bool) {
         if mob.leash_pull {
             return; // its stretched lead steers it (`leads.rs`)
         }
@@ -1043,6 +1057,12 @@ impl World {
         let distance = horizontal_distance(target, mob.pos);
         let dy = target[1] - mob.pos[1];
         mob.head_yaw = yaw_towards(mob.pos, target);
+        if super::spears::fight(self, id, mob, pid) {
+            if hunt && self.mobs.get(&pid).is_none_or(|m| !m.alive()) {
+                start_celebrating(self, id, mob);
+            }
+            return true;
+        }
         if mob.kind == MobKind::Piglin && weapon(mob) == Some("minecraft:crossbow") {
             if distance > 8.0 {
                 self.follow_path(mob, block_at([target[0], target[1] + 0.01, target[2]]));
@@ -1134,6 +1154,7 @@ impl World {
             .unwrap_or([mob.pos[0] + 1.0, mob.pos[1], mob.pos[2]]);
         run_from(mob, from);
         mob.hunting = None;
+        super::hoglin_jockeys::stop(self, id, mob);
     }
 
     /// A player hit a piglin: every piglin and brute within 16 blocks turns on them.
@@ -1212,6 +1233,9 @@ impl World {
         // It keeps what it held and wore (a baby its empty hands), and lets go of the
         // rest.
         new.gear = mob.gear.take();
+        // Riders stay on and mounts keep theirs: a hoglin jockey turns zoglin jockey.
+        new.jockey = mob.jockey.take();
+        new.vehicle = mob.vehicle;
         new.persistent = mob.persistent;
         if mob.kind == MobKind::Piglin {
             let s = std::mem::take(state(mob));
@@ -1224,6 +1248,9 @@ impl World {
         new.viewers = std::mem::take(&mut mob.viewers);
         self.send_to_viewers(&new, super::items::remove_entity(id));
         for p in new.spawn_packets(id) {
+            self.send_to_viewers(&new, p);
+        }
+        if let Some(p) = super::jockeys::seated_packet(self, &new) {
             self.send_to_viewers(&new, p);
         }
         let sound = format!(
