@@ -1219,4 +1219,18 @@ mod tests {
         assert!(shielded > 0);
         assert!(!helmet_shields(&mut w, id, &mut z));
     }
+
+    #[test]
+    fn magma_cubes_have_three_points_of_armor_a_size_and_slimes_none() {
+        let mut w = flat_world();
+        for (size, points) in [(1, 3.0), (2, 6.0), (4, 12.0)] {
+            for (kind, points) in [(MobKind::MagmaCube, points), (MobKind::Slime, 0.0)] {
+                let mut m = Mob::new(kind, [0.5, -60.0, 0.5], &mut w.rng);
+                m.slime_size = size;
+                assert_eq!(armor(&m), (points, 0.0), "{kind:?} {size}");
+                let left = after_armor(&m, 4.0, "minecraft:player_attack");
+                assert_eq!(left < 4.0, points > 0.0, "{kind:?} {size}: {left}");
+            }
+        }
+    }
 }

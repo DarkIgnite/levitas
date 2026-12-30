@@ -70,7 +70,9 @@ pub(super) fn ride(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     play.riding -= 1;
     let over = play.riding == 0;
     let root = jockeys::root(w, id, Some(mount));
-    if over || !w.mobs.get(&root).is_some_and(bears_piglins) {
+    // The hoglin may turn into a zoglin a moment before they turn too.
+    let carried = |m: &Mob| bears_piglins(m) || m.kind == MobKind::Zoglin;
+    if over || !w.mobs.get(&root).is_some_and(carried) {
         stop(w, id, mob);
         return false;
     }
@@ -320,6 +322,9 @@ mod tests {
         for _ in 0..riders {
             let p = baby(w, MobKind::Piglin, [0.5, -60.0, 0.5]);
             jockeys::link(w, p, below);
+            // They do not tire of it during the test.
+            let mob = w.mobs.get_mut(&p).unwrap();
+            super::super::piglins::play(mob).riding = 10_000;
             out.push(p);
             below = p;
         }

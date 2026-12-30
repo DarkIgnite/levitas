@@ -816,12 +816,15 @@ impl World {
         let baby = mob.age < 0;
         let near = |p: [f64; 3]| (0..3).all(|i| (p[i] - mob.pos[i]).abs() <= AVOID_RANGE);
         let mut feared = get(mob).and_then(|s| s.feared);
+        // Not the one it sits on, turned a moment before it.
+        let under = super::jockeys::root(self, id, super::jockeys::mount_of(mob));
         if scan {
             feared = self
                 .mobs
                 .iter()
-                .filter(|(_, m)| {
+                .filter(|(&mid, m)| {
                     m.alive()
+                        && mid != under
                         && near(m.pos)
                         && match m.kind {
                             MobKind::ZombifiedPiglin => m.age >= 0,

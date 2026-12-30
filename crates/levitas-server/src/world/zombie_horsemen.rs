@@ -98,7 +98,16 @@ mod tests {
         w.set_block(BlockPos::new(1, -61, 1), block::STONE);
         assert!(!place(&w, pos));
         let mut horse = Mob::new(MobKind::ZombieHorse, [0.5, -60.0, 0.5], &mut w.rng);
-        assert!(w.despawns(&horse), "no player anywhere near");
+        let (out, frames) = tokio::sync::mpsc::channel(1000);
+        std::mem::forget(frames);
+        let profile = crate::connection::Profile {
+            name: "Alice".to_owned(),
+            uuid: 11,
+            properties: Vec::new(),
+        };
+        w.players
+            .insert(1, Player::new(profile, out, [200.5, -60.0, 0.5]));
+        assert!(w.despawns(&horse), "nobody anywhere near");
         horse.owner = Some(7);
         assert!(!w.despawns(&horse), "a tame one stays");
     }

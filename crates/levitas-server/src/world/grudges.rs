@@ -3,7 +3,7 @@
 //! The Minecraft Wiki has it on several pages: whoever charges with a spear and by
 //! accident hurts a neutral or hostile mob (except goats) is attacked by it (Zombie,
 //! Zombified Piglin, Piglin); a skeleton runs from wolves until one bites it, and then
-//! shoots at that wolf (Skeleton).
+//! shoots at that wolf (Skeleton). So does whatever a skeleton's stray arrow hits.
 //!
 //! Monsters remember whom in `Mob::grudge`, which goes before any player until that mob
 //! is dead or out of reach, or a player hits them. Wolves, iron golems, piglins and
@@ -16,12 +16,15 @@ use super::*;
 /// The mob `victim` was hurt by the mob `foe` (which may be having its turn): it turns
 /// on it, if it is of a kind that would.
 pub(super) fn provoke(w: &mut World, victim: i32, foe: i32) {
-    if victim == foe || w.known_mob(foe).is_none_or(|f| !f.alive) {
+    let Some(by) = w.known_mob(foe).filter(|f| f.alive && victim != foe) else {
         return;
-    }
+    };
     let Some(m) = w.mobs.get_mut(&victim).filter(|m| m.alive()) else {
         return;
     };
+    if m.kind.is_raider() && by.kind.is_raider() {
+        return; // raiders bear with each other
+    }
     match m.kind {
         MobKind::Wolf => w.wolf_struck_by(victim, foe),
         MobKind::IronGolem => m.prey = Some(foe),
@@ -159,6 +162,13 @@ mod tests {
             assert_eq!(m.prey, Some(zombie), "{kind:?}");
             assert!(m.target.is_some(), "{kind:?} goes for it");
         }
+        // Raiders bear with each other, not with others.
+        let pillager = add(&mut w, MobKind::Pillager, [3.5, -60.0, 0.5]);
+        let vindicator = add(&mut w, MobKind::Vindicator, at);
+        provoke(&mut w, vindicator, pillager);
+        assert_eq!(w.mobs[&vindicator].grudge, None);
+        provoke(&mut w, vindicator, zombie);
+        assert_eq!(w.mobs[&vindicator].grudge, Some(zombie));
         for kind in [MobKind::Goat, MobKind::Cow] {
             let id = add(&mut w, kind, at);
             provoke(&mut w, id, zombie);

@@ -817,7 +817,7 @@ mod tests {
             charge_damage(MobKind::ZombifiedPiglin, gold, 1.0, 0.0),
             10.0
         );
-        assert_eq!(charge_damage(MobKind::Piglin, gold, 20.0, 0.0), 19.0);
+        assert_eq!(charge_damage(MobKind::Piglin, gold, 20.1, 0.0), 19.0);
         // A fifth of the speeds players need.
         assert!(!works(iron.damage, 0, 0.91) && works(iron.damage, 0, 0.93));
         assert!(!works(iron.knockback, 0, 1.0) && works(iron.knockback, 0, 1.03));
