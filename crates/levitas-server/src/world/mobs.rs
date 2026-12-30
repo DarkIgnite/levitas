@@ -3825,29 +3825,29 @@ impl World {
     fn mob_chunk_nbt(&self, cx: i32, cz: i32) -> Compound {
         let mut entities: Vec<Tag> = self
             .mobs
-            .values()
-            .filter(|m| {
+            .iter()
+            .filter(|(_, m)| {
                 m.dying.is_none() && m.chunk() == (cx, cz) && !super::jockeys::carried(self, m)
             })
-            .map(|m| Tag::Compound(super::jockeys::to_nbt(self, m)))
+            .map(|(&id, m)| self.crossing.saved(id, super::jockeys::to_nbt(self, m)))
             .collect();
         entities.extend(
             self.items
-                .values()
-                .filter(|i| i.chunk() == (cx, cz))
-                .map(|i| Tag::Compound(i.to_nbt())),
+                .iter()
+                .filter(|(_, i)| i.chunk() == (cx, cz))
+                .map(|(&id, i)| self.crossing.saved(id, i.to_nbt())),
         );
         entities.extend(
             self.boats
-                .values()
-                .filter(|b| b.chunk() == (cx, cz))
-                .map(|b| Tag::Compound(super::vehicles::boat_nbt(self, b))),
+                .iter()
+                .filter(|(_, b)| b.chunk() == (cx, cz))
+                .map(|(&id, b)| self.crossing.saved(id, super::vehicles::boat_nbt(self, b))),
         );
         entities.extend(
             self.carts
-                .values()
-                .filter(|c| c.chunk() == (cx, cz))
-                .map(|c| Tag::Compound(super::vehicles::cart_nbt(self, c))),
+                .iter()
+                .filter(|(_, c)| c.chunk() == (cx, cz))
+                .map(|(&id, c)| self.crossing.saved(id, super::vehicles::cart_nbt(self, c))),
         );
         entities.extend(
             self.hanging
@@ -3857,9 +3857,9 @@ impl World {
         );
         entities.extend(
             self.armor_stands
-                .values()
-                .filter(|s| s.chunk() == (cx, cz))
-                .map(|s| Tag::Compound(s.to_nbt())),
+                .iter()
+                .filter(|(_, s)| s.chunk() == (cx, cz))
+                .map(|(&id, s)| self.crossing.saved(id, s.to_nbt())),
         );
         entities.extend(self.saved_extras(cx, cz).into_iter().map(Tag::Compound));
         if let Some(kept) = self.kept_entities.get(&(cx, cz)) {
@@ -4014,7 +4014,9 @@ impl World {
                 if let Some(item) = items::ItemEntity::from_nbt(entity) {
                     self.mob_chunks.insert(item.chunk());
                     // Shown by `track_ground_entities` to whoever has the chunk.
-                    self.items.insert(next_entity_id(), item);
+                    let id = next_entity_id();
+                    self.crossing.read_rest(id, entity);
+                    self.items.insert(id, item);
                 }
                 continue;
             }
@@ -4024,6 +4026,7 @@ impl World {
                 for packet in super::armor_stands::spawn_packets(id, &s) {
                     self.broadcast(packet, None);
                 }
+                self.crossing.read_rest(id, entity);
                 self.armor_stands.insert(id, s);
                 continue;
             }

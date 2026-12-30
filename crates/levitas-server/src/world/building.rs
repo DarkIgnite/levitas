@@ -63,7 +63,8 @@ impl World {
                 || self.use_jukebox(id, slot, pos, clicked)
                 || self.use_lectern(id, slot, pos, clicked)
                 || self.use_cauldron(id, slot, pos, clicked)
-                || self.use_flower_pot(id, slot, pos, clicked))
+                || self.use_flower_pot(id, slot, pos, clicked)
+                || self.use_respawn_anchor(id, slot, pos, clicked))
         {
             return self.ack(id, sequence);
         }

@@ -506,7 +506,7 @@ impl World {
     }
 
     /// Puts a player on a horse's back.
-    fn mount_horse(&mut self, id: i32, target: i32) {
+    pub(super) fn mount_horse(&mut self, id: i32, target: i32) {
         let Some(p) = self.players.get(&id) else {
             return;
         };

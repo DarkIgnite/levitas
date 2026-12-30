@@ -32,7 +32,7 @@ const SPREAD: f64 = 0.0172;
 /// Points a brush wears by brushing an armadillo.
 const BRUSH_WEAR: i32 = 16;
 /// The charges a respawn anchor holds.
-const MAX_CHARGES: u8 = 4;
+use super::respawning::MAX_CHARGES;
 
 /// What became of the item.
 enum Outcome {
@@ -171,9 +171,7 @@ fn use_item(w: &mut World, pos: BlockPos, facing: Dir, slot: usize, stack: Stack
             if charges >= MAX_CHARGES {
                 return Outcome::Nothing;
             }
-            let more = (charges + 1).to_string();
-            w.set_block_updating(front, with(state, "charges", &more));
-            w.play_sound("minecraft:block.respawn_anchor.charge", front, None);
+            w.charge_anchor(front, state);
             super::vibrations::changed(w, None, front);
             Outcome::Used
         }
@@ -379,7 +377,9 @@ fn pour(w: &mut World, front: BlockPos, name: &str, stack: Stack, state: u16) ->
         _ => return None,
     };
     let floods = water && can_waterlog(state);
-    if !(floods || can_hold_fluid(state) || replaceable(state)) {
+    // Poured into a Nether portal it takes its place.
+    let portal = blocks::name(state) == "minecraft:nether_portal";
+    if !(floods || can_hold_fluid(state) || replaceable(state) || portal) {
         return Some(Outcome::Dropped);
     }
     // In the Nether water boils away, and the mob comes out alone.
@@ -454,6 +454,8 @@ fn ignite(w: &mut World, front: BlockPos, state: u16) -> Outcome {
     {
         w.set_block_updating(front, with(state, "lit", "true"));
         super::vibrations::changed(w, None, front);
+    } else if w.try_light_portal(front) {
+        // Fire opens it even where it could not burn.
     } else if let Some(fire) = blocks::fire::fire_for(front, &mut |q| w.block(q)) {
         w.light_fire(front, fire);
         w.block_event_heard(

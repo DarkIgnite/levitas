@@ -279,26 +279,19 @@ impl World {
         }
     }
 
+    /// Tells every other dimension of a kick or a change of operators.
     fn forward_admin(&mut self, event: Event) {
-        // Only kicks and operator changes are forwarded; each goes to every other
-        // dimension once.
-        for link in self.links.values() {
-            let copy = match &event {
-                Event::Kick { name, reason } => Event::Kick {
-                    name: name.clone(),
-                    reason: reason.clone(),
-                },
-                Event::OpChanged { name, op } => Event::OpChanged {
-                    name: name.clone(),
-                    op: *op,
-                },
-                _ => return,
-            };
-            let link = link.clone();
-            tokio::spawn(async move {
-                let _ = link.send(copy).await;
-            });
-        }
+        self.post_all(|_| match &event {
+            Event::OpChanged { name, op } => Event::OpChanged {
+                name: name.clone(),
+                op: *op,
+            },
+            Event::Kick { name, reason } => Event::Kick {
+                name: name.clone(),
+                reason: reason.clone(),
+            },
+            _ => unreachable!("only kicks and operator changes are forwarded"),
+        });
     }
 }
 

@@ -858,6 +858,14 @@ fn mount(w: &mut World, player: i32, id: i32, mob: &mut Mob) {
     w.move_player(player, Some(at), None, true);
 }
 
+/// Puts a player who came through a portal on the happy ghast `id` back in a seat.
+pub(super) fn sit_again(w: &mut World, player: i32, id: i32) {
+    if let Some(mut mob) = w.mobs.remove(&id) {
+        mount(w, player, id, &mut mob);
+        w.mobs.insert(id, mob);
+    }
+}
+
 /// Where the pilot's client moved the happy ghast they steer (a Move Vehicle packet).
 /// Returns whether `target` is a happy ghast (the move was handled here).
 pub(super) fn ghast_moved(

@@ -18,8 +18,8 @@ const DATA_FUSE: u8 = 8;
 const SERIALIZER_INT: i32 = 1;
 
 pub struct PrimedTnt {
-    pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) pos: [f64; 3],
+    pub(super) vel: [f64; 3],
     fuse: u32,
     sent_pos: [f64; 3],
     age: u32,

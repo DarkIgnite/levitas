@@ -9,7 +9,6 @@
 use levitas_registry::entity_type;
 
 use super::mobs::{Mob, MobKind};
-use super::survival::Damage;
 use super::*;
 
 const SPEED: f64 = 1.5;
@@ -18,7 +17,7 @@ const DRAG: f64 = 0.99;
 const SAMPLE: f64 = 0.25;
 const SAFE_FROM_THROWER: u32 = 5;
 const LIFETIME: u32 = 1200;
-const PEARL_DAMAGE: f32 = 5.0;
+pub(super) const PEARL_DAMAGE: f32 = 5.0;
 const PEARL_COOLDOWN: u64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,10 +73,13 @@ impl ThrownKind {
     }
 }
 
+/// How often a flying pearl renews its hold on the chunk it is in.
+const PEARL_TICKET_TICKS: u64 = 39;
+
 pub struct Thrown {
     kind: ThrownKind,
-    pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) pos: [f64; 3],
+    pub(super) vel: [f64; 3],
     thrower: i32,
     age: u32,
     /// The thrown item, shown in flight (a potion's bottle colour).
@@ -91,7 +93,7 @@ enum Hit {
     Mob(i32),
 }
 
-fn spawn_packet(id: i32, t: &Thrown) -> Writer {
+pub(super) fn spawn_packet(id: i32, t: &Thrown) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)
         .uuid(id as u128)
@@ -107,7 +109,7 @@ fn spawn_packet(id: i32, t: &Thrown) -> Writer {
 }
 
 /// The thrown item, which the client draws (data index 8, an item stack).
-fn item_data(id: i32, t: &Thrown) -> Writer {
+pub(super) fn item_data(id: i32, t: &Thrown) -> Writer {
     const DATA_ITEM: u8 = 8;
     const SERIALIZER_ITEM_STACK: i32 = 7;
     let packet = Writer::packet(clientbound::SET_ENTITY_DATA)
@@ -257,6 +259,10 @@ impl World {
             let Some(mut t) = self.thrown.remove(&id) else {
                 continue;
             };
+            if t.kind == ThrownKind::EnderPearl && !self.pearl_may_fly(&t) {
+                self.thrown.insert(id, t);
+                continue;
+            }
             t.age += 1;
             if t.age > LIFETIME || t.pos[1] < f64::from(MIN_Y - 64) {
                 self.broadcast(items::remove_entity(id), None);
@@ -277,6 +283,17 @@ impl World {
                 }
             }
         }
+    }
+
+    /// Ender pearls keep the chunks they fly into loaded. Whether the next one is there.
+    fn pearl_may_fly(&mut self, t: &Thrown) -> bool {
+        let next = [0, 1, 2].map(|i| t.pos[i] + t.vel[i]);
+        let (cx, cz) = super::block_index::cell_of(next).chunk();
+        if self.chunks.contains_key(&(cx, cz)) && !self.tick.is_multiple_of(PEARL_TICKET_TICKS) {
+            return true;
+        }
+        self.crossing.hold((cx, cz), self.tick);
+        self.ensure_chunk(cx, cz)
     }
 
     fn thrown_flight(&mut self, t: &mut Thrown) -> Option<Hit> {
@@ -384,18 +401,14 @@ impl World {
                 self.spawn_xp(t.pos, amount as i32);
             }
             ThrownKind::EnderPearl => {
-                let Some(id) = thrower.filter(|id| self.players[id].alive) else {
-                    return;
-                };
-                self.play_sound_at("minecraft:entity.player.teleport", t.pos, 1.0, 1.0, None);
-                self.teleport(id, t.pos);
-                self.damage(id, PEARL_DAMAGE, Damage::Fall);
-                // One pearl in twenty brings an endermite along.
-                if self.rng.below(20) == 0
-                    && crate::rules::difficulty() != crate::rules::Difficulty::Peaceful
-                {
-                    let mite = Mob::new(MobKind::Endermite, t.pos, &mut self.rng);
-                    self.mobs.insert(next_entity_id(), mite);
+                match thrower {
+                    Some(id) if self.players[&id].alive => {
+                        self.teleport(id, t.pos);
+                        self.pearl_took(id);
+                    }
+                    Some(_) => {}
+                    // It finds them in another dimension too.
+                    None => self.pearl_elsewhere(t.thrower, t.pos),
                 }
             }
             ThrownKind::Egg if self.rng.below(8) == 0 => {

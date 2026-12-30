@@ -1,10 +1,15 @@
 //! Moving players between dimensions. Each dimension is its own world task, so a
 //! traveller is handed over whole: the old dimension lets go of them, points their
 //! connection at the new one, and sends them there with everything they carry.
+//!
+//! Whatever goes from one dimension to another does so as an event, through a queue of
+//! its own for each pair of them: the sender never waits for room, and what it sends
+//! arrives in the order it was sent.
 
 use tokio::sync::watch;
 
 use super::dimension::Dimension;
+use super::portal::{turns, Entry, PLAYER_SIZE};
 use super::*;
 
 /// Where a connection sends its events: the dimension its player is in.
@@ -23,6 +28,8 @@ pub enum Via {
     EndPortal,
     /// Sent by a command, to the position given.
     Command,
+    /// To where their ender pearl landed.
+    Pearl,
 }
 
 /// A player on their way into this dimension.
@@ -30,7 +37,17 @@ pub struct Arrival {
     pub(super) id: i32,
     pub(super) player: Box<Player>,
     pub(super) via: Via,
+    /// Where in a Nether portal they went in.
+    pub(super) entry: Option<Entry>,
+    /// The dimension they come from.
+    pub(super) from: Dimension,
 }
+
+/// How far from where they arrived a player's first move there may be. Moves they sent
+/// before they knew they were in another dimension are further off, and dropped.
+const FIRST_MOVE: f64 = 8.0;
+/// Ticks after which any move is taken.
+const FIRST_MOVE_TICKS: u64 = 200;
 
 /// What the data-kept field of the respawn packet keeps: attributes and entity data.
 const KEEP_ALL_DATA: u8 = 0x03;
@@ -41,9 +58,16 @@ impl World {
         self.hand_over(id, to, Some(pos), Via::Command)
     }
 
-    /// Sends player `id` through a portal to `to`, to come out near `pos`.
-    pub(super) fn hand_over_through_portal(&mut self, id: i32, to: Dimension, pos: [f64; 3]) {
-        self.hand_over(id, to, Some(pos), Via::NetherPortal);
+    /// Sends player `id`, who went in at `entry`, through a Nether portal to `to`, to
+    /// come out near `pos`.
+    pub(super) fn hand_over_through_portal(
+        &mut self,
+        id: i32,
+        to: Dimension,
+        pos: [f64; 3],
+        entry: Entry,
+    ) {
+        self.send_player(id, to, Some(pos), Via::NetherPortal, Some(entry));
     }
 
     pub(super) fn hand_over(
@@ -53,14 +77,53 @@ impl World {
         pos: Option<[f64; 3]>,
         via: Via,
     ) -> bool {
-        let logging_in = via == Via::Login;
-        if !logging_in {
-            self.get_off(id);
+        self.send_player(id, to, pos, via, None)
+    }
+
+    fn send_player(
+        &mut self,
+        id: i32,
+        to: Dimension,
+        pos: Option<[f64; 3]>,
+        via: Via,
+        entry: Option<Entry>,
+    ) -> bool {
+        if self.crossing.stopping() || !self.links.contains_key(&to) {
+            return false;
         }
-        let Some(link) = self.links.get(&to).cloned() else {
+        let Some(mut arrival) = self.take_player(id, to, pos, via) else {
             return false;
         };
+        arrival.entry = entry;
+        let route = arrival.player.route.clone();
+        self.post(to, Event::Arrive(Box::new(arrival)));
+        if let Some(route) = route {
+            self.switch_route(&route, to);
+        }
+        true
+    }
+
+    /// Points a player's connection at `to`.
+    pub(super) fn switch_route(&self, route: &Route, to: Dimension) {
+        if let Some(link) = self.links.get(&to) {
+            route.send_replace(link.clone());
+        }
+    }
+
+    /// Takes player `id` out of this world, to be sent to `to`.
+    pub(super) fn take_player(
+        &mut self,
+        id: i32,
+        to: Dimension,
+        pos: Option<[f64; 3]>,
+        via: Via,
+    ) -> Option<Arrival> {
+        let logging_in = via == Via::Login;
+        if !self.players.contains_key(&id) {
+            return None;
+        }
         if !logging_in {
+            self.get_off(id);
             self.wake_up(id);
             self.close_container(id);
             self.leave_fight(id);
@@ -68,9 +131,7 @@ impl World {
             self.holder_leaves(id, false);
             super::anger::player_leaves(self, id);
         }
-        let Some(mut player) = self.players.remove(&id) else {
-            return false;
-        };
+        let mut player = self.players.remove(&id)?;
         // Warden warnings go with them, as part of their saved data.
         let uuid = player.profile.uuid;
         super::wardens::write_tracker(self, uuid, &mut player.saved_extra);
@@ -86,10 +147,7 @@ impl World {
         if let Some(pos) = pos {
             player.pos = pos;
             player.sent_pos = pos;
-            player.center = (
-                (pos[0] / 16.0).floor() as i32,
-                (pos[2] / 16.0).floor() as i32,
-            );
+            player.center = center_of(pos);
         }
         // The client forgets its chunks and entities when it changes dimension.
         player.loaded.clear();
@@ -106,30 +164,39 @@ impl World {
         player.pearl_ready = player.pearl_ready.saturating_sub(self.tick);
         player.step = Default::default();
         player.fall_distance = 0.0;
-        if let Some(route) = &player.route {
-            route.send_replace(link.clone());
-        }
-        let arrival = Arrival {
+        player.in_dimension = to;
+        Some(Arrival {
             id,
             player: Box::new(player),
             via,
-        };
-        tokio::spawn(async move {
-            let _ = link.send(Event::Arrive(Box::new(arrival))).await;
-        });
-        true
+            entry: None,
+            from: self.dimension,
+        })
     }
 
     /// A player arriving from another dimension, or logging in to this one.
     pub(super) fn arrive(&mut self, arrival: Arrival) {
-        let Arrival { id, player, via } = arrival;
+        self.arrive_at(arrival, None);
+    }
+
+    /// The same for one whose vehicle or mount came out at `beside`.
+    pub(super) fn arrive_at(&mut self, arrival: Arrival, beside: Option<[f64; 3]>) {
+        let Arrival {
+            id,
+            player,
+            via,
+            entry,
+            from,
+        } = arrival;
         super::wardens::read_tracker(self, player.profile.uuid, &player.saved_extra);
         let mut player = *player;
         player.attack_reset = self.tick;
         player.shield_ready += self.tick;
         player.pearl_ready += self.tick;
+        player.in_dimension = self.dimension;
         self.players.insert(id, player);
         let exit = match via {
+            _ if beside.is_some() => beside,
             Via::Login => {
                 self.welcome(id);
                 return;
@@ -140,21 +207,50 @@ impl World {
             }
             Via::NetherPortal => {
                 let near = self.players[&id].pos;
-                Some(self.portal_exit(near))
+                let entry = entry.unwrap_or(Entry::MIDDLE);
+                let gate = self.portal_exit(near, entry.along_x);
+                if turns(entry, gate) {
+                    self.players.get_mut(&id).expect("just arrived").yaw += 90.0;
+                }
+                let exit = gate.exit(entry, PLAYER_SIZE);
+                if self.box_fits(PLAYER_SIZE.0, PLAYER_SIZE.1, exit) {
+                    Some(exit)
+                } else {
+                    Some(gate.exit(entry.centred(), PLAYER_SIZE))
+                }
             }
             Via::EndPortal if self.dimension == Dimension::End => Some(self.end_platform()),
-            Via::EndPortal => Some(self.respawn_point(id)),
-            Via::Command => None,
+            Via::EndPortal => {
+                // Back to where they respawn, whichever dimension that is in.
+                let home = self.respawn_dimension(id);
+                if home != self.dimension && self.hand_over(id, home, None, Via::EndPortal) {
+                    return;
+                }
+                match self.respawn_spot(id, false) {
+                    Some(spot) => {
+                        self.players.get_mut(&id).expect("just arrived").yaw = spot.yaw;
+                        Some(spot.pos)
+                    }
+                    None if self.dimension != Dimension::Overworld
+                        && self.hand_over(id, Dimension::Overworld, None, Via::EndPortal) =>
+                    {
+                        return;
+                    }
+                    None => Some(self.spawn),
+                }
+            }
+            Via::Command | Via::Pearl => None,
         };
         if let Some(exit) = exit {
             let p = self.players.get_mut(&id).expect("just arrived");
             p.pos = exit;
             p.sent_pos = exit;
-            p.center = (
-                (exit[0] / 16.0).floor() as i32,
-                (exit[2] / 16.0).floor() as i32,
-            );
+            p.center = center_of(exit);
         }
+        let until = self.tick + FIRST_MOVE_TICKS;
+        let p = self.players.get_mut(&id).expect("just arrived");
+        p.arrived = Some((p.pos, until));
+        p.yaw = p.yaw.rem_euclid(360.0);
         let p = &self.players[&id];
         let (pos, yaw, pitch, mode) = (p.pos, p.yaw, p.pitch, p.mode);
         let respawn = spawn_info(
@@ -183,22 +279,49 @@ impl World {
         if matches!(via, Via::NetherPortal | Via::EndPortal) {
             self.after_portal_arrival(id);
         }
-        // Portals lead between two known dimensions; a command could come from either.
-        let here = self.dimension;
-        let from = match via {
-            Via::NetherPortal if here == Dimension::Nether => Some(Dimension::Overworld),
-            Via::NetherPortal => Some(Dimension::Nether),
-            Via::EndPortal if here == Dimension::End => Some(Dimension::Overworld),
-            Via::EndPortal => Some(Dimension::End),
-            _ => None,
+        if via == Via::Pearl {
+            self.pearl_took(id);
+        }
+        if from != self.dimension {
+            self.advance(
+                id,
+                super::advancements::Trigger::ChangedDimension {
+                    from: from.name(),
+                    to: self.dimension.name(),
+                },
+            );
+        }
+    }
+
+    /// Whether a move of player `id` to `pos` is one they made before they knew that
+    /// they are in another dimension now.
+    pub(super) fn stale_move(&mut self, id: i32, pos: [f64; 3]) -> bool {
+        let now = self.tick;
+        let Some(p) = self.players.get_mut(&id) else {
+            return true;
         };
-        self.advance(
-            id,
-            super::advancements::Trigger::ChangedDimension {
-                from: from.map_or("", Dimension::name),
-                to: here.name(),
-            },
-        );
+        let Some((at, until)) = p.arrived else {
+            return false;
+        };
+        if now < until && (0..3).any(|i| (pos[i] - at[i]).abs() > FIRST_MOVE) {
+            return true;
+        }
+        p.arrived = None;
+        false
+    }
+
+    /// An ender pearl whose thrower is not here landed at `pos`: it still takes them
+    /// there, from whichever dimension they are in.
+    pub(super) fn pearl_elsewhere(&mut self, thrower: i32, pos: [f64; 3]) {
+        let to = self.dimension;
+        self.post_all(|_| Event::Pearl { thrower, to, pos });
+    }
+
+    /// A pearl of player `id` landed at `pos` in `to`.
+    pub(super) fn pearl_calls(&mut self, id: i32, to: Dimension, pos: [f64; 3]) {
+        if self.players.get(&id).is_some_and(|p| p.alive) {
+            self.hand_over(id, to, Some(pos), Via::Pearl);
+        }
     }
 
     /// Sends a message to everyone in every dimension but player `except`.
@@ -209,45 +332,76 @@ impl World {
                 p.deliver(&f);
             }
         }
+        for p in self.crossing.waiting_players() {
+            p.deliver(&f);
+        }
         self.forward(f);
     }
 
     /// Sends a private message to the player of this name in another dimension.
     pub(super) fn direct_elsewhere(&mut self, name: &str, packet: Writer) {
         let f = frame(packet);
-        for link in self.links.values() {
-            let (link, f, name) = (link.clone(), f.clone(), name.to_owned());
-            tokio::spawn(async move {
-                let _ = link.send(Event::Direct { name, frame: f }).await;
-            });
-        }
+        self.post_all(|_| Event::Direct {
+            name: name.to_owned(),
+            frame: f.clone(),
+        });
     }
 
     fn forward(&mut self, f: Frame) {
-        for (&dimension, link) in &self.links {
-            let forwarder = self.forwarders.entry(dimension).or_insert_with(|| {
-                // Sends one message at a time, so they keep their order.
-                let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
-                let link = link.clone();
-                tokio::spawn(async move {
-                    while let Some(frame) = rx.recv().await {
-                        if link.send(Event::Announce { frame }).await.is_err() {
-                            return;
-                        }
+        self.post_all(|_| Event::Announce { frame: f.clone() });
+    }
+
+    /// Sends an event to another dimension, without waiting for it.
+    pub(super) fn post(&mut self, to: Dimension, event: Event) {
+        let Some(link) = self.links.get(&to) else {
+            return;
+        };
+        let forwarder = self.forwarders.entry(to).or_insert_with(|| {
+            // Sends one event at a time, so they keep their order.
+            let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+            let link = link.clone();
+            tokio::spawn(async move {
+                while let Some(event) = rx.recv().await {
+                    if link.send(event).await.is_err() {
+                        return;
                     }
-                });
-                tx
+                }
             });
-            let _ = forwarder.send(f.clone());
+            tx
+        });
+        let _ = forwarder.send(event);
+    }
+
+    /// Sends an event to every other dimension.
+    pub(super) fn post_all(&mut self, event: impl Fn(Dimension) -> Event) {
+        for to in Dimension::ALL {
+            if self.links.contains_key(&to) {
+                self.post(to, event(to));
+            }
         }
     }
 
     /// Sends a message to everyone in every dimension.
     pub(super) fn announce(&mut self, packet: Writer) {
         let f = frame(packet);
-        for p in self.players.values_mut() {
-            p.deliver(&f);
-        }
+        self.announce_here(&f);
         self.forward(f);
     }
+
+    /// The part of it for this dimension, and those about to appear in it.
+    pub(super) fn announce_here(&mut self, f: &Frame) {
+        for p in self.players.values_mut() {
+            p.deliver(f);
+        }
+        for p in self.crossing.waiting_players() {
+            p.deliver(f);
+        }
+    }
+}
+
+fn center_of(pos: [f64; 3]) -> (i32, i32) {
+    (
+        (pos[0] / 16.0).floor() as i32,
+        (pos[2] / 16.0).floor() as i32,
+    )
 }

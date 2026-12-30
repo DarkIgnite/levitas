@@ -26,8 +26,8 @@ const SMALL_HIT: f32 = 5.0;
 const SMALL_FIRE_TICKS: i32 = 100;
 
 pub struct Fireball {
-    pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) pos: [f64; 3],
+    pub(super) vel: [f64; 3],
     large: bool,
     /// Entity ID of whoever shot it last, and the name it is credited to.
     shooter: i32,
@@ -57,7 +57,7 @@ enum Hit {
     Mob(i32),
 }
 
-fn spawn_packet(id: i32, f: &Fireball) -> Writer {
+pub(super) fn spawn_packet(id: i32, f: &Fireball) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)
         .uuid(id as u128)

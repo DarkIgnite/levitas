@@ -22,18 +22,18 @@ const BLAST_RANGE: f64 = 5.0;
 
 pub struct Rocket {
     pub pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) vel: [f64; 3],
     stack: Stack,
     age: u32,
     life: u32,
     shooter: Option<i32>,
     /// The gliding player it pulls along.
-    attached: Option<i32>,
+    pub(super) attached: Option<i32>,
     /// Shot from a crossbow or dispenser: flies straight instead of climbing.
     angled: bool,
 }
 
-fn spawn_packets(id: i32, r: &Rocket) -> Vec<Writer> {
+pub(super) fn spawn_packets(id: i32, r: &Rocket) -> Vec<Writer> {
     let add = Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)
         .uuid(id as u128)

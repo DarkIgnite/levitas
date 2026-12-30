@@ -92,10 +92,13 @@ impl World {
             Ok(ids) => ids,
             Err(e) => return e,
         };
+        let here = self.dimension;
         for &target in &ids {
             if let Some(p) = self.players.get_mut(&target) {
                 p.respawn = Some(at);
+                p.respawn_in = here;
                 p.respawn_forced = true;
+                p.respawn_yaw = 0.0;
             }
         }
         format!(
@@ -995,7 +998,7 @@ mod spawnpoint_tests {
             .insert(1, Player::new(profile, tx, [0.5, -60.0, 0.5]));
         let said = w.spawnpoint_command(1, &["Homer", "10", "-60", "12"]);
         assert!(said.contains("10, -60, 12"), "{said}");
-        let at = w.respawn_point(1);
+        let at = w.respawn_spot(1, true).unwrap().pos;
         assert_eq!(at, [10.5, -60.0, 12.5]);
         // It survives saving and loading.
         let nbt = w.players[&1].to_nbt();

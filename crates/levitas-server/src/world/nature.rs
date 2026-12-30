@@ -48,6 +48,9 @@ impl World {
     }
 
     fn random_tick(&mut self, pos: BlockPos, state: u16) {
+        if blocks::name(state) == "minecraft:nether_portal" {
+            return self.portal_random_tick(pos);
+        }
         if self.farm_random_tick(pos, state) || self.melt(pos, state) {
             return;
         }
@@ -604,6 +607,7 @@ fn ticks_randomly(state: u16) -> bool {
         || matches!(
             blocks::name(state),
             "minecraft:farmland"
+                | "minecraft:nether_portal"
                 | "minecraft:grass_block"
                 | "minecraft:mycelium"
                 | "minecraft:sugar_cane"

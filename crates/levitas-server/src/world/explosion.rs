@@ -222,8 +222,12 @@ impl World {
                 }
             }
         }
-        // Unbreakable blocks (bedrock and the like) resist any explosion.
-        destroyed.retain(|&pos| BlockInfo::of(self.block(pos)).hardness >= 0.0);
+        // Unbreakable blocks (bedrock and the like) resist any explosion, but for Nether
+        // portals, which only tools cannot break.
+        destroyed.retain(|&pos| {
+            let state = self.block(pos);
+            BlockInfo::of(state).hardness >= 0.0 || blocks::name(state) == "minecraft:nether_portal"
+        });
         destroyed
     }
 }

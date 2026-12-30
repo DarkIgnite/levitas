@@ -547,7 +547,11 @@ impl World {
                         offset(hit, face)
                     };
                     let there = self.block(pos);
-                    if !(can_hold_fluid(there) || fluid_at(there).is_some_and(|f| !f.source)) {
+                    if !(can_hold_fluid(there)
+                        || fluid_at(there).is_some_and(|f| !f.source)
+                        // Poured into a Nether portal it takes its place.
+                        || blocks::name(there) == "minecraft:nether_portal")
+                    {
                         return true;
                     }
                     if !is_air(there) && fluid_at(there).is_none() {
