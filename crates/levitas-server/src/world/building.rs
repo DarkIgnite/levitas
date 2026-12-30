@@ -321,6 +321,8 @@ impl World {
 
     /// A block knocked off by an update: it disappears and drops its loot.
     pub(super) fn pop_block(&mut self, pos: BlockPos, state: u16) {
+        // Pots and banners drop with their sherds and layers.
+        let own = self.pot_item(pos).or_else(|| self.banner_item(pos, state));
         self.set_block(pos, block::AIR);
         self.remove_block_entity(pos);
         self.broadcast(
@@ -331,6 +333,10 @@ impl World {
                 .bool(false),
             None,
         );
+        if let Some(own) = own {
+            self.drop_at_block(pos, own);
+            return;
+        }
         let drops = self.loot.block_drops(&mut LootContext {
             state,
             tool: 0,

@@ -1473,3 +1473,25 @@ fn comparators_read_what_is_kept_as_saved() {
         assert_eq!(wire_power(w.block(at(2, 0, 0))), power, "{block}");
     }
 }
+
+#[test]
+fn a_pushed_pot_keeps_its_sherds_and_what_is_in_it() {
+    let mut w = world();
+    let (piston, pot) = (at(0, 0, 0), at(1, 0, 0));
+    w.set_block(piston, facing("piston", Dir::East));
+    w.set_block(pot, state("decorated_pot"));
+    let sherd = stack("angler_pottery_sherd", 1).item;
+    let filled = crate::world::archaeology::Pot {
+        sherds: [sherd; 4],
+        items: [stack("gold_ingot", 5)],
+        ..Default::default()
+    };
+    w.block_entities
+        .insert(pot, BlockEntity::Pot(Box::new(filled)));
+    w.set_block(at(0, 1, 0), state("redstone_block"));
+    run(&mut w, 2);
+    let dropped: Vec<Stack> = w.items.values().map(|i| i.stack()).collect();
+    assert_eq!(dropped.len(), 2);
+    assert!(dropped.iter().any(|s| s.sherds == Some([sherd; 4])));
+    assert!(dropped.iter().any(|s| s.count == 5));
+}

@@ -26,8 +26,8 @@ use crate::blocks::redstone::{
 use crate::blocks::{self, offset, prop, same_block, with, with_bool, Dir};
 
 /// The most redstone work done in one tick, as a guard against runaway contraptions.
-/// What is left over waits for the next tick.
-const MAX_WORK: usize = 60_000;
+/// What is left over waits for the next tick, and so do block ticks and pistons.
+const MAX_WORK: usize = 20_000;
 /// A lamp stays lit this long after its power goes.
 const LAMP_OFF_DELAY: u64 = 4;
 const TORCH_DELAY: u64 = 2;
