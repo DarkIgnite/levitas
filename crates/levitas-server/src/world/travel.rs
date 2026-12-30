@@ -98,6 +98,9 @@ impl World {
         player.eating = None;
         player.drawing = None;
         player.lowered = None;
+        player.blocking = None;
+        player.using_spyglass = None;
+        player.brushing = None;
         player.step = Default::default();
         player.fall_distance = 0.0;
         if let Some(route) = &player.route {

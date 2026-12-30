@@ -499,6 +499,8 @@ impl World {
         let p = self.players.get_mut(&id).expect("player exists");
         p.alive = false;
         p.eating = None;
+        p.drawing = None;
+        p.brushing = None;
         p.fall_distance = 0.0;
         p.stats.custom(levitas_registry::custom_stat::DEATHS, 1);
         p.stats.set(
@@ -746,13 +748,6 @@ impl World {
         if p.alive {
             p.using_spyglass = Some(hand);
             let at = p.pos;
-            let flags = super::shields::HAND_ACTIVE
-                | if hand == 1 {
-                    super::shields::OFFHAND_ACTIVE
-                } else {
-                    0
-                };
-            self.broadcast(super::shields::living_flags(id, flags), Some(id));
             self.play_sound_at("minecraft:item.spyglass.use", at, 1.0, 1.0, None);
         }
         true
@@ -762,7 +757,6 @@ impl World {
         if let Some(p) = self.players.get_mut(&id) {
             if p.using_spyglass.take().is_some() {
                 let at = p.pos;
-                self.broadcast(super::shields::living_flags(id, 0), Some(id));
                 self.play_sound_at("minecraft:item.spyglass.stop_using", at, 1.0, 1.0, None);
             }
         }

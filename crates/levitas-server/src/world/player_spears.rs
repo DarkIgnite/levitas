@@ -55,6 +55,12 @@ pub struct Lowered {
     shown: u64,
 }
 
+impl Lowered {
+    pub(super) fn hand(&self) -> i32 {
+        self.hand
+    }
+}
+
 fn spear(p: &Player, hand: i32) -> Option<Kinetic> {
     let stack = p.inventory.slots[p.hand_slot(hand)];
     if stack.is_empty() {
@@ -314,25 +320,15 @@ pub(super) fn lower(w: &mut World, id: i32, hand: i32) -> bool {
             struck: Vec::new(),
             shown: 0,
         }));
-        let packet = super::shields::living_flags(id, flags(hand));
-        w.broadcast(packet, Some(id));
         w.play_sound_at(k.sound, at, 1.0, 1.0, None);
     }
     true
 }
 
-fn flags(hand: i32) -> u8 {
-    use super::shields::{HAND_ACTIVE, OFFHAND_ACTIVE};
-    HAND_ACTIVE | if hand == 1 { OFFHAND_ACTIVE } else { 0 }
-}
-
 /// Raises a lowered spear again.
 pub(super) fn raise(w: &mut World, id: i32) {
-    if w.players
-        .get_mut(&id)
-        .is_some_and(|p| p.lowered.take().is_some())
-    {
-        w.broadcast(super::shields::living_flags(id, 0), Some(id));
+    if let Some(p) = w.players.get_mut(&id) {
+        p.lowered = None;
     }
 }
 
@@ -361,7 +357,6 @@ pub(super) fn tick(w: &mut World) {
         let holds = p.inventory.slots[p.hand_slot(l.hand)].item == l.item;
         let k = spear(p, l.hand).filter(|_| holds && p.alive && p.mode != SPECTATOR);
         let Some(k) = k else {
-            w.broadcast(super::shields::living_flags(id, 0), Some(id));
             continue;
         };
         if let Some(t) = (w.tick - l.since).checked_sub(u64::from(k.delay)) {

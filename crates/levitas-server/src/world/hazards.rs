@@ -278,28 +278,31 @@ impl World {
         if let Some(p) = self.players.get_mut(&id) {
             p.shown_pose = (flags, pose);
         }
-        self.broadcast(
-            Writer::packet(clientbound::SET_ENTITY_DATA)
-                .varint(id)
-                .u8(DATA_FLAGS)
-                .varint(SERIALIZER_BYTE)
-                .u8(flags)
-                .u8(0xFF),
-            None,
-        );
+        self.broadcast(flags_packet(id, flags), None);
         // The player's own client works out its pose itself.
         if !sleeping {
-            self.broadcast(
-                Writer::packet(clientbound::SET_ENTITY_DATA)
-                    .varint(id)
-                    .u8(DATA_POSE)
-                    .varint(SERIALIZER_POSE)
-                    .varint(pose)
-                    .u8(0xFF),
-                Some(id),
-            );
+            self.broadcast(pose_packet(id, pose), Some(id));
         }
     }
+}
+
+/// An entity's shared flags: burning, sneaking, sprinting, gliding, ...
+pub(super) fn flags_packet(id: i32, flags: u8) -> Writer {
+    Writer::packet(clientbound::SET_ENTITY_DATA)
+        .varint(id)
+        .u8(DATA_FLAGS)
+        .varint(SERIALIZER_BYTE)
+        .u8(flags)
+        .u8(0xFF)
+}
+
+pub(super) fn pose_packet(id: i32, pose: i32) -> Writer {
+    Writer::packet(clientbound::SET_ENTITY_DATA)
+        .varint(id)
+        .u8(DATA_POSE)
+        .varint(SERIALIZER_POSE)
+        .varint(pose)
+        .u8(0xFF)
 }
 
 #[cfg(test)]

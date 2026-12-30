@@ -37,8 +37,6 @@ impl World {
         }
         if p.alive && tick >= p.shield_ready {
             p.blocking = Some((hand, tick));
-            let flags = HAND_ACTIVE | if hand == 1 { OFFHAND_ACTIVE } else { 0 };
-            self.broadcast(living_flags(id, flags), Some(id));
         }
         true
     }
@@ -46,9 +44,7 @@ impl World {
     /// Lowers a raised shield.
     pub(super) fn lower_shield(&mut self, id: i32) {
         if let Some(p) = self.players.get_mut(&id) {
-            if p.blocking.take().is_some() {
-                self.broadcast(living_flags(id, 0), Some(id));
-            }
+            p.blocking = None;
         }
     }
 

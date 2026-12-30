@@ -89,6 +89,7 @@ mod parrots;
 mod pathfinding;
 mod piglins;
 mod piston;
+mod player_looks;
 mod player_spears;
 mod portal;
 mod rabbits;
@@ -601,6 +602,8 @@ struct Player {
     pub swimming: bool,
     /// Flying about in creative mode, as the client says.
     pub flying: bool,
+    /// The gear last shown to others.
+    looks: player_looks::Looks,
     /// The flags and pose last sent to others.
     pub shown_pose: (u8, i32),
     /// Dimension and position where the player last died (for recovery compass).
@@ -691,6 +694,7 @@ impl Player {
             gliding: false,
             swimming: false,
             flying: false,
+            looks: Default::default(),
             shown_pose: (0, 0),
             last_death: None,
             known_maps: HashSet::new(),
@@ -1124,6 +1128,9 @@ impl World {
                     if slot < 9 {
                         p.held = slot;
                         p.eating = None;
+                        p.brushing = None;
+                        // A bow in the off hand stays drawn.
+                        p.drawing = p.drawing.filter(|&(hand, _)| hand != 0);
                         p.attack_reset = self.tick;
                         lower = p.blocking.is_some_and(|(hand, _)| hand == 0);
                         stop_glass = p.using_spyglass.is_some_and(|hand| hand == 0);
@@ -2015,6 +2022,7 @@ impl World {
         self.tick_advancements();
         self.tick_lodestone_compasses();
         self.tick_attributes();
+        player_looks::tick(self);
         self.tick_stats();
         self.tick_conduits();
         self.tick_daylight_detectors();
@@ -2519,8 +2527,8 @@ fn player_data(id: i32, p: &Player) -> Writer {
 }
 
 /// Packets that make a player's entity appear for others.
-fn spawn_player(id: i32, p: &Player) -> [Writer; 3] {
-    [
+fn spawn_player(id: i32, p: &Player) -> Vec<Writer> {
+    let mut packets = vec![
         Writer::packet(clientbound::ADD_ENTITY)
             .varint(id)
             .uuid(p.profile.uuid)
@@ -2537,7 +2545,9 @@ fn spawn_player(id: i32, p: &Player) -> [Writer; 3] {
         Writer::packet(clientbound::ROTATE_HEAD)
             .varint(id)
             .u8(angle(p.yaw)),
-    ]
+    ];
+    packets.extend(player_looks::spawn_extras(id, p));
+    packets
 }
 
 #[cfg(test)]
@@ -2555,7 +2565,7 @@ mod skin_tests {
         let mut p = Player::new(profile, tx, [0.0, 0.0, 0.0]);
         p.skin_parts = 0x7F;
         p.main_hand = 0;
-        let [_, data, _] = spawn_player(5, &p);
+        let data = spawn_player(5, &p).swap_remove(1);
         let frame = data.into_frame();
         let mut r = levitas_protocol::Reader::new(&frame);
         r.varint().unwrap(); // length
