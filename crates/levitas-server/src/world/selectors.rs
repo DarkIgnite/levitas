@@ -140,7 +140,7 @@ struct Candidate<'a> {
 pub(super) struct Chosen {
     /// Players and entities of this dimension.
     pub(super) here: Vec<i32>,
-    /// Players in others.
+    /// Players in others, or on their way into this one.
     pub(super) away: Vec<Present>,
     /// Whether entities of the other dimensions are meant too.
     pub(super) everywhere: bool,
@@ -407,7 +407,8 @@ impl World {
             let Some((id, dimension)) = src.who else {
                 return Err("An entity is required to run this command here".to_owned());
             };
-            if dimension != self.dimension && !self.players.contains_key(&id) {
+            let away = dimension != self.dimension || self.is_expected(id);
+            if away && !self.players.contains_key(&id) {
                 chosen.away = self.tab.present();
                 chosen
                     .away
@@ -449,9 +450,9 @@ impl World {
         let only_players = players && s.types.iter().any(|w| !w.not);
         if !s.is_local() && players {
             chosen.away = self.tab.present();
+            // Those about to appear here are not here yet either.
             chosen.away.retain(|p| {
-                p.dimension != self.dimension
-                    && !self.players.contains_key(&p.id)
+                !self.players.contains_key(&p.id)
                     && (s.base != Base::Named
                         || match uuid {
                             Some(uuid) => p.uuid == uuid,

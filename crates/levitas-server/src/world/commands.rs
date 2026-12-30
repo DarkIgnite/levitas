@@ -30,6 +30,12 @@ impl World {
             );
             return;
         }
+        // Selectors tell about players and entities anywhere.
+        let whispers = matches!(first, "msg" | "tell" | "w");
+        if whispers && !self.players[&id].op && words.get(1).is_some_and(|w| w.starts_with('@')) {
+            self.send(id, system_chat("Selector not allowed"));
+            return;
+        }
         let reply = self.run_line(&src, &words);
         info!("{} ran /{command}: {reply}", src.name);
         self.tell(&src.reply, &reply);

@@ -501,8 +501,9 @@ impl World {
             self.drop_xp_on_death(id);
         }
         if crate::rules::bool("ender_pearls_vanish_on_death") {
-            self.pearls_vanish(id);
-            self.post_all(|_| super::Event::PearlsVanish { thrower: id });
+            let owner = self.players[&id].profile.uuid;
+            self.pearls_vanish(owner);
+            self.post_all(|_| super::Event::PearlsVanish { owner });
         }
         self.close_container(id);
         self.lower_shield(id);

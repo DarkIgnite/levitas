@@ -658,7 +658,7 @@ async fn a_pearl_takes_its_thrower_to_the_dimension_it_lands_in() {
         [0.0, 0.0, 0.9],
     );
     for t in w.thrown.values_mut() {
-        t.thrown_by(anna);
+        t.thrown_by(anna, profile("Anna").uuid);
     }
     realm.tick(60).await;
     assert!(realm.at(Dimension::Overworld).players.is_empty());
@@ -765,7 +765,7 @@ async fn pearls_vanish_when_their_thrower_dies_elsewhere() {
         [0.0; 3],
     );
     for t in w.thrown.values_mut() {
-        t.thrown_by(anna);
+        t.thrown_by(anna, profile("Anna").uuid);
     }
     assert_eq!(w.thrown.len(), 1);
     realm
@@ -898,7 +898,7 @@ async fn what_flies_as_the_server_stops_flies_on_later() {
         w.throw_from_block(kind, stack(item, 1), [at, 20.0, at], [0.0, 0.5, 0.0]);
     }
     for t in w.thrown.values_mut().filter(|t| t.is_pearl()) {
-        t.thrown_by(anna);
+        t.thrown_by(anna, profile("Anna").uuid);
     }
     assert!(w.hand_over(
         anna,
@@ -907,7 +907,7 @@ async fn what_flies_as_the_server_stops_flies_on_later() {
         Via::Command
     ));
     realm.deliver().await;
-    // Hers in the Nether goes with her; the one she left behind is not found any more.
+    // Hers in the Nether goes with her; the one she left behind waits in its chunk.
     let nether = realm.at(Dimension::Nether);
     nether.throw_from_block(
         thrown::ThrownKind::EnderPearl,
@@ -916,7 +916,7 @@ async fn what_flies_as_the_server_stops_flies_on_later() {
         [0.0, 0.5, 0.0],
     );
     for t in nether.thrown.values_mut() {
-        t.thrown_by(anna);
+        t.thrown_by(anna, profile("Anna").uuid);
     }
     realm.stop().await;
 
@@ -926,7 +926,14 @@ async fn what_flies_as_the_server_stops_flies_on_later() {
     assert_eq!(w.tnt.len(), 1);
     let tnt = w.tnt.values().next().unwrap().to_nbt();
     assert_eq!(tnt.int("fuse"), Some(60));
-    assert_eq!(w.thrown.len(), 1, "the snowball");
+    let snowballs = |w: &World| w.thrown.values().filter(|t| !t.is_pearl()).count();
+    assert_eq!((w.thrown.len(), snowballs(w)), (2, 1));
+    // The pearl hangs still until she is back.
+    for _ in 0..5 {
+        w.tick_thrown();
+    }
+    let left = |w: &World| w.thrown.values().find(|t| t.is_pearl()).map(|t| t.pos);
+    assert_eq!(left(w), Some([6.5, 20.0, 6.5]));
     assert!(realm.at(Dimension::Nether).thrown.is_empty());
     let (tx, _rx) = mpsc::channel(4096);
     let id = next_entity_id();
@@ -946,4 +953,56 @@ async fn what_flies_as_the_server_stops_flies_on_later() {
     assert_eq!(pearl.vel, [0.0, 0.5, 0.0]);
     let extra = &nether.players[&id].saved_extra;
     assert!(!extra.iter().any(|(key, _)| key == "ender_pearls"));
+    // The other one flies on now, and takes her along where it lands.
+    nether.thrown.clear();
+    for _ in 0..120 {
+        realm.tick(1).await;
+    }
+    let w = realm.at(Dimension::Overworld);
+    assert_eq!(left(w), None);
+    assert!(
+        w.players.contains_key(&id),
+        "her pearl from before fetched her"
+    );
+}
+
+#[tokio::test]
+async fn raiders_who_take_a_portal_leave_their_raid() {
+    let mut realm = Realm::new(temp_dir(), 64);
+    let w = realm.at(Dimension::Overworld);
+    portal(w, 2);
+    w.start_raid([3.5, -59.0, 8.5], 1);
+    let raid = *w.raids.keys().next().expect("a raid");
+    let mut raider = Mob::new(MobKind::Pillager, IN_PORTAL, &mut w.rng);
+    raider.raid_id = Some(raid);
+    let id = next_entity_id();
+    w.mobs.insert(id, raider);
+    w.raids.get_mut(&raid).unwrap().raiders.insert(id);
+    w.tick_crossings();
+    let r = &w.raids[&raid];
+    // Otherwise the wave would never be over.
+    assert!(r.raiders.is_empty() && r.away.is_empty());
+    realm.deliver().await;
+    let mut there = realm.at(Dimension::Nether).mobs.values();
+    assert!(there.next().is_some_and(|m| m.raid_id.is_none()));
+}
+
+#[tokio::test]
+async fn first_moves_count_from_where_the_player_is_by_then() {
+    let mut realm = Realm::new(temp_dir(), 256);
+    let (anna, _rx, _) = realm.player(Dimension::Overworld, "Anna", [0.5, -60.0, 0.5]);
+    let w = realm.at(Dimension::Overworld);
+    w.chunk(0, 0);
+    w.players.get_mut(&anna).unwrap().op = false;
+    assert!(w.travel(anna, Dimension::Nether, [0.5, 80.0, 0.5]));
+    realm.deliver().await;
+    let nether = realm.at(Dimension::Nether);
+    assert!(nether.players[&anna].op, "operators are looked up again");
+    // A move from before the trip is dropped...
+    nether.move_player(anna, Some([200.5, -60.0, 0.5]), None, true);
+    assert_eq!(nether.players[&anna].pos, [0.5, 80.0, 0.5]);
+    // ... but one from where a boat or a command took them meanwhile is not.
+    nether.teleport(anna, [60.5, 80.0, 0.5]);
+    nether.move_player(anna, Some([60.7, 80.0, 0.5]), None, true);
+    assert_eq!(nether.players[&anna].pos, [60.7, 80.0, 0.5]);
 }

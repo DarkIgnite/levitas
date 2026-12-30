@@ -196,8 +196,14 @@ impl World {
         player.shield_ready += self.tick;
         player.pearl_ready += self.tick;
         player.in_dimension = self.dimension;
+        // Operators may have changed while they were on the way.
+        let op = crate::access::is_op(&player.profile.name, player.profile.uuid);
+        let op_changed = std::mem::replace(&mut player.op, op) != op;
         self.forget_foreign_maps();
         self.players.insert(id, player);
+        if op_changed && via != Via::Login {
+            self.send_permissions(id);
+        }
         let exit = match via {
             _ if beside.is_some() => beside,
             Via::Login => {
@@ -252,7 +258,7 @@ impl World {
         }
         let until = self.tick + FIRST_MOVE_TICKS;
         let p = self.players.get_mut(&id).expect("just arrived");
-        p.arrived = Some((p.pos, until));
+        p.arrived = Some(until);
         p.yaw = p.yaw.rem_euclid(360.0);
         let p = &self.players[&id];
         let (pos, yaw, pitch, mode) = (p.pos, p.yaw, p.pitch, p.mode);
@@ -303,9 +309,11 @@ impl World {
         let Some(p) = self.players.get_mut(&id) else {
             return true;
         };
-        let Some((at, until)) = p.arrived else {
+        let Some(until) = p.arrived else {
             return false;
         };
+        // From where they are by now: they may have been taken on by what they ride.
+        let at = p.pos;
         if now < until && (0..3).any(|i| (pos[i] - at[i]).abs() > FIRST_MOVE) {
             return true;
         }
@@ -315,13 +323,23 @@ impl World {
 
     /// An ender pearl whose thrower is not here landed at `pos`: it still takes them
     /// there, from whichever dimension they are in.
-    pub(super) fn pearl_elsewhere(&mut self, thrower: i32, pos: [f64; 3]) {
+    pub(super) fn pearl_elsewhere(&mut self, owner: u128, pos: [f64; 3]) {
         let to = self.dimension;
-        self.post_all(|_| Event::Pearl { thrower, to, pos });
+        self.post_all(|_| Event::Pearl { owner, to, pos });
     }
 
-    /// A pearl of player `id` landed at `pos` in `to`.
-    pub(super) fn pearl_calls(&mut self, id: i32, to: Dimension, pos: [f64; 3]) {
+    /// A pearl of the player `owner` landed at `pos` in `to`.
+    pub(super) fn pearl_calls(&mut self, owner: u128, to: Dimension, pos: [f64; 3]) {
+        let Some(id) = self.player_with(owner) else {
+            // They may be about to appear here.
+            let coming = self.tab.present().into_iter().any(|p| {
+                p.uuid == owner && p.dimension == self.dimension && self.is_expected(p.id)
+            });
+            if coming {
+                self.hold_event(Event::Pearl { owner, to, pos });
+            }
+            return;
+        };
         if self.players.get(&id).is_some_and(|p| p.alive) {
             self.hand_over(id, to, Some(pos), Via::Pearl);
         }

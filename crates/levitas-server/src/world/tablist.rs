@@ -113,6 +113,15 @@ impl TabList {
         }
     }
 
+    /// The dimension the player who is entity `id` is in, or on their way to.
+    pub fn place_of(&self, id: i32) -> Option<Dimension> {
+        self.list()
+            .iter()
+            .filter_map(|e| e.place)
+            .find(|&(other, _)| other == id)
+            .map(|(_, dimension)| dimension)
+    }
+
     pub fn set_level(&self, uuid: u128, level: i32) {
         if let Some(e) = self.list().iter_mut().find(|e| e.uuid == uuid) {
             e.level = level;

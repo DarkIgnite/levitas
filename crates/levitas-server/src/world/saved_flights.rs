@@ -1,7 +1,8 @@
 //! What flies or burns down is saved like everything else: lit TNT and thrown things with
 //! the chunk they are in, and ender pearls with the player who threw them. A player who
 //! leaves the game takes their pearls along; they fly on, in the dimension they were in,
-//! once the player is back (Minecraft Wiki: TNT, Ender Pearl; Player.dat format).
+//! once the player is back (Minecraft Wiki: TNT, Ender Pearl; Player.dat format). Pearls
+//! they have in other dimensions stay there, saved with their chunk, and wait for them.
 
 use levitas_nbt::{Compound, Tag};
 
@@ -17,7 +18,7 @@ const PEARLS_KEY: &str = "ender_pearls";
 const PEARL_DIMENSION: &str = "ender_pearl_dimension";
 
 impl World {
-    /// The saved forms of those in this chunk. Pearls of players are not among them.
+    /// The saved forms of those in this chunk. Pearls of players here are not among them.
     pub(super) fn saved_flights(&self, chunk: (i32, i32)) -> Vec<Compound> {
         let mut out: Vec<Compound> = Vec::new();
         for t in self.tnt.values() {
@@ -27,15 +28,23 @@ impl World {
         }
         for t in self.thrown.values() {
             if chunk_of(t.pos) == chunk && !self.is_players_pearl(t) {
-                let owner = self.players.get(&t.thrower()).map(|p| p.profile.uuid);
-                out.push(t.to_nbt(owner));
+                out.push(t.to_nbt());
             }
         }
         out
     }
 
+    /// The player with this UUID, if they are in this dimension.
+    pub(super) fn player_with(&self, uuid: u128) -> Option<i32> {
+        self.players
+            .iter()
+            .find(|(_, p)| p.profile.uuid == uuid)
+            .map(|(&id, _)| id)
+    }
+
+    /// Whether it is saved with a player here, and not with its chunk.
     fn is_players_pearl(&self, t: &Thrown) -> bool {
-        t.is_pearl() && t.thrower() != 0
+        t.is_pearl() && t.owner().is_some_and(|o| self.player_with(o).is_some())
     }
 
     pub(super) fn flight_chunks(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
@@ -88,21 +97,23 @@ impl World {
 
     /// A player leaves the game: the pearls they have in flight here are saved with them.
     pub(super) fn take_pearls_along(&mut self, id: i32) {
+        let Some(owner) = self.players.get(&id).map(|p| p.profile.uuid) else {
+            return;
+        };
         let ids: Vec<i32> = self
             .thrown
             .iter()
-            .filter(|(_, t)| t.is_pearl() && t.thrower() == id)
+            .filter(|(_, t)| t.is_pearl() && t.owner() == Some(owner))
             .map(|(&pearl, _)| pearl)
             .collect();
-        let Some(p) = self.players.get_mut(&id).filter(|_| !ids.is_empty()) else {
+        if ids.is_empty() {
             return;
-        };
-        let owner = Some(p.profile.uuid);
+        }
         let mut saved = Vec::new();
         for pearl in ids {
             if let Some(t) = self.thrown.remove(&pearl) {
                 saved.push(Tag::Compound(
-                    t.to_nbt(owner).with(PEARL_DIMENSION, self.dimension.name()),
+                    t.to_nbt().with(PEARL_DIMENSION, self.dimension.name()),
                 ));
             }
             self.broadcast(items::remove_entity(pearl), None);

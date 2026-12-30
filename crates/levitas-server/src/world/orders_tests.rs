@@ -237,6 +237,47 @@ async fn an_order_follows_a_player_on_the_move() {
 }
 
 #[tokio::test]
+async fn players_about_to_appear_are_reached_once_they_do() {
+    let mut s = stage().await;
+    let [anna, ben, _] = s.ids;
+    // Anna has left for the Nether, where nobody has seen her yet.
+    let w = s.realm.at(Dimension::Overworld);
+    assert!(w.travel(anna, NETHER, [1.5, 80.0, 5.5]));
+    let nether = s.realm.at(NETHER);
+    nether.command(ben, "give @a diamond 3");
+    nether.command(ben, "execute at Anna run summon pig");
+    nether.command(ben, "tp Ben Anna");
+    assert_eq!(nether.players.len(), 1);
+    s.realm.deliver().await;
+    s.realm.tick(2).await;
+    let nether = s.realm.at(NETHER);
+    let pig = nether.mobs.values().find(|m| m.kind == MobKind::Pig);
+    assert!((pig.expect("summoned").pos[2] - 5.5).abs() < 1.0);
+    let near = nether.players[&ben].pos;
+    assert!(
+        (near[0] - 1.5).abs() < 0.1 && (near[2] - 5.5).abs() < 0.1,
+        "{near:?}"
+    );
+    let has = |p: &Player| p.inventory.slots.iter().map(|s| s.count).sum::<i32>();
+    assert_eq!(has(s.player(NETHER, 0)), 3);
+    assert_eq!(has(s.player(NETHER, 1)), 3);
+    assert_eq!(has(s.player(END, 2)), 3);
+    let heard = s.heard(1);
+    assert!(heard.contains("to 3 players"), "{heard}");
+    assert!(!heard.contains("was found"), "{heard}");
+}
+
+#[tokio::test]
+async fn only_operators_whisper_to_selectors() {
+    let mut s = stage().await;
+    s.player(Dimension::Overworld, 0).op = false;
+    assert!(s.run("msg @a psst").await.contains("Selector not allowed"));
+    assert!(!s.heard(1).contains("psst"));
+    s.run("msg Ben psst").await;
+    assert!(s.heard(1).contains("psst"));
+}
+
+#[tokio::test]
 async fn time_and_rules_are_shared_by_the_dimensions() {
     let mut s = stage().await;
     s.run("time set noon").await;

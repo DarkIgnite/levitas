@@ -32,8 +32,9 @@ pub enum ThrownKind {
 
 impl Thrown {
     #[cfg(test)]
-    pub(super) fn thrown_by(&mut self, id: i32) {
+    pub(super) fn thrown_by(&mut self, id: i32, uuid: u128) {
         self.thrower = id;
+        self.owner = Some(uuid);
     }
 
     pub(super) fn is_pearl(&self) -> bool {
@@ -44,14 +45,18 @@ impl Thrown {
         self.thrower
     }
 
-    /// Its saved form; `owner` is the UUID of whoever threw it.
-    pub(super) fn to_nbt(&self, owner: Option<u128>) -> levitas_nbt::Compound {
+    /// The player who threw it, by UUID: they may log out and in again meanwhile.
+    pub(super) fn owner(&self) -> Option<u128> {
+        self.owner
+    }
+
+    pub(super) fn to_nbt(&self) -> levitas_nbt::Compound {
         let mut nbt = levitas_nbt::Compound::new()
             .with("id", self.kind.name())
             .with("Pos", super::saved_entities::doubles(self.pos))
             .with("Motion", super::saved_entities::doubles(self.vel))
             .with("Item", self.stack.to_nbt());
-        if let Some(owner) = owner {
+        if let Some(owner) = self.owner {
             nbt.insert("Owner", super::saved_entities::uuid_ints(owner));
         }
         nbt
@@ -70,6 +75,9 @@ impl Thrown {
             pos: super::saved_entities::triple_of(nbt, "Pos")?,
             vel: super::saved_entities::triple_of(nbt, "Motion").unwrap_or_default(),
             thrower,
+            owner: nbt
+                .int_array("Owner")
+                .and_then(super::saved_entities::uuid_of),
             age: 0,
             stack,
         })
@@ -146,6 +154,7 @@ pub struct Thrown {
     pub(super) pos: [f64; 3],
     pub(super) vel: [f64; 3],
     thrower: i32,
+    owner: Option<u128>,
     age: u32,
     /// The thrown item, shown in flight (a potion's bottle colour).
     stack: Stack,
@@ -185,12 +194,12 @@ pub(super) fn item_data(id: i32, t: &Thrown) -> Writer {
 }
 
 impl World {
-    /// The ender pearls player `thrower` has in flight here are gone.
-    pub(super) fn pearls_vanish(&mut self, thrower: i32) {
+    /// The ender pearls the player `owner` has in flight here are gone.
+    pub(super) fn pearls_vanish(&mut self, owner: u128) {
         let gone: Vec<i32> = self
             .thrown
             .iter()
-            .filter(|(_, t)| t.thrower == thrower && t.kind == ThrownKind::EnderPearl)
+            .filter(|(_, t)| t.owner == Some(owner) && t.kind == ThrownKind::EnderPearl)
             .map(|(&id, _)| id)
             .collect();
         for id in gone {
@@ -219,11 +228,13 @@ impl World {
         }
         let (eye, look, _) = p.eye_ray();
         let survival = p.survival();
+        let owner = Some(p.profile.uuid);
         let thrown = Thrown {
             kind,
             pos: eye,
             vel: look.map(|v| v * SPEED),
             thrower: id,
+            owner,
             age: 0,
             stack: stack.with_count(1),
         };
@@ -267,6 +278,7 @@ impl World {
             pos,
             vel,
             thrower: 0,
+            owner: None,
             age: 0,
             stack,
         };
@@ -287,6 +299,7 @@ impl World {
             pos,
             vel,
             thrower,
+            owner: None,
             age: 0,
             stack: Stack::new(item, 1),
         };
@@ -313,6 +326,7 @@ impl World {
             pos,
             vel,
             thrower,
+            owner: None,
             age: 0,
             stack,
         };
@@ -365,7 +379,13 @@ impl World {
     }
 
     /// Ender pearls keep the chunks they fly into loaded. Whether the next one is there.
+    /// One left behind by a player who is not in the game hangs still until they are.
     fn pearl_may_fly(&mut self, t: &Thrown) -> bool {
+        if let Some(owner) = t.owner {
+            if self.player_with(owner).is_none() && !self.tab.has(owner) {
+                return false;
+            }
+        }
         let next = [0, 1, 2].map(|i| t.pos[i] + t.vel[i]);
         let (cx, cz) = super::block_index::cell_of(next).chunk();
         if self.chunks.contains_key(&(cx, cz)) && !self.tick.is_multiple_of(PEARL_TICKET_TICKS) {
@@ -414,7 +434,10 @@ impl World {
     }
 
     fn thrown_hits(&mut self, t: &Thrown, hit: Hit) {
-        let thrower = self.players.contains_key(&t.thrower).then_some(t.thrower);
+        let thrower = match t.owner {
+            Some(owner) => self.player_with(owner),
+            None => self.players.contains_key(&t.thrower).then_some(t.thrower),
+        };
         let horizontal = t.vel[0].hypot(t.vel[2]).max(1e-9);
         let away = [t.vel[0] / horizontal, t.vel[2] / horizontal];
         match (t.kind, hit) {
@@ -487,7 +510,11 @@ impl World {
                     }
                     Some(_) => {}
                     // It finds them in another dimension too.
-                    None => self.pearl_elsewhere(t.thrower, t.pos),
+                    None => {
+                        if let Some(owner) = t.owner {
+                            self.pearl_elsewhere(owner, t.pos);
+                        }
+                    }
                 }
             }
             ThrownKind::Egg if self.rng.below(8) == 0 => {

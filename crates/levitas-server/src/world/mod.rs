@@ -268,13 +268,13 @@ pub enum Event {
     Cross(Box<crossing::Traveller>),
     /// The ender pearl of a player landed at `pos` in `to`, another dimension.
     Pearl {
-        thrower: i32,
+        owner: u128,
         to: Dimension,
         pos: [f64; 3],
     },
     /// Whoever threw these ender pearls died.
     PearlsVanish {
-        thrower: i32,
+        owner: u128,
     },
     /// Something a command does to players or entities here, and what came of it in
     /// another dimension.
@@ -613,9 +613,9 @@ struct Player {
     respawn_yaw: f32,
     /// The dimension the player is in (or on the way to).
     in_dimension: Dimension,
-    /// Where they came into this dimension, until they moved there, and until which
-    /// tick their first move has to be near it.
-    arrived: Option<([f64; 3], u64)>,
+    /// Until which tick their first move after coming into this dimension has to be near
+    /// where they are; none once they made it.
+    arrived: Option<u64>,
     /// The saved player file as it was read: keys Levitas does not manage (the ender
     /// chest, the recipe book, abilities, ...) are written back unchanged.
     saved_extra: levitas_nbt::Compound,
@@ -1152,8 +1152,8 @@ impl World {
             }),
             Event::Arrive(arrival) => self.player_comes(arrival),
             Event::Cross(traveller) => self.entity_comes(traveller),
-            Event::PearlsVanish { thrower } => self.pearls_vanish(thrower),
-            Event::Pearl { thrower, to, pos } => self.pearl_calls(thrower, to, pos),
+            Event::PearlsVanish { owner } => self.pearls_vanish(owner),
+            Event::Pearl { owner, to, pos } => self.pearl_calls(owner, to, pos),
             Event::Errand(errand) => self.errand_comes(errand),
             Event::Answer {
                 ticket,
@@ -1167,9 +1167,9 @@ impl World {
             Event::Stopping { from, done } => self.stopped_sending(from, done),
             Event::Announce { frame } => self.announce_here(&frame),
             Event::Direct { name, frame } => {
-                for p in self
-                    .players
-                    .values_mut()
+                let here = self.players.values_mut();
+                for p in here
+                    .chain(self.crossing.waiting_players())
                     .filter(|p| p.profile.name.eq_ignore_ascii_case(&name))
                 {
                     p.deliver(&frame);

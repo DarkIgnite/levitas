@@ -521,6 +521,7 @@ impl World {
                     };
                     riders.extend(self.take_player(player, to, None, via));
                 }
+                self.desert_raids(id);
                 self.take_saved(id).map(|(_, nbt)| Cargo::Saved(nbt))
             }
             Kind::Item => self.items.remove(&id).map(Cargo::Item),
@@ -698,6 +699,10 @@ impl World {
         self.chunk(chunk.0, chunk.1);
         self.mob_chunks.insert(chunk);
         let Some(id) = self.unpack(t.id, t.cargo, pos, turn) else {
+            // Whatever became of it, the players on it are not lost.
+            for rider in t.riders {
+                self.arrive_at(rider, Some(pos));
+            }
             return;
         };
         if t.lead {

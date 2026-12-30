@@ -308,19 +308,21 @@ impl World {
     /// Goes on with a command in another dimension.
     pub(super) fn relay(&mut self, src: Source, words: &[&str], at: Option<i32>) -> String {
         let to = src.dimension;
-        if !self.links.contains_key(&to) {
+        if to != self.dimension && !self.links.contains_key(&to) {
             return format!("Cannot reach {}", to.name());
         }
         let words = words.iter().map(|&w| w.to_owned()).collect();
-        self.post(
-            to,
-            Event::Relay(Box::new(Relay {
-                src,
-                words,
-                at,
-                hops: 0,
-            })),
-        );
+        let relay = Box::new(Relay {
+            src,
+            words,
+            at,
+            hops: 0,
+        });
+        if to == self.dimension {
+            self.relayed(relay);
+        } else {
+            self.post(to, Event::Relay(relay));
+        }
         String::new()
     }
 
@@ -350,9 +352,16 @@ impl World {
         self.tell(&r.src.reply, &said);
     }
 
-    /// Whether player `id` is on their way into this dimension.
-    fn is_expected(&mut self, id: i32) -> bool {
-        self.crossing.expects(id)
+    /// Whether player `id` is on their way into this dimension: waiting for its chunks,
+    /// or sent but not even received yet.
+    pub(super) fn is_expected(&self, id: i32) -> bool {
+        !self.players.contains_key(&id)
+            && (self.crossing.expects(id) || self.tab.place_of(id) == Some(self.dimension))
+    }
+
+    /// Handles an event again on the next tick, when someone may have appeared.
+    pub(super) fn hold_event(&mut self, event: Event) {
+        self.orders.held.push(event);
     }
 
     /// Gives `order` to whoever `who` picks. Returns what to say, which is nothing if
@@ -378,7 +387,7 @@ impl World {
                 }
             }
         }
-        errands.retain(|(d, _)| self.links.contains_key(d));
+        errands.retain(|(d, _)| *d == self.dimension || self.links.contains_key(d));
         let ticket = self.expect_answers(src, &order, tally, errands.len());
         let Some(ticket) = ticket else {
             let done = self.orders.pending.remove(&self.orders.last);
@@ -393,7 +402,11 @@ impl World {
                 also: chosen.everywhere.then(|| selector.clone()),
                 hops: 0,
             };
-            self.post(d, Event::Errand(Box::new(errand)));
+            if d == self.dimension {
+                self.errand_comes(Box::new(errand)); // waits until they are here
+            } else {
+                self.post(d, Event::Errand(Box::new(errand)));
+            }
         }
         String::new()
     }
@@ -1169,9 +1182,13 @@ impl World {
         let chosen = self.choose(src, &Selector::parse(who)?)?;
         let mut groups = by_dimension(&chosen.away);
         if !chosen.here.is_empty() {
-            groups.push((self.dimension, chosen.here));
+            match groups.iter_mut().find(|(d, _)| *d == self.dimension) {
+                Some((_, coming)) => coming.extend(chosen.here),
+                None => groups.push((self.dimension, chosen.here)),
+            }
         }
-        if !self.links.contains_key(&there.dimension) {
+        groups.retain(|(d, _)| *d == self.dimension || self.links.contains_key(d));
+        if there.dimension != self.dimension && !self.links.contains_key(&there.dimension) {
             return Err(format!("Cannot reach {}", there.dimension.name()));
         }
         // Only what it is called matters for the reply.
@@ -1190,7 +1207,11 @@ impl World {
             groups,
             hops: 0,
         };
-        self.post(there.dimension, Event::Fetch(Box::new(fetch)));
+        if there.dimension == self.dimension {
+            self.fetch_comes(Box::new(fetch)); // waits until they are here
+        } else {
+            self.post(there.dimension, Event::Fetch(Box::new(fetch)));
+        }
         Ok(String::new())
     }
 
