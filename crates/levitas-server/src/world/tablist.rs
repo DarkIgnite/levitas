@@ -64,6 +64,11 @@ impl TabList {
         true
     }
 
+    /// Whether this player is online, in whichever dimension.
+    pub fn has(&self, uuid: u128) -> bool {
+        self.list().iter().any(|e| e.uuid == uuid)
+    }
+
     pub fn set_mode(&self, uuid: u128, mode: u8) {
         if let Some(e) = self.list().iter_mut().find(|e| e.uuid == uuid) {
             e.mode = mode;

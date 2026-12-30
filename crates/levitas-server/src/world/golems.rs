@@ -62,6 +62,7 @@ impl World {
             .filter(|p| p.alive && p.survival() && distance(p.pos, mob.pos) <= RANGE)
             .map(|p| p.pos);
         if angry_at.is_none() {
+            super::anger::lost_sight(self, id, mob, mob.hunting);
             mob.hunting = None;
         }
         let prey_valid = mob

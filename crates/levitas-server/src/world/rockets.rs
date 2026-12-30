@@ -143,6 +143,7 @@ impl World {
         let at = p.pos;
         self.use_up(id, slot);
         self.launch_rocket(held, at, [0.0; 3], Some(id), Some(id), false);
+        self.rocket_breaks_leads(id);
         true
     }
 

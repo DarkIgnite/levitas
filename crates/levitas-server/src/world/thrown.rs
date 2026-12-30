@@ -270,7 +270,7 @@ impl World {
                 t.pos = next;
                 return Some(Hit::Mob(id));
             }
-            if self.point_in_block(next) {
+            if self.shoot_knot(next) || self.point_in_block(next) {
                 return Some(Hit::Block);
             }
             t.pos = next;

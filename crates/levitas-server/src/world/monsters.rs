@@ -135,11 +135,12 @@ impl World {
             })
             && !mob.hunting.is_some_and(|pid| self.piglin_spares(mob, pid));
         if !still_valid {
+            super::anger::lost_sight(self, id, mob, mob.hunting);
             mob.hunting = None;
         }
         // Spiders only turn hostile in the dark (unless something provoked them).
         let hostile = mob.kind.family() != MobKind::Spider || self.light_level(head) <= 7;
-        if mob.hunting.is_none() && hostile {
+        if mob.hunting.is_none() && hostile && !super::anger::waiting(self, id) {
             mob.hunting = self
                 .players
                 .iter()

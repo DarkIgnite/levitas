@@ -694,6 +694,11 @@ impl World {
 
     /// Applies a joining player's saved data, if there is any. Returns the dimension
     /// they were saved in.
+    /// Whether this player has played here before.
+    pub(super) fn player_known(&self, uuid: u128) -> bool {
+        self.player_path(uuid).exists()
+    }
+
     pub(super) fn load_player(&mut self, id: i32) -> Option<super::dimension::Dimension> {
         let uuid = self.players[&id].profile.uuid;
         let path = self.player_path(uuid);

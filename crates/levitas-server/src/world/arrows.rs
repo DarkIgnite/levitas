@@ -265,6 +265,10 @@ impl World {
                 arrow.pos = next;
                 return Some(Hit::Gone);
             }
+            if self.shoot_knot(next) {
+                arrow.pos = next;
+                return Some(Hit::Gone);
+            }
             if let Some(hit) = self.entity_at(next, arrow) {
                 arrow.pos = next;
                 return Some(hit);

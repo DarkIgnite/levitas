@@ -1005,13 +1005,7 @@ impl World {
                 // out takes it out of the world.
                 if look && by_mob.is_none() {
                     if self.tab.has(uuid) {
-                        self.set_leash(
-                            id,
-                            Leash::Uuid {
-                                uuid,
-                                waited: AWAY,
-                            },
-                        );
+                        self.set_leash(id, Leash::Uuid { uuid, waited: AWAY });
                         return;
                     }
                     if self.player_known(uuid) && self.stow_led(uuid, id) {
@@ -1125,7 +1119,12 @@ impl World {
                 mob.path.clear();
             }
         }
-        if distance > free {
+        let steered = Self::horse_steered(&mob)
+            || (mob.kind == MobKind::HappyGhast && self.ridden_by_player(id));
+        if distance > free && steered {
+            // A lead has no pull on a mob its rider controls.
+            mob.leash_pull = false;
+        } else if distance > free {
             // Back towards the holder, and pulled the harder the more the lead stretches.
             // The lead steers it then (its own pathing waits), working its path out again
             // only now and then or when the holder has moved on.
@@ -1220,13 +1219,7 @@ impl World {
         };
         for id in self.held_by(player) {
             if !(logged_out && self.stow_led(uuid, id)) {
-                self.set_leash(
-                    id,
-                    Leash::Uuid {
-                        uuid,
-                        waited: AWAY,
-                    },
-                );
+                self.set_leash(id, Leash::Uuid { uuid, waited: AWAY });
             }
         }
     }
@@ -1238,12 +1231,23 @@ impl World {
         let mut chain = vec![id];
         let mut next = 0;
         while let Some(&at) = chain.get(next) {
-            chain.extend(self.held_by(at));
+            for holder in std::iter::once(at).chain(self.carried_by(at)) {
+                for led in self.held_by(holder) {
+                    if !chain.contains(&led) {
+                        chain.push(led);
+                    }
+                }
+            }
             next += 1;
         }
         chain.retain(|&at| !self.ridden_by_player(at));
-        if chain.first() != Some(&id) {
-            return false;
+        let loaded = |c: (i32, i32)| self.chunks.contains_key(&c);
+        if chain.first() != Some(&id)
+            || !chain
+                .iter()
+                .all(|&at| self.chunk_with(at).is_some_and(loaded))
+        {
+            return false; // saved with its chunk, it needs one that is loaded
         }
         for at in chain {
             let Some((chunk, nbt)) = self.take_saved(at) else {

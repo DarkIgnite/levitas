@@ -6,6 +6,7 @@ mod admin;
 mod advancements;
 mod ai;
 mod allays;
+mod anger;
 mod archaeology;
 mod armadillos;
 mod armor_stands;
@@ -108,7 +109,9 @@ mod tablist;
 mod thrown;
 mod time;
 mod tnt;
+mod towing;
 pub mod travel;
+mod vehicles;
 mod village_life;
 mod villagers;
 mod wardens;
@@ -1126,6 +1129,7 @@ impl World {
             } => {
                 // Armor stands go by where on them the click was.
                 if !self.use_armor_stand(id, target, hand, at[1])
+                    && !self.use_lead_on_boat(id, target, hand)
                     && !self.board_boat(id, target)
                     && !self.board_cart(id, target)
                     && !self.use_hanging(id, target, hand)
@@ -1351,6 +1355,8 @@ impl World {
         self.wake_up(id);
         self.close_container(id);
         self.leave_raids(id);
+        self.holder_leaves(id, true);
+        anger::player_leaves(self, id);
         self.stat(
             id,
             levitas_registry::stat_type::CUSTOM,
@@ -1912,6 +1918,7 @@ impl World {
         self.tick_tnt();
         self.tick_mobs();
         self.tick_leads();
+        anger::tick(self);
         self.tick_arrows();
         self.tick_fireballs();
         self.tick_thrown();

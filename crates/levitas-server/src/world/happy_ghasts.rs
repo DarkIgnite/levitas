@@ -212,6 +212,12 @@ impl Ghast {
     }
 }
 
+/// A lead came off it: its home is where it is now.
+pub(super) fn lead_off(mob: &mut Mob) {
+    let at = mob.pos;
+    ghast(mob).set_home(at);
+}
+
 fn block_of(at: [f64; 3]) -> [i32; 3] {
     at.map(|v| v.floor() as i32)
 }

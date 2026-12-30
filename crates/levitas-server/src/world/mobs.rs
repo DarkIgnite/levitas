@@ -1674,7 +1674,6 @@ impl Mob {
             MobKind::MagmaCube | MobKind::Slime => {
                 nbt.insert("Size", i32::from(self.slime_size) - 1);
             }
-            MobKind::ZombifiedPiglin => nbt.insert("AngerTime", self.anger as i32),
             MobKind::Mooshroom => {
                 nbt.insert("Type", if self.variant == 1 { "brown" } else { "red" });
             }
@@ -1793,6 +1792,7 @@ impl Mob {
         {
             mob.slime_size = (size.clamp(0, 3) as u8 + 1).next_power_of_two().min(4);
         }
+        // Kept so by Levitas before; `anger.rs` reads what 26.3 saves.
         mob.anger = nbt.int("AngerTime").unwrap_or(0).max(0) as u32;
         let variant = match kind {
             MobKind::Cat => nbt.str("variant").and_then(cat_variant_id),
@@ -1903,6 +1903,8 @@ const MANAGED_TAGS: &[&str] = &[
     "Owner",
     "powered",
     "AngerTime",
+    "anger_end_time",
+    "angry_at",
     "leash",
     // Riders are their own mobs, saved back by `jockeys::to_nbt`.
     "Passengers",
@@ -2347,6 +2349,7 @@ impl World {
             if mob.kind == MobKind::TraderLlama {
                 self.tick_trader_llama(id, &mut mob);
                 if mob.despawn_timer == Some(0) && mob.name.is_none() {
+                    self.forget_lead(id); // it leaves with its lead
                     self.send_to_viewers(&mob, items::remove_entity(id));
                     super::kin::removed(self, &mut mob);
                     continue;
@@ -3673,7 +3676,7 @@ impl World {
         }
         let kept = mob.owner.is_some()
             || mob.persistent
-            || mob.leash.is_some()
+            || self.llama_led_away(mob)
             || mob.horse.as_ref().is_some_and(|h| h.rider.is_some());
         mob.despawn_timer = match trader.and_then(|t| t.despawn_timer) {
             Some(left) => Some(left.saturating_sub(1)),
@@ -3721,13 +3724,13 @@ impl World {
             self.boats
                 .values()
                 .filter(|b| b.chunk() == (cx, cz))
-                .map(|b| Tag::Compound(b.to_nbt())),
+                .map(|b| Tag::Compound(super::vehicles::boat_nbt(self, b))),
         );
         entities.extend(
             self.carts
                 .values()
                 .filter(|c| c.chunk() == (cx, cz))
-                .map(|c| Tag::Compound(c.to_nbt())),
+                .map(|c| Tag::Compound(super::vehicles::cart_nbt(self, c))),
         );
         entities.extend(
             self.hanging
@@ -3919,34 +3922,10 @@ impl World {
             if self.load_extra(entity) {
                 continue;
             }
-            if let Some(cart) = super::minecarts::Cart::from_nbt(entity, &mut self.rng) {
-                self.mob_chunks.insert(cart.chunk());
-                let id = next_entity_id();
-                for packet in super::minecarts::spawn_packets(id, &cart) {
-                    self.broadcast(packet, None);
-                }
-                self.carts.insert(id, cart);
-                continue;
-            }
-            if let Some(boat) = super::boats::Boat::from_nbt(entity, &mut self.rng) {
-                self.mob_chunks.insert(boat.chunk());
-                let id = next_entity_id();
-                for packet in super::boats::spawn_packets(id, &boat) {
-                    self.broadcast(packet, None);
-                }
-                self.boats.insert(id, boat);
-                continue;
-            }
-            if let Some(mob) = Mob::from_nbt(entity, &mut self.rng) {
-                self.mob_chunks.insert(mob.chunk());
-                let id = next_entity_id();
-                let leashed = mob.leash.is_some();
-                self.mobs.insert(id, mob);
-                if leashed {
-                    self.track_leash(id);
-                }
-                self.rejoin_raid(id);
-                super::jockeys::load_passengers(self, id, entity, (x, z));
+            if self.load_cart(entity, (x, z))
+                || self.load_boat(entity, (x, z))
+                || self.load_mob(entity, (x, z)).is_some()
+            {
                 continue;
             }
             // An entity Levitas does not handle yet: it goes back on disk unchanged.

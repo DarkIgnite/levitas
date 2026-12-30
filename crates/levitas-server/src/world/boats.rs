@@ -506,11 +506,8 @@ impl World {
             }
             // Mobs that wander in sit down, while there is a seat and no player steers.
             let mut boarded = None;
-            if boat.rider.is_none()
-                && boat.taken() < boat.seats()
-                && self.tick.is_multiple_of(4)
-            {
-                boarded = self.mob_boarding(boat.pos, false);
+            if boat.rider.is_none() && boat.taken() < boat.seats() && self.tick.is_multiple_of(4) {
+                boarded = self.mob_boarding(boat.pos, super::vehicles::Craft::Boat);
                 if let Some(mob_id) = boarded {
                     boat.mobs.push(mob_id);
                     if let Some(m) = self.mobs.get_mut(&mob_id) {
@@ -524,6 +521,11 @@ impl World {
                     .get(m)
                     .is_some_and(|m| m.alive() && m.vehicle == Some(id))
             });
+            if let Some(grown) = self.outgrown(&boat.mobs) {
+                boat.mobs.retain(|&m| m != grown);
+                self.broadcast(passengers(id, &boat), None);
+                self.put_beside(grown, boat.pos, BOAT_WIDTH);
+            }
             if boat.pos[1] < f64::from(MIN_Y - 64) {
                 self.broadcast(items::remove_entity(id), None);
                 continue;
@@ -542,7 +544,7 @@ impl World {
         }
     }
 
-    fn drift(&mut self, boat: &mut Boat) {
+    pub(super) fn drift(&mut self, boat: &mut Boat) {
         let block_at = |w: &World, y: f64| {
             w.loaded_state(BlockPos::new(
                 boat.pos[0].floor() as i32,

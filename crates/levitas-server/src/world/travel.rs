@@ -65,6 +65,8 @@ impl World {
             self.close_container(id);
             self.leave_fight(id);
             self.leave_raids(id);
+            self.holder_leaves(id, false);
+            super::anger::player_leaves(self, id);
         }
         let Some(mut player) = self.players.remove(&id) else {
             return false;

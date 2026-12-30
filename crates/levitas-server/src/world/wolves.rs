@@ -583,6 +583,7 @@ impl World {
             .filter(|p| p.alive && p.survival() && distance(p.pos, mob.pos) <= HUNT_RANGE)
             .map(|p| p.pos);
         if hunted.is_none() {
+            super::anger::lost_sight(self, id, mob, mob.hunting);
             mob.hunting = None;
         }
         self.hunt_prey(id, mob);

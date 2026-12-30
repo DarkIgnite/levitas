@@ -1734,6 +1734,7 @@ impl World {
             llama.leader = Some(tid);
             llama.despawn_timer = Some(super::mobs::TRADER_LLAMA_STAYS);
             self.mobs.insert(lid, llama);
+            self.leash_to_trader(lid, tid);
             llamas.push(lid);
         }
         self.play_sound_at(

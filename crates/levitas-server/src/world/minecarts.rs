@@ -722,8 +722,11 @@ impl World {
             CartKind::Ride if cart.rider.is_none() && cart.mob.is_none() => {
                 // A mob it runs into gets in.
                 let moving = cart.vel[0].hypot(cart.vel[2]) > 0.01;
-                if moving {
-                    if let Some(m) = self.mob_boarding(cart.pos, 1.0, &[]) {
+                // One off the rails takes no one in.
+                if (moving || self.tick.is_multiple_of(4)) && self.rail_under(cart.pos).is_some() {
+                    let craft = super::vehicles::Craft::Cart { moving };
+                    if let Some(m) = self.mob_boarding(cart.pos, craft) {
+                        self.got_in_vehicle(m);
                         cart.mob = Some(m);
                         if let Some(mob) = self.mobs.get_mut(&m) {
                             mob.vehicle = Some(id);
@@ -764,11 +767,8 @@ impl World {
             }
             CartKind::Ride if activated => {
                 if let Some(m) = cart.mob.take() {
-                    if let Some(mob) = self.mobs.get_mut(&m) {
-                        mob.vehicle = None;
-                        mob.pos[1] += 0.6;
-                    }
                     self.broadcast(passengers(id, None), None);
+                    self.put_beside(m, cart.pos, 1.0);
                 }
                 if let Some(rider) = cart.rider.take() {
                     self.players.get_mut(&rider).map(|p| p.riding.take());

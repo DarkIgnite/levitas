@@ -182,7 +182,9 @@ pub(super) fn seat(w: &World, mount: i32, rider: i32) -> Option<[f64; 3]> {
 /// For a viewer just shown the rider `mob`: everyone on its mount (the packet replaces
 /// the whole list, and the rider may come into view after its mount).
 pub(super) fn seated_packet(w: &World, mob: &Mob) -> Option<Writer> {
-    let mount = mount_of(mob)?;
+    let Some(mount) = mount_of(mob) else {
+        return super::vehicles::seated_packet(w, mob);
+    };
     let riders = &w.mobs.get(&mount)?.jockey.as_ref()?.passengers;
     Some(passengers_packet(mount, riders))
 }
@@ -197,6 +199,7 @@ pub(super) fn has_riders(mob: &Mob) -> bool {
 /// Whether the mob is saved inside its mount rather than on its own.
 pub(super) fn carried(w: &World, mob: &Mob) -> bool {
     mount_of(mob).is_some_and(|m| w.mobs.get(&m).is_some_and(|m| m.alive()))
+        || super::vehicles::carried(w, mob)
 }
 
 /// The chunk a mob is saved and unloaded with: its lowest mount's.
@@ -208,7 +211,7 @@ pub(super) fn save_chunk(w: &World, mob: &Mob) -> (i32, i32) {
             _ => break,
         }
     }
-    at.chunk()
+    super::vehicles::chunk_of(w, at).unwrap_or_else(|| at.chunk())
 }
 
 /// Who rides `mount`.
@@ -871,6 +874,7 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
 /// The mob as saved, its riders inside it.
 pub(super) fn to_nbt(w: &World, mob: &Mob) -> Compound {
     let mut nbt = mob.to_nbt();
+    super::anger::save(w, mob, &mut nbt);
     let riders = mob.jockey.as_ref().map_or(&[][..], |j| &j.passengers[..]);
     let saved: Vec<Tag> = riders
         .iter()
@@ -891,14 +895,8 @@ pub(super) fn load_passengers(w: &mut World, id: i32, nbt: &Compound, chunk: (i3
         let Some(entity) = tag.as_compound() else {
             continue;
         };
-        match Mob::read(entity, &mut w.rng) {
-            Some(mut rider) => {
-                rider.vehicle = None;
-                let r = next_entity_id();
-                w.mobs.insert(r, rider);
-                link(w, r, id);
-                load_passengers(w, r, entity, chunk);
-            }
+        match w.load_mob(entity, chunk) {
+            Some(r) => link(w, r, id),
             None => w
                 .kept_entities
                 .entry(chunk)

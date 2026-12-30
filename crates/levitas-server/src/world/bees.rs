@@ -422,6 +422,7 @@ impl World {
             bee.hive = None;
             return false;
         }
+        self.let_go_of_leads(id, true); // what it leads stays outside
         let nectar = bee.nectar;
         bee.nectar = false;
         bee.flower = None;
