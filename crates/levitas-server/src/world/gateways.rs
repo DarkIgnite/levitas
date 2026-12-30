@@ -120,9 +120,7 @@ fn gateway_state() -> u16 {
 
 /// A block one can stand on: a full one.
 fn is_full(state: u16) -> bool {
-    levitas_registry::collision_boxes(state)
-        .iter()
-        .any(|b| *b == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+    levitas_registry::collision_boxes(state).contains(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
 }
 
 fn data(pos: BlockPos, g: &Gateway) -> Compound {
@@ -178,13 +176,13 @@ impl World {
         self.gateways.known.retain(|p, _| p.chunk() != chunk);
     }
 
-    /// The gateways and End portals of a chunk, for its packet: clients draw neither
-    /// without a block entity.
+    /// The gateways, End portals and heads of a chunk, for its packet: clients draw none
+    /// of them without a block entity.
     pub(super) fn portals_shown(
         &self,
         chunk: (i32, i32),
     ) -> Vec<(BlockPos, i32, Option<Compound>)> {
-        use levitas_registry::block_entity_type::{END_GATEWAY, END_PORTAL};
+        use levitas_registry::block_entity_type::{END_GATEWAY, END_PORTAL, SKULL};
         let mut shown = Vec::new();
         if let Some(here) = self.block_index.in_chunk(Watch::Gateway, chunk) {
             shown.extend(here.iter().map(|&pos| {
@@ -193,8 +191,12 @@ impl World {
                 (pos, END_GATEWAY, Some(nbt))
             }));
         }
-        if let Some(here) = self.block_index.in_chunk(Watch::Portal, chunk) {
-            shown.extend(here.iter().map(|&pos| (pos, END_PORTAL, None)));
+        if let Some(here) = self.block_index.in_chunk(Watch::Drawn, chunk) {
+            let portal = BlockInfo::by_name("minecraft:end_portal").map(|b| b.default_state);
+            shown.extend(here.iter().map(|&pos| {
+                let is_portal = self.loaded_block(pos) == portal;
+                (pos, if is_portal { END_PORTAL } else { SKULL }, None)
+            }));
         }
         shown
     }

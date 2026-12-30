@@ -191,6 +191,7 @@ impl World {
                 }
                 Some(Hit::Block) => {
                     self.projectile_landed(arrow.pos, arrow.vel, true, arrow.shooter);
+                    self.shoot_flower(arrow.pos, arrow.vel);
                     arrow.stuck = Some(0);
                     arrow.vel = [0.0; 3];
                     let sound = if arrow.trident.is_some() {

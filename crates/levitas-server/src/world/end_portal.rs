@@ -21,6 +21,11 @@ const EYE_SPEED: f64 = 0.4;
 const LEVEL_EVENT_EYE_BREAKS: i32 = 2003;
 const LEVEL_EVENT_FRAME_FILLED: i32 = 1503;
 const LEVEL_EVENT_END_PORTAL_OPENED: i32 = 1038;
+/// The event that rolls the credits, and what it takes to.
+const GAME_EVENT_WIN: u8 = 4;
+const ROLL_CREDITS: f32 = 1.0;
+/// Player data: they have seen the credits.
+const SEEN_CREDITS: &str = "seenCredits";
 
 pub struct EyeOfEnder {
     pos: [f64; 3],
@@ -292,12 +297,62 @@ impl World {
             .collect();
         for id in entering {
             let to = if self.dimension == Dimension::End {
+                if self.roll_credits(id) {
+                    continue;
+                }
                 Dimension::Overworld
             } else {
                 Dimension::End
             };
             self.hand_over(id, to, None, Via::EndPortal);
         }
+    }
+
+    /// Shows the credits to a player leaving the End for the first time. Until their
+    /// client asks to respawn they are nowhere; should they disconnect meanwhile, they
+    /// stand in the portal when they come back and go straight on.
+    fn roll_credits(&mut self, id: i32) -> bool {
+        if !self.links.contains_key(&Dimension::Overworld) {
+            return false;
+        }
+        let Some(p) = self.players.get_mut(&id) else {
+            return false;
+        };
+        if p.saved_extra.int(SEEN_CREDITS).unwrap_or(0) != 0 {
+            return false;
+        }
+        p.saved_extra.insert(SEEN_CREDITS, true);
+        p.credits = true;
+        p.alive = false;
+        self.get_off(id);
+        self.close_container(id);
+        self.broadcast(
+            Writer::packet(clientbound::REMOVE_ENTITIES)
+                .varint(1)
+                .varint(id),
+            Some(id),
+        );
+        self.send(
+            id,
+            Writer::packet(clientbound::GAME_EVENT)
+                .u8(GAME_EVENT_WIN)
+                .f32(ROLL_CREDITS),
+        );
+        true
+    }
+
+    /// The client closed the credits: off to the overworld. Returns whether they were
+    /// what the player was looking at.
+    pub(super) fn credits_over(&mut self, id: i32) -> bool {
+        match self.players.get_mut(&id) {
+            Some(p) if p.credits => {
+                p.credits = false;
+                p.alive = true;
+            }
+            _ => return false,
+        }
+        self.hand_over(id, Dimension::Overworld, None, Via::EndPortal);
+        true
     }
 }
 

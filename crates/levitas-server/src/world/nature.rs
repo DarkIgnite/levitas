@@ -53,6 +53,9 @@ impl World {
         }
         let above = offset(pos, Dir::Up);
         let block = blocks::name(state);
+        if block == "minecraft:chorus_flower" {
+            return self.grow_chorus(pos, state);
+        }
         if let Some(max) = crop_max_age(state) {
             let ripe = age(state) >= max;
             let beetroot_pause = block == "minecraft:beetroots" && self.rng.below(3) == 0;
@@ -612,6 +615,7 @@ fn ticks_randomly(state: u16) -> bool {
                 | "minecraft:snow"
                 | "minecraft:lava"
                 | "minecraft:turtle_egg"
+                | "minecraft:chorus_flower"
         )
         || block_has_tag(state, "minecraft:saplings")
         || super::farming::ticks_randomly(state)

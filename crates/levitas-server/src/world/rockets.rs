@@ -179,12 +179,13 @@ impl World {
                 let next = [0, 1, 2].map(|i| r.pos[i] + r.vel[i]);
                 if (r.angled && self.shoot_knot(next)) || self.point_in_block(next) {
                     self.projectile_landed(r.pos, r.vel, false, r.shooter.unwrap_or(0));
+                    self.shoot_flower(r.pos, r.vel);
                     burst = true;
                 } else {
                     r.pos = next;
                 }
                 // A crossbow's rocket bursts on what it hits.
-                if r.angled && self.rocket_hits(&r).is_some() {
+                if r.angled && (self.rocket_hits(&r).is_some() || self.dragon_at(r.pos)) {
                     burst = true;
                 }
             }
@@ -235,6 +236,7 @@ impl World {
             let d = [p[0] - at[0], p[1] + 0.9 - at[1], p[2] - at[2]];
             (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
         };
+        self.dragon_in_burst(at, BLAST_RANGE, full, r.shooter);
         let players: Vec<(i32, f64)> = self
             .players
             .iter()

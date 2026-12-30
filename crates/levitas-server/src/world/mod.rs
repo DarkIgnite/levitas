@@ -29,6 +29,7 @@ mod campfire;
 mod caravans;
 mod cats;
 mod cauldron;
+mod chorus;
 mod clouds;
 mod combat;
 mod commands;
@@ -47,6 +48,7 @@ pub mod dimension;
 mod dispensing;
 mod dolphins;
 mod dragon;
+mod dragon_egg;
 mod effects;
 mod enchanting_table;
 mod end_fight;
@@ -590,6 +592,10 @@ struct Player {
     portal_cooldown: u32,
     /// The tick from which an ender pearl can be thrown again.
     pearl_ready: u64,
+    /// Whether they are watching the credits, on their way out of the End.
+    credits: bool,
+    /// The tick from which chorus fruit can be eaten again.
+    chorus_ready: u64,
     /// The boat or minecart the player sits in.
     riding: Option<i32>,
     /// Whether the player holds the forward key (to push a minecart).
@@ -698,6 +704,8 @@ impl Player {
             portal_ticks: 0,
             portal_cooldown: 0,
             pearl_ready: 0,
+            credits: false,
+            chorus_ready: 0,
             riding: None,
             forward: false,
             input: 0,
@@ -1283,7 +1291,11 @@ impl World {
                 }
             }
             Event::RequestStats { id } => self.send_stats(id),
-            Event::Respawn { id } => self.respawn(id),
+            Event::Respawn { id } => {
+                if !self.credits_over(id) {
+                    self.respawn(id);
+                }
+            }
             Event::Chat { id, message } => {
                 if let Some(p) = self.players.get(&id) {
                     let line = format!("<{}> {message}", p.profile.name);
@@ -1714,6 +1726,12 @@ impl World {
                 }
                 if is_air(state) {
                     // Nothing to do.
+                } else if status == DIG_START
+                    && survival
+                    && state == block::DRAGON_EGG
+                    && self.egg_teleports(pos)
+                {
+                    // It is somewhere else now.
                 } else if !survival {
                     self.break_block(id, pos, state);
                 } else {

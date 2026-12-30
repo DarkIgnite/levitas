@@ -720,7 +720,13 @@ impl World {
                 levitas_registry::collision_boxes(s).is_empty()
                     && crate::blocks::fluid::fluid_at(s).is_none()
             };
-            let mut y = y_top.clamp(MIN_Y + 1, MAX_Y - 2);
+            // Not onto the bedrock roof of the Nether.
+            let highest = if self.dimension == Dimension::Nether {
+                125
+            } else {
+                MAX_Y - 2
+            };
+            let mut y = y_top.clamp(MIN_Y + 1, highest);
             // Down to the ground.
             while y > MIN_Y + 1 && free(self, y - 1) {
                 y -= 1;
@@ -733,8 +739,10 @@ impl World {
             self.game_event(Event::Teleport, from, Cause::player(id));
             self.teleport(id, to);
             self.play_sound_at("minecraft:item.chorus_fruit.teleport", to, 1.0, 1.0, None);
+            let tick = self.tick;
             if let Some(p) = self.players.get_mut(&id) {
                 p.fall_distance = 0.0;
+                p.chorus_ready = tick + 20;
             }
             self.send(
                 id,
@@ -864,7 +872,8 @@ impl World {
             .food
             .as_ref()
             .is_none_or(|f| p.food < 20 || f.can_always_eat || !p.survival());
-        if p.alive && !stack.is_empty() && hungry {
+        let cooling = tick < p.chorus_ready && info.name == "minecraft:chorus_fruit";
+        if p.alive && !stack.is_empty() && hungry && !cooling {
             p.eating = Some((hand, tick));
         }
     }

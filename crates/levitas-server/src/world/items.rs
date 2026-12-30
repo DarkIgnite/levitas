@@ -12,7 +12,7 @@ use crate::blocks::fluid::{fluid_at, Fluid};
 const PICKUP_DELAY_BROKEN: u32 = 10;
 const PICKUP_DELAY_THROWN: u32 = 40;
 /// Items vanish after five minutes.
-const DESPAWN_AGE: u32 = 6000;
+const DESPAWN_AGE: i32 = 6000;
 const GRAVITY: f64 = 0.04;
 /// An item's height, and half its width.
 pub(super) const SIZE: f64 = 0.25;
@@ -28,7 +28,8 @@ pub struct ItemEntity {
     pos: [f64; 3],
     vel: [f64; 3],
     on_ground: bool,
-    age: u32,
+    /// Negative for those that stay longer.
+    age: i32,
     pickup_delay: u32,
     /// The player who threw it, to blame for the noise it makes.
     thrower: Option<i32>,
@@ -85,7 +86,7 @@ impl ItemEntity {
             .with("Pos", doubles(self.pos))
             .with("Motion", doubles(self.vel))
             .with("OnGround", self.on_ground)
-            .with("Age", self.age.min(i16::MAX as u32) as i16)
+            .with("Age", self.age.clamp(i16::MIN.into(), i16::MAX.into()) as i16)
             .with("PickupDelay", self.pickup_delay.min(i16::MAX as u32) as i16)
             .with("Item", self.stack.to_nbt())
     }
@@ -104,7 +105,7 @@ impl ItemEntity {
             pos: triple("Pos")?,
             vel: triple("Motion").unwrap_or([0.0; 3]),
             on_ground: nbt.int("OnGround").unwrap_or(0) != 0,
-            age: nbt.int("Age").unwrap_or(0).max(0) as u32,
+            age: nbt.int("Age").unwrap_or(0) as i32,
             pickup_delay: nbt.int("PickupDelay").unwrap_or(0).max(0) as u32,
             thrower: None,
             viewers: HashSet::new(),
@@ -223,6 +224,14 @@ impl World {
         let vel = [-angle.sin() * speed, 0.2, angle.cos() * speed];
         let at = [pos[0], pos[1] + 1.32, pos[2]];
         self.spawn_item(stack, at, vel, PICKUP_DELAY_THROWN);
+    }
+
+    /// Drops what a boss leaves behind, which stays twice as long as other items.
+    pub(super) fn drop_trophy(&mut self, pos: [f64; 3], stack: Stack) {
+        let id = self.spawn_item(stack, pos, [0.0, 0.2, 0.0], PICKUP_DELAY_THROWN);
+        if let Some(item) = self.items.get_mut(&id) {
+            item.age = -DESPAWN_AGE;
+        }
     }
 
     /// Throws an item from a player's eyes in the direction they look.

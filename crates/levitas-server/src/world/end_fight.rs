@@ -512,7 +512,7 @@ impl World {
     }
 
     /// Something about the dragon, for those who see it.
-    pub(super) fn to_fight_viewers(&mut self, packet: Writer) {
+    pub(super) fn tell_fight_viewers(&mut self, packet: Writer) {
         let Some(f) = self.fight.as_ref() else {
             return;
         };
@@ -539,8 +539,8 @@ impl World {
         let Some(bar) = self.fight.as_ref().map(|f| f.boss_bar) else {
             return;
         };
-        self.to_fight_viewers(dragon.data_packet());
-        self.to_fight_viewers(
+        self.tell_fight_viewers(dragon.data_packet());
+        self.tell_fight_viewers(
             Writer::packet(clientbound::BOSS_EVENT)
                 .uuid(bar)
                 .varint(BOSS_HEALTH)
@@ -698,7 +698,7 @@ impl World {
     }
 
     fn dragon_died(&mut self, id: i32, podium: BlockPos, first: bool) {
-        self.to_fight_viewers(items::remove_entity(id));
+        self.tell_fight_viewers(items::remove_entity(id));
         let next = match self.fight.as_mut() {
             Some(f) => {
                 f.killed = true;
@@ -820,7 +820,7 @@ impl World {
                         self.aim_crystal(id, Some(SUMMONED_AT));
                     }
                 }
-                if time < 5 || time >= 80 {
+                if !(5..80).contains(&time) {
                     self.roar();
                 }
             }

@@ -270,6 +270,7 @@ impl World {
                     self.broadcast(items::remove_entity(id), None);
                     if matches!(hit, Hit::Block) {
                         self.projectile_landed(t.pos, t.vel, false, t.thrower);
+                        self.shoot_flower(t.pos, t.vel);
                     }
                     self.thrown_hits(&t, hit);
                 }

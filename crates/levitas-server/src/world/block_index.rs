@@ -1,8 +1,9 @@
 //! Where the blocks that watch their surroundings are: pressure plates, tripwires and
 //! buttons (which entities touch), sculk sensors and shriekers (which hear vibrations),
-//! daylight detectors, hoppers, End gateways and End portals. Kept by chunk as blocks change and chunks come and go, so
-//! nothing has to look through blocks for them each tick, and a world without any
-//! spends nothing.
+//! daylight detectors, hoppers and End gateways, and those clients only draw with a
+//! block entity: End portals and heads. Kept by chunk as blocks change and chunks come
+//! and go, so nothing has to look through blocks for them each tick, and a world without
+//! any spends nothing.
 
 use std::sync::OnceLock;
 
@@ -27,8 +28,8 @@ pub(super) enum Watch {
     Hopper = 5,
     /// Who goes through: End gateways (`gateways.rs`).
     Gateway = 6,
-    /// Nothing, but clients need a block entity to draw them: End portals.
-    Portal = 7,
+    /// Nothing, but clients need a block entity to draw them: End portals and heads.
+    Drawn = 7,
 }
 
 const KINDS: usize = 7;
@@ -71,14 +72,19 @@ fn table() -> &'static [u8] {
                     Watch::Hopper as u8
                 } else if name == "minecraft:end_gateway" {
                     Watch::Gateway as u8
-                } else if name == "minecraft:end_portal" {
-                    Watch::Portal as u8
+                } else if name == "minecraft:end_portal" || is_head(name) {
+                    Watch::Drawn as u8
                 } else {
                     0
                 }
             })
             .collect()
     })
+}
+
+/// A mob's or player's head, on the floor or a wall.
+fn is_head(name: &str) -> bool {
+    (name.ends_with("_head") && name != "minecraft:piston_head") || name.ends_with("_skull")
 }
 
 fn watch_of(state: u16) -> u8 {

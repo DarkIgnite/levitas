@@ -894,6 +894,7 @@ impl World {
                 Some(target) => {
                     if target.is_none() {
                         self.projectile_landed(at, c.vel, false, c.shooter);
+                        self.shoot_flower(at, c.vel);
                     }
                     self.wind_burst(cid, &c, at, target);
                 }

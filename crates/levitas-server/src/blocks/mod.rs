@@ -7,6 +7,7 @@
 pub mod fire;
 pub mod fluid;
 pub mod piston;
+pub mod chorus;
 pub mod place;
 pub mod plants;
 pub mod portal;
@@ -253,6 +254,12 @@ pub fn can_survive(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> 
             && facing(base) == Some(f)
             && prop(base, "extended") == Some("true");
     }
+    if chorus::is_flower(state) {
+        return chorus::flower_survives(pos, get);
+    }
+    if chorus::is_plant(state) {
+        return chorus::plant_survives(pos, get);
+    }
     let n = name(state);
     let below = |get: &mut dyn FnMut(BlockPos) -> u16| get(offset(pos, Dir::Down));
 
@@ -474,6 +481,9 @@ pub fn connect(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> u16)
     }
     if is_chest(state) {
         return chest_type(state, pos, get);
+    }
+    if chorus::is_plant(state) {
+        return chorus::connected(state, pos, get);
     }
     // The upper half of a door mirrors the lower half's open and powered state.
     if is_door(state) && prop(state, "half") == Some("upper") {

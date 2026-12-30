@@ -91,6 +91,9 @@ impl World {
                 (pos[2] / 16.0).floor() as i32,
             );
         }
+        if std::mem::take(&mut player.credits) {
+            player.alive = true; // moved by a command while the credits rolled
+        }
         // The client forgets its chunks and entities when it changes dimension.
         player.loaded.clear();
         player.sent_attributes = None;
@@ -104,6 +107,7 @@ impl World {
         // Every dimension counts its own ticks: what is left of a wait goes along.
         player.shield_ready = player.shield_ready.saturating_sub(self.tick);
         player.pearl_ready = player.pearl_ready.saturating_sub(self.tick);
+        player.chorus_ready = player.chorus_ready.saturating_sub(self.tick);
         player.step = Default::default();
         player.fall_distance = 0.0;
         if let Some(route) = &player.route {
@@ -128,6 +132,7 @@ impl World {
         player.attack_reset = self.tick;
         player.shield_ready += self.tick;
         player.pearl_ready += self.tick;
+        player.chorus_ready += self.tick;
         self.players.insert(id, player);
         let exit = match via {
             Via::Login => {

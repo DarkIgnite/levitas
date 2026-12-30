@@ -441,7 +441,7 @@ pub(super) fn tick_world(w: &mut World) {
             .is_some_and(|m| m.kind == MobKind::Wither && !m.alive());
         if died && crate::rules::bool("mob_drops") {
             if let Some(star) = ItemInfo::id_of("minecraft:nether_star") {
-                w.scatter_item(bar.pos, Stack::new(star, 1));
+                w.drop_trophy(bar.pos, Stack::new(star, 1));
             }
         }
     }
@@ -976,6 +976,7 @@ fn tick_skulls(w: &mut World, state: &mut State) {
             w.broadcast(items::remove_entity(id), None);
             if matches!(hit, Hit::Block) {
                 w.projectile_landed(s.pos, s.vel, false, s.shooter);
+                w.shoot_flower(s.pos, s.vel);
             }
             skull_hits(w, &s, hit);
             continue;

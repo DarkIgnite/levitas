@@ -459,9 +459,9 @@ impl World {
             }
         }
         if (phase, health) != (d.phase, d.health) {
-            self.to_fight_viewers(d.data_packet());
+            self.tell_fight_viewers(d.data_packet());
         }
-        self.to_fight_viewers(
+        self.tell_fight_viewers(
             Writer::packet(clientbound::ENTITY_POSITION_SYNC)
                 .varint(d.id)
                 .varint(0) // a linear path
@@ -655,7 +655,7 @@ impl World {
         if d.death == 0 {
             let left = distance(perch, d.pos);
             let stuck = d.timer > 600;
-            if left >= 1.0 && left <= LOST && !stuck && d.health > 0.0 {
+            if (1.0..=LOST).contains(&left) && !stuck && d.health > 0.0 {
                 // Not once it is inside blocks it cannot break.
                 let inside = self.point_in_block([d.pos[0], d.pos[1] + 1.5, d.pos[2]]);
                 if !(inside && left > 6.0) {
@@ -848,7 +848,7 @@ impl World {
             .and_then(|r| r.id_of(kind))
             .unwrap_or(0);
         let cause = player.map_or(0, |p| p + 1);
-        self.to_fight_viewers(
+        self.tell_fight_viewers(
             Writer::packet(clientbound::DAMAGE_EVENT)
                 .varint(d.id)
                 .varint(kind)
@@ -1016,6 +1016,36 @@ impl World {
         }
     }
 
+    /// A firework rocket shot by a player bursts near the dragon, also a sitting one.
+    pub(super) fn dragon_in_burst(
+        &mut self,
+        at: [f64; 3],
+        range: f64,
+        full: f64,
+        by: Option<i32>,
+    ) {
+        let Some(by) = by.filter(|by| self.players.contains_key(by)) else {
+            return;
+        };
+        let Some(far) = self.far_from_dragon(at).filter(|&far| far < range) else {
+            return;
+        };
+        let damage = full * ((range - far) / range).sqrt();
+        self.hurt_dragon(damage as f32, false, Some(by));
+    }
+
+    /// Blocks from `at` to the nearest part of the dragon.
+    fn far_from_dragon(&self, at: [f64; 3]) -> Option<f64> {
+        let d = self.fight.as_ref()?.dragon.as_ref()?;
+        d.parts()
+            .iter()
+            .map(|&(base, width, height)| {
+                let middle = [base[0], base[1] + height / 2.0, base[2]];
+                (distance(middle, at) - width / 2.0).max(0.0)
+            })
+            .min_by(f64::total_cmp)
+    }
+
     /// Harming from a player's splash or `lingering` potion, the only effect that works on
     /// the dragon.
     pub(super) fn harm_dragon(
@@ -1029,20 +1059,9 @@ impl World {
         let Some(by) = by.filter(|by| self.players.contains_key(by)) else {
             return;
         };
-        let Some(d) = self.fight.as_ref().and_then(|f| f.dragon.as_ref()) else {
+        let Some(far) = self.far_from_dragon(at).filter(|&far| far < radius) else {
             return;
         };
-        let far = d
-            .parts()
-            .iter()
-            .map(|&(base, width, height)| {
-                let middle = [base[0], base[1] + height / 2.0, base[2]];
-                (distance(middle, at) - width / 2.0).max(0.0)
-            })
-            .fold(f64::INFINITY, f64::min);
-        if far >= radius {
-            return;
-        }
         let harm: f32 = potion
             .map(crate::potions::effects)
             .unwrap_or_default()

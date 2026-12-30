@@ -182,6 +182,7 @@ impl World {
                 self.broadcast(items::remove_entity(id), None);
                 if matches!(hit, Hit::Block) {
                     self.projectile_landed(before, f.vel, false, f.shooter);
+                    self.shoot_flower(before, f.vel);
                 }
                 self.fireball_hits(&f, before, hit);
                 continue;

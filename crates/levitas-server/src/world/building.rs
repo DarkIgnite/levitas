@@ -56,6 +56,7 @@ impl World {
         if may_use
             && (self.use_sign(id, slot, pos, clicked)
                 || self.open_container(id, pos, clicked)
+                || self.use_dragon_egg(pos, clicked)
                 || self.interact(id, pos, clicked)
                 || self.use_farm_block(id, slot, pos, clicked)
                 || self.use_decorated_pot(id, slot, pos, clicked)
@@ -347,6 +348,10 @@ impl World {
         );
         if let Some(own) = own {
             self.drop_at_block(pos, own);
+            return;
+        }
+        // Chorus flowers only drop when broken by hand or shot.
+        if blocks::chorus::is_flower(state) {
             return;
         }
         let drops = self.loot.block_drops(&mut LootContext {

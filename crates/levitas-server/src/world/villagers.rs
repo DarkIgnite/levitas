@@ -1680,6 +1680,16 @@ impl World {
                 self.carts.insert(id, cart);
                 continue;
             }
+            // The elytra of End ships.
+            if let Some(hung) = super::hanging::Hanging::from_nbt(nbt, &mut self.rng) {
+                self.mob_chunks.insert(hung.block.chunk());
+                let id = next_entity_id();
+                for packet in super::hanging::spawn_packets(id, &hung) {
+                    self.broadcast(packet, None);
+                }
+                self.hanging.insert(id, hung);
+                continue;
+            }
             if let Some(mob) = Mob::read(nbt, &mut self.rng) {
                 self.mobs.insert(next_entity_id(), mob);
             }
