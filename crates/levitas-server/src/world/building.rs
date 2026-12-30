@@ -387,7 +387,10 @@ impl World {
             {
                 self.set_block_updating(tick.pos, with_bool(state, "powered", false));
             }
-            if block_has_tag(state, "minecraft:buttons") && prop(state, "powered") == Some("true") {
+            if block_has_tag(state, "minecraft:buttons")
+                && prop(state, "powered") == Some("true")
+                && !self.button_held(tick.pos, state)
+            {
                 self.set_block_updating(tick.pos, with_bool(state, "powered", false));
                 self.play_sound(&button_sound(blocks::name(state), false), tick.pos, None);
             }
@@ -529,7 +532,7 @@ pub(super) fn toggle_sound(state: u16, opening: bool) -> String {
     format!("minecraft:block.{kind}.{action}")
 }
 
-fn button_sound(name: &str, on: bool) -> String {
+pub(super) fn button_sound(name: &str, on: bool) -> String {
     let family = match sound_family(name) {
         "wooden" if name.contains("stone") || name.contains("blackstone") => "stone",
         family => family,

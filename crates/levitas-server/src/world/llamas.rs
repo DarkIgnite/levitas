@@ -547,6 +547,8 @@ impl World {
             let away = [spit.vel[0] / flat, spit.vel[2] / flat];
             if let Some(hit @ (Hit::Player(_) | Hit::Mob(_))) = hit {
                 hits.push((hit, away));
+            } else if hit.is_some() {
+                self.projectile_landed(spit.pos, spit.vel, false, shooter);
             }
         }
         hits

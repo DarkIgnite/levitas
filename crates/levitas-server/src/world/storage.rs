@@ -916,6 +916,7 @@ impl World {
             }
             self.chunks.remove(&(x, z));
             self.block_entities.retain(|pos, _| pos.chunk() != (x, z));
+            super::block_index::chunk_unloaded(self, (x, z));
             self.kept.remove(&(x, z));
             self.unreadable.remove(&(x, z));
             self.drop_scheduled_ticks(x, z);

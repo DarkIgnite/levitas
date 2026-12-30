@@ -299,6 +299,15 @@ pub(super) fn max_health(mob: &Mob) -> Option<f32> {
 
 /// A scheduled block tick at `pos` (frogspawn hatching, sniffer eggs, dried ghasts, ...).
 pub(super) fn scheduled_tick(w: &mut World, pos: BlockPos, state: u16) {
+    if super::vibrations::scheduled_tick(w, pos, state)
+        || super::targets::scheduled_tick(w, pos, state)
+    {
+        return;
+    }
+    if super::tripwire::is_wire(state) || super::tripwire::is_hook(state) {
+        w.tripwire_tick(pos, state);
+        return;
+    }
     if crate::blocks::name(state) == "minecraft:frogspawn" {
         super::frogs::hatch(w, pos);
         return;
@@ -460,6 +469,8 @@ pub(super) fn projectile_packets(w: &World) -> Vec<Writer> {
 /// of (natural creaking hearts) are noticed in it.
 pub(super) fn chunk_loaded(w: &mut World, chunk: (i32, i32)) {
     super::creakings::chunk_loaded(w, chunk);
+    super::block_index::chunk_loaded(w, chunk);
+    super::vibrations::chunk_loaded(w, chunk);
 }
 
 /// A mob taken out of the world without dying (despawned, or unloaded with its
@@ -492,7 +503,7 @@ pub(super) fn tick_world(w: &mut World) {
 pub(super) fn block_placed(w: &mut World, player: i32, pos: BlockPos, state: u16) {
     super::withers::block_placed(w, player, pos, state);
     super::breezes::block_placed(w, player, pos, state);
-    super::wardens::block_placed(w, player, pos, state);
+    super::vibrations::block_placed(w, player, pos, state);
     super::creakings::block_placed(w, player, pos, state);
     super::armadillos::block_placed(w, player, pos, state);
     super::camels::block_placed(w, player, pos, state);
@@ -514,6 +525,8 @@ pub(super) fn block_broken(w: &mut World, player: i32, pos: BlockPos, state: u16
     super::copper_golems::block_broken(w, player, pos, state);
     super::happy_ghasts::block_broken(w, player, pos, state);
     super::wardens::block_broken(w, player, pos, state);
+    w.cut_tripwire(player, pos, state);
+    super::vibrations::block_broken(w, player, pos, state);
     super::withers::block_broken(w, player, pos, state);
     super::breezes::block_broken(w, player, pos, state);
 }

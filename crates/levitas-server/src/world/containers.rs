@@ -43,6 +43,8 @@ pub enum BlockEntity {
     Lectern(Box<super::lectern::Lectern>),
     Banner(Box<Banner>),
     Beehive(Box<super::bees::Beehive>),
+    /// A sculk sensor or shrieker.
+    Listener(Box<super::vibrations::Listener>),
 }
 
 /// A banner's block entity: its layers.
@@ -124,6 +126,7 @@ impl BlockEntity {
             BlockEntity::Lectern(_) => ("minecraft:lectern", &[][..]),
             BlockEntity::Banner(_) => ("minecraft:banner", &[][..]),
             BlockEntity::Beehive(_) => ("minecraft:beehive", &[][..]),
+            BlockEntity::Listener(l) => (l.id(), &[][..]),
         };
         let mut nbt = Compound::new()
             .with("id", id)
@@ -142,6 +145,7 @@ impl BlockEntity {
                 | BlockEntity::Lectern(_)
                 | BlockEntity::Banner(_)
                 | BlockEntity::Beehive(_)
+                | BlockEntity::Listener(_)
         ) {
             nbt.insert("Items", items_to_nbt(items.iter().copied().enumerate()));
         }
@@ -170,6 +174,9 @@ impl BlockEntity {
         }
         if let BlockEntity::Beacon(b) = self {
             b.write_nbt(&mut nbt);
+        }
+        if let BlockEntity::Listener(l) = self {
+            l.write_nbt(&mut nbt);
         }
         if let BlockEntity::Conduit(c) = self {
             c.write_nbt(&mut nbt);
@@ -243,6 +250,11 @@ impl BlockEntity {
             "minecraft:daylight_detector" => Self::for_block(block::DAYLIGHT_DETECTOR)?,
             "minecraft:brewing_stand" => BlockEntity::Brewing(Box::default()),
             "minecraft:beacon" => BlockEntity::Beacon(Box::default()),
+            "minecraft:sculk_sensor"
+            | "minecraft:calibrated_sculk_sensor"
+            | "minecraft:sculk_shrieker" => BlockEntity::Listener(Box::new(
+                super::vibrations::Listener::read_nbt(nbt.str("id")?, nbt)?,
+            )),
             "minecraft:conduit" => BlockEntity::Conduit(Box::default()),
             "minecraft:brushable_block" => {
                 BlockEntity::Brushable(Box::new(super::archaeology::Brushable::read_nbt(nbt)))
@@ -345,6 +357,12 @@ impl BlockEntity {
             }
             "minecraft:brewing_stand" => Some(BlockEntity::Brewing(Box::default())),
             "minecraft:beacon" => Some(BlockEntity::Beacon(Box::default())),
+            "minecraft:sculk_sensor"
+            | "minecraft:calibrated_sculk_sensor"
+            | "minecraft:sculk_shrieker" => {
+                super::vibrations::Listener::for_block(BlockInfo::of(state).name)
+                    .map(|l| BlockEntity::Listener(Box::new(l)))
+            }
             "minecraft:conduit" => Some(BlockEntity::Conduit(Box::default())),
             "minecraft:suspicious_sand" | "minecraft:suspicious_gravel" => {
                 Some(BlockEntity::Brushable(Box::default()))
@@ -380,6 +398,7 @@ impl BlockEntity {
             BlockEntity::Brewing(b) => b.type_id(),
             BlockEntity::Beacon(b) => b.type_id(),
             BlockEntity::Conduit(c) => c.type_id(),
+            BlockEntity::Listener(l) => l.type_id(),
             BlockEntity::Brushable(_) => block_entity_type::BRUSHABLE_BLOCK,
             BlockEntity::Pot(_) => block_entity_type::DECORATED_POT,
             BlockEntity::Jukebox(_) => block_entity_type::JUKEBOX,
@@ -414,6 +433,7 @@ impl BlockEntity {
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
+            | BlockEntity::Listener(_)
             | BlockEntity::Brushable(_)
             | BlockEntity::Banner(_)
             | BlockEntity::Beehive(_) => &[],
@@ -435,6 +455,7 @@ impl BlockEntity {
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
+            | BlockEntity::Listener(_)
             | BlockEntity::Brushable(_)
             | BlockEntity::Banner(_)
             | BlockEntity::Beehive(_) => &mut [],
@@ -452,6 +473,7 @@ impl BlockEntity {
             BlockEntity::Brewing(b) => &mut b.viewers,
             BlockEntity::Beacon(b) => &mut b.viewers,
             BlockEntity::Conduit(c) => &mut c.viewers,
+            BlockEntity::Listener(l) => &mut l.viewers,
             BlockEntity::Brushable(b) => &mut b.viewers,
             BlockEntity::Pot(p) => &mut p.viewers,
             BlockEntity::Jukebox(j) => &mut j.viewers,

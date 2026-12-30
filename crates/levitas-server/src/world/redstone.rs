@@ -22,8 +22,6 @@ const MAX_WORK: usize = 20_000;
 /// A lamp stays lit this long after its power goes.
 const LAMP_OFF_DELAY: u64 = 4;
 const TORCH_DELAY: u64 = 2;
-/// How long pressure plates stay down after something leaves them.
-const PLATE_TICKS: u64 = 20;
 /// Observers pulse for two ticks, two ticks after what they watch changes.
 const OBSERVER_TICKS: u64 = 2;
 const COMPARATOR_DELAY: u64 = 2;
@@ -83,7 +81,8 @@ impl World {
     pub(super) fn power_from(&self, from: BlockPos, to: Dir, with_dust: bool) -> u8 {
         let state = self.state_at(from);
         if is_conductor(state) {
-            self.strong_into(from, with_dust)
+            // A target conducts and gives power of its own.
+            self.strong_into(from, with_dust).max(weak(state, to))
         } else if !with_dust && is_wire(state) {
             0
         } else {
@@ -396,6 +395,10 @@ impl World {
                 });
             }
             "minecraft:cauldron" => return Some(0),
+            "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor" => {
+                return Some(self.sensor_signal(pos, state));
+            }
+            "minecraft:sculk_shrieker" => return None,
             _ => {}
         }
         let entity = self.block_entities.get(&pos)?;
@@ -510,73 +513,7 @@ impl World {
             let lit = self.torch_should_light(pos, state);
             self.set_block(pos, with_bool(state, "lit", lit));
         } else if n.ends_with("_pressure_plate") {
-            if !self.someone_on(pos) {
-                self.set_plate(pos, state, false);
-            } else {
-                self.schedule(pos, state, PLATE_TICKS);
-            }
-        }
-    }
-
-    /// Whether a player stands on the block at `pos`.
-    fn someone_on(&self, pos: BlockPos) -> bool {
-        self.players.values().any(|p| {
-            p.alive
-                && p.pos[0].floor() as i32 == pos.x
-                && p.pos[2].floor() as i32 == pos.z
-                && (p.pos[1] - f64::from(pos.y)).abs() < 0.5
-        })
-    }
-
-    fn set_plate(&mut self, pos: BlockPos, state: u16, down: bool) {
-        let new = if prop(state, "power").is_some() {
-            with(state, "power", if down { "15" } else { "0" })
-        } else {
-            with_bool(state, "powered", down)
-        };
-        if new == state {
-            return;
-        }
-        self.set_block(pos, new);
-        let wooden =
-            !blocks::name(state).contains("stone") && !blocks::name(state).contains("weighted");
-        let sound = match (wooden, down) {
-            (true, true) => "minecraft:block.wooden_pressure_plate.click_on",
-            (true, false) => "minecraft:block.wooden_pressure_plate.click_off",
-            (false, true) => "minecraft:block.stone_pressure_plate.click_on",
-            (false, false) => "minecraft:block.stone_pressure_plate.click_off",
-        };
-        self.play_sound(sound, pos, None);
-    }
-
-    /// Players press down the pressure plates they stand on.
-    pub(super) fn tick_pressure_plates(&mut self) {
-        let feet: Vec<BlockPos> = self
-            .players
-            .values()
-            .filter(|p| p.alive)
-            .map(|p| {
-                BlockPos::new(
-                    p.pos[0].floor() as i32,
-                    p.pos[1].floor() as i32,
-                    p.pos[2].floor() as i32,
-                )
-            })
-            .collect();
-        for pos in feet {
-            let Some(state) = self.loaded_block(pos) else {
-                continue;
-            };
-            if !blocks::name(state).ends_with("_pressure_plate") {
-                continue;
-            }
-            let down = prop(state, "powered") == Some("true")
-                || prop(state, "power").is_some_and(|p| p != "0");
-            if !down {
-                self.set_plate(pos, state, true);
-                let state = self.state_at(pos);
-                self.schedule_once(pos, state, PLATE_TICKS);
-            }
+            self.plate_tick(pos, state);
         }
     }
 }

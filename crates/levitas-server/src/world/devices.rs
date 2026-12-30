@@ -187,23 +187,6 @@ impl World {
         true
     }
 
-    /// A projectile striking a bell rings it.
-    pub(super) fn projectile_rings_bell(&mut self, at: [f64; 3], vel: [f64; 3]) {
-        let ahead = [0, 1, 2].map(|i| at[i] + vel[i] * 0.1);
-        let pos = BlockPos::new(
-            ahead[0].floor() as i32,
-            ahead[1].floor() as i32,
-            ahead[2].floor() as i32,
-        );
-        if self
-            .loaded_state(pos)
-            .is_some_and(|s| blocks::name(s) == "minecraft:bell")
-        {
-            let from = Dir::from_yaw((-vel[0]).atan2(vel[2]).to_degrees() as f32).opposite();
-            self.ring_bell(pos, from);
-        }
-    }
-
     /// Whether a bell rang near `pos` lately: villagers there hide at home.
     pub(super) fn bell_alarm_near(&self, pos: [f64; 3]) -> bool {
         let now = self.tick;

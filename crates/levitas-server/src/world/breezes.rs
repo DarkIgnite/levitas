@@ -861,7 +861,12 @@ impl World {
                 at = p;
             }
             match hit {
-                Some(target) => self.wind_burst(cid, &c, at, target),
+                Some(target) => {
+                    if target.is_none() {
+                        self.projectile_landed(at, c.vel, false, c.shooter);
+                    }
+                    self.wind_burst(cid, &c, at, target);
+                }
                 None => {
                     c.pos = at;
                     self.broadcast(charge_sync(cid, &c), None);

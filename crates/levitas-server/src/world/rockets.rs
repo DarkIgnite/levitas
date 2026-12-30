@@ -177,6 +177,7 @@ impl World {
                 }
                 let next = [0, 1, 2].map(|i| r.pos[i] + r.vel[i]);
                 if (r.angled && self.shoot_knot(next)) || self.point_in_block(next) {
+                    self.projectile_landed(r.pos, r.vel, false, r.shooter.unwrap_or(0));
                     burst = true;
                 } else {
                     r.pos = next;

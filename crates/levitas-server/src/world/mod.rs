@@ -16,6 +16,7 @@ mod axolotls;
 mod bats;
 mod beacon;
 mod bees;
+mod block_index;
 mod boats;
 mod breeding;
 mod breezes;
@@ -89,6 +90,7 @@ mod parrots;
 mod pathfinding;
 mod piglins;
 mod piston;
+mod plates;
 mod player_looks;
 mod player_spears;
 mod portal;
@@ -99,6 +101,8 @@ mod redstone;
 mod riding_input;
 mod rockets;
 mod saved_entities;
+#[cfg(test)]
+mod sensing_tests;
 mod shields;
 mod shulkers;
 mod signs;
@@ -111,12 +115,16 @@ mod storage;
 mod sulfur;
 mod survival;
 mod tablist;
+mod targets;
 mod thrown;
 mod time;
 mod tnt;
+mod touch;
 mod towing;
 pub mod travel;
+mod tripwire;
 mod vehicles;
+mod vibrations;
 mod village_life;
 mod villagers;
 mod wardens;
@@ -815,6 +823,9 @@ struct World {
     /// Module-wide state of the mob modules behind `kin.rs`, by module name.
     #[allow(dead_code)]
     kin_state: HashMap<&'static str, Box<dyn std::any::Any + Send>>,
+    /// Where the blocks that feel or hear what goes on around them are.
+    block_index: block_index::BlockIndex,
+    vibrations: vibrations::Vibrations,
     /// Fishing bobbers out, by entity ID.
     bobbers: HashMap<i32, fishing::Bobber>,
     /// Lightning bolts on show: their entity IDs and the tick they go.
@@ -964,6 +975,8 @@ impl World {
             thrown: HashMap::new(),
             bullets: HashMap::new(),
             kin_state: HashMap::new(),
+            block_index: Default::default(),
+            vibrations: Default::default(),
             bobbers: HashMap::new(),
             bolts: Vec::new(),
             area_effect_clouds: HashMap::new(),
@@ -1969,7 +1982,7 @@ impl World {
             self.broadcast(packet, Some(id));
         }
         self.tick_scheduled();
-        self.tick_pressure_plates();
+        self.tick_touched_blocks();
         self.tick_pistons();
         self.tick_redstone();
         self.tick_fluids();
@@ -2320,6 +2333,7 @@ impl World {
         self.dirty.insert((cx, cz));
         if old != state {
             self.redstone_changed(pos);
+            self.block_index.changed(pos, old, state);
         }
         self.light
             .block_changed(&mut self.chunks, [pos.x, pos.y, pos.z], old, state);

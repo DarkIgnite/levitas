@@ -211,7 +211,7 @@ impl ArmorStand {
     }
 
     /// Whether it is a marker: no hitbox, nothing to click or hit.
-    fn is_marker(&self) -> bool {
+    pub(super) fn is_marker(&self) -> bool {
         self.saved.int("Marker").unwrap_or(0) != 0
     }
 }

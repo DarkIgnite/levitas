@@ -51,6 +51,7 @@ use std::collections::HashMap;
 use levitas_nbt::{Compound, Tag};
 
 use super::mobs::{yaw_towards, Mob, MobKind};
+use super::vibrations::{Event, Who};
 use super::*;
 use crate::blocks::fluid::fluid_at;
 use crate::rules::Difficulty;
@@ -135,22 +136,13 @@ const WARNING_DECAY: u32 = 12_000;
 const MAX_WARNING: u8 = 4;
 const BLAME_RANGE: f64 = 16.0;
 const SHRIEK_DARKNESS_RANGE: f64 = 40.0;
-const SENSOR_RANGE: i32 = 8;
-const SHRIEKER_RANGE: i32 = 8;
-/// Ticks between looks for sensors and shriekers around players.
+/// Ticks between looks for shriekers under players.
 const SCAN_EVERY: u64 = 10;
 /// Summoning: tries, the box around the shrieker (half sides), and how close another
 /// warden may be.
 const SPAWN_TRIES: u32 = 20;
 const SPAWN_BOX: (i32, i32) = (5, 6);
 const OTHER_WARDEN_RANGE: f64 = 24.0;
-
-/// Something a warden can be angry at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Who {
-    Player(i32),
-    Mob(i32),
-}
 
 #[derive(Debug, Clone, PartialEq)]
 struct Suspect {
@@ -305,29 +297,14 @@ struct Shriek {
     level: u8,
 }
 
-/// A block a player placed or broke, heard by wardens around.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct BlockVibration {
-    at: [f64; 3],
-    player: i32,
-    tick: u64,
-}
-
-/// Where a player was, and when they last moved without sneaking.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Track {
-    pos: [f64; 3],
-    stepped: Option<u64>,
-}
-
 /// What the module keeps outside its wardens.
 #[derive(Debug, Default)]
 struct Wardens {
     /// Warning levels, by player UUID.
     warnings: HashMap<u128, Warning>,
     shrieks: Vec<Shriek>,
-    players: HashMap<i32, Track>,
-    vibrations: Vec<BlockVibration>,
+    /// Where each player was last tick.
+    players: HashMap<i32, [f64; 3]>,
     /// Wardens that dug down, removed after the mob tick.
     gone: Vec<i32>,
 }
@@ -449,17 +426,6 @@ fn is_shrieker(state: u16) -> bool {
 /// A shrieker whose block says it is shrieking.
 fn shrieking(state: u16) -> bool {
     is_shrieker(state) && crate::blocks::prop(state, "shrieking") == Some("true")
-}
-
-fn is_sensor(state: u16) -> bool {
-    crate::blocks::same_block(state, block::SCULK_SENSOR)
-        || crate::blocks::same_block(state, block::CALIBRATED_SCULK_SENSOR)
-}
-
-/// Wool and carpet make no vibrations.
-fn quiet_block(state: u16) -> bool {
-    let name = crate::blocks::name(state);
-    name.ends_with("_wool") || name.ends_with("_carpet")
 }
 
 fn pose_data(id: i32, pose: i32) -> Writer {
@@ -659,6 +625,7 @@ pub(super) fn damage_taken(
 }
 
 pub(super) fn tick_world(w: &mut World) {
+    super::vibrations::tick(w);
     let mut s = take_state(w);
     w.tick_warnings(&mut s);
     w.tick_shrieks(&mut s);
@@ -668,21 +635,18 @@ pub(super) fn tick_world(w: &mut World) {
             w.send_to_viewers(&mob, items::remove_entity(id));
         }
     }
-    let now = w.tick;
-    s.vibrations.retain(|v| v.tick + 2 > now);
     put_state(w, s);
 }
 
-pub(super) fn block_placed(w: &mut World, player: i32, pos: BlockPos, state: u16) {
-    if quiet_block(state) {
-        return;
-    }
+/// A sculk sensor within reach was set off by `player`, and the shrieker at `pos` heard
+/// its clicking.
+pub(super) fn sensor_clicked(w: &mut World, pos: BlockPos, player: i32) {
     let mut s = take_state(w);
-    w.sculk_block_vibration(&mut s, player, pos);
+    w.set_off_shrieker(&mut s, pos, player);
     put_state(w, s);
 }
 
-pub(super) fn block_broken(w: &mut World, player: i32, pos: BlockPos, state: u16) {
+pub(super) fn block_broken(w: &mut World, _player: i32, pos: BlockPos, state: u16) {
     let mut s = take_state(w);
     if is_shrieker(state) {
         // Broken mid-shriek: a warden it was summoning comes at once.
@@ -690,9 +654,6 @@ pub(super) fn block_broken(w: &mut World, player: i32, pos: BlockPos, state: u16
             let shriek = s.shrieks.remove(i);
             w.end_shriek(shriek, true);
         }
-    }
-    if !quiet_block(state) {
-        w.sculk_block_vibration(&mut s, player, pos);
     }
     put_state(w, s);
 }
@@ -759,6 +720,7 @@ impl World {
         wd.touch_cooldown = wd.touch_cooldown.saturating_sub(1);
         wd.sniff_cooldown = wd.sniff_cooldown.saturating_sub(1);
         self.keep_suspects_of_warden(wd);
+        self.warden_listens();
         let heard = wd.hear_cooldown == 0 && self.warden_listen(id, mob, wd);
         let touched = wd.touch_cooldown == 0 && self.warden_feel(mob, wd);
         if heard || touched {
@@ -1163,38 +1125,21 @@ impl World {
             }
             let moved = state
                 .and_then(|s| s.players.get(&pid))
-                .is_some_and(|t| distance(t.pos, p.pos) > 1e-3);
+                .is_some_and(|&was| distance(was, p.pos) > 1e-3);
             if moved {
                 offer(p.pos, Who::Player(pid), false);
             }
         }
-        if let Some(s) = state {
-            for v in &s.vibrations {
-                if self.players.get(&v.player).is_some_and(targetable) {
-                    offer(v.at, Who::Player(v.player), false);
+        for heard in self.heard_by_wardens() {
+            let Some(who) = heard.cause.blamed().filter(|&who| who != Who::Mob(id)) else {
+                continue;
+            };
+            if let Who::Player(pid) = who {
+                if !self.players.get(&pid).is_some_and(targetable) {
+                    continue;
                 }
             }
-        }
-        for (&mid, m) in &self.mobs {
-            if m.alive()
-                && m.kind != MobKind::Warden
-                && m.on_ground_now()
-                && m.vel[0].hypot(m.vel[2]) > 0.01
-            {
-                offer(m.pos, Who::Mob(mid), false);
-            }
-        }
-        for a in self.arrows.values() {
-            if a.stuck == Some(0) {
-                let who = if a.by_player {
-                    Who::Player(a.shooter)
-                } else {
-                    Who::Mob(a.shooter)
-                };
-                if who != Who::Mob(id) {
-                    offer(a.pos, who, true);
-                }
-            }
+            offer(heard.at, who, heard.event == Event::ProjectileLand);
         }
         let Some((at, who, projectile, _)) = best else {
             return false;
@@ -1294,114 +1239,31 @@ impl World {
         }
     }
 
-    /// Notes where players are, and every few ticks lets those who moved without
-    /// sneaking set off sensors, and those standing on shriekers set them off.
+    /// Notes where players are, and every few ticks lets those standing on shriekers set
+    /// them off.
     fn track_shrieker_players(&mut self, s: &mut Wardens) {
-        let now = self.tick;
         s.players.retain(|pid, _| self.players.contains_key(pid));
         for (&pid, p) in &self.players {
-            let track = s.players.entry(pid).or_insert(Track {
-                pos: p.pos,
-                stepped: None,
-            });
-            let moved = distance(track.pos, p.pos) > 1e-3;
-            if moved && p.alive && !p.sneaking && p.mode != GAME_MODE_SPECTATOR {
-                track.stepped = Some(now);
-            }
-            track.pos = p.pos;
+            s.players.insert(pid, p.pos);
         }
-        if !now.is_multiple_of(SCAN_EVERY) {
-            return;
-        }
-        let around: Vec<(i32, [f64; 3], bool)> = self
-            .players
-            .iter()
-            .filter(|(_, p)| p.alive && p.mode != GAME_MODE_SPECTATOR)
-            .map(|(&pid, p)| {
-                let stepped = s
-                    .players
-                    .get(&pid)
-                    .and_then(|t| t.stepped)
-                    .is_some_and(|t| t + SCAN_EVERY > now);
-                (pid, p.pos, stepped)
-            })
-            .collect();
-        for (pid, pos, stepped) in around {
-            let under = feet(pos);
-            if self.loaded_block(under).is_some_and(is_shrieker) {
-                self.set_off_shrieker(s, under, pid);
-            }
-            if stepped {
-                self.sculk_vibration(s, pid, pos);
-            }
-        }
-    }
-
-    /// A player placed or broke a block: wardens and sensors around hear it.
-    fn sculk_block_vibration(&mut self, s: &mut Wardens, player: i32, pos: BlockPos) {
-        if !self
-            .players
-            .get(&player)
-            .is_some_and(|p| p.alive && p.mode != GAME_MODE_SPECTATOR)
+        if !self.tick.is_multiple_of(SCAN_EVERY)
+            || self
+                .block_index
+                .is_empty(super::block_index::Watch::Shrieker)
         {
             return;
         }
-        let at = centre(pos);
-        s.vibrations.push(BlockVibration {
-            at,
-            player,
-            tick: self.tick,
-        });
-        self.sculk_vibration(s, player, at);
-    }
-
-    /// A vibration a player made at `at`: sensors within 8 blocks pass it on to the
-    /// shriekers within 8 blocks of them.
-    fn sculk_vibration(&mut self, s: &mut Wardens, player: i32, at: [f64; 3]) {
-        let middle = feet(at);
-        let sensors = self.sculk_blocks_near(middle, SENSOR_RANGE, at, is_sensor);
-        if sensors.is_empty() {
-            return;
-        }
-        let shriekers =
-            self.sculk_blocks_near(middle, SENSOR_RANGE + SHRIEKER_RANGE, at, is_shrieker);
-        let reach = f64::from(SHRIEKER_RANGE);
-        for pos in shriekers {
-            if sensors
-                .iter()
-                .any(|&sensor| distance(centre(sensor), centre(pos)) <= reach)
-            {
-                self.set_off_shrieker(s, pos, player);
+        let standing: Vec<(i32, BlockPos)> = self
+            .players
+            .iter()
+            .filter(|(_, p)| p.alive && p.mode != GAME_MODE_SPECTATOR)
+            .map(|(&pid, p)| (pid, feet(p.pos)))
+            .collect();
+        for (pid, under) in standing {
+            if self.loaded_block(under).is_some_and(is_shrieker) {
+                self.set_off_shrieker(s, under, pid);
             }
         }
-    }
-
-    /// The loaded blocks within `radius` of `at` (a sphere) that `wanted` picks.
-    fn sculk_blocks_near(
-        &self,
-        middle: BlockPos,
-        radius: i32,
-        at: [f64; 3],
-        wanted: fn(u16) -> bool,
-    ) -> Vec<BlockPos> {
-        let mut found = Vec::new();
-        let r = f64::from(radius);
-        for dy in -radius..=radius {
-            let y = middle.y + dy;
-            if !(MIN_Y..=MAX_Y).contains(&y) {
-                continue;
-            }
-            for dx in -radius..=radius {
-                for dz in -radius..=radius {
-                    let pos = BlockPos::new(middle.x + dx, y, middle.z + dz);
-                    if self.loaded_block(pos).is_some_and(wanted) && distance(centre(pos), at) <= r
-                    {
-                        found.push(pos);
-                    }
-                }
-            }
-        }
-        found
     }
 
     /// A shrieker is set off by `player`: it shrieks, and if it can summon, warns.
@@ -1783,6 +1645,7 @@ mod tests {
         let mut was = false;
         for i in 0..1200 {
             jiggle(&mut w, alice, i);
+            w.tick_scheduled(); // the sensor rests and listens again
             tick_world(&mut w);
             w.tick += 1;
             let now = shrieking(&w);

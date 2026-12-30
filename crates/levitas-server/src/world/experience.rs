@@ -316,6 +316,10 @@ fn orb_packets(id: i32, orb: &XpOrb) -> [Writer; 2] {
 }
 
 impl XpOrb {
+    pub(super) fn pos(&self) -> [f64; 3] {
+        self.pos
+    }
+
     pub(super) fn to_nbt(&self) -> levitas_nbt::Compound {
         levitas_nbt::Compound::new()
             .with("id", "minecraft:experience_orb")

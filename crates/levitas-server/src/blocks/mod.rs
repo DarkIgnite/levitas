@@ -407,7 +407,13 @@ pub fn can_survive(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> 
         return supported_below || supported_side;
     }
     let needs_floor = n == "minecraft:redstone_wire"
-        || n == "minecraft:repeater"
+        || matches!(
+            n,
+            "minecraft:repeater"
+                | "minecraft:comparator"
+                | "minecraft:daylight_detector"
+                | "minecraft:note_block"
+        )
         || n == "minecraft:comparator"
         || n == "minecraft:note_block"
         || n == "minecraft:daylight_detector"
@@ -440,6 +446,17 @@ pub fn connect(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> u16)
         for dir in Dir::HORIZONTAL {
             let neighbor = get(offset(pos, dir));
             s = with_bool(s, dir.name(), fence_connects(state, neighbor, dir));
+        }
+        return s;
+    }
+    if name(state) == "minecraft:tripwire" {
+        let mut s = state;
+        for dir in Dir::HORIZONTAL {
+            let neighbor = get(offset(pos, dir));
+            let connects = same_block(neighbor, state)
+                || (name(neighbor) == "minecraft:tripwire_hook"
+                    && facing(neighbor) == Some(dir.opposite()));
+            s = with_bool(s, dir.name(), connects);
         }
         return s;
     }

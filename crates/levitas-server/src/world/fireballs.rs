@@ -40,6 +40,15 @@ impl Fireball {
     pub(super) fn pos(&self) -> [f64; 3] {
         self.pos
     }
+
+    /// Its width and height.
+    pub(super) fn size(&self) -> f64 {
+        if self.large {
+            1.0
+        } else {
+            0.3125
+        }
+    }
 }
 
 enum Hit {
@@ -146,6 +155,9 @@ impl World {
             let before = f.pos;
             if let Some(hit) = self.fireball_flight(&mut f) {
                 self.broadcast(items::remove_entity(id), None);
+                if matches!(hit, Hit::Block) {
+                    self.projectile_landed(before, f.vel, false, f.shooter);
+                }
                 self.fireball_hits(&f, before, hit);
                 continue;
             }

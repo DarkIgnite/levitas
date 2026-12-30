@@ -53,6 +53,7 @@ impl World {
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
+            | BlockEntity::Listener(_)
             | BlockEntity::Brushable(_) => Vec::new(),
             // A decorated pot is one slot that hoppers fill and empty.
             BlockEntity::Pot(_) => vec![0],
@@ -94,6 +95,7 @@ impl World {
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
+            | BlockEntity::Listener(_)
             | BlockEntity::Brushable(_) => Vec::new(),
             // A decorated pot is one slot that hoppers fill and empty.
             BlockEntity::Pot(_) => vec![0],

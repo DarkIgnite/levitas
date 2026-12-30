@@ -400,6 +400,9 @@ impl World {
         }
         if self.point_in_block(next) {
             // It lies where it hit.
+            if !b.grounded {
+                self.projectile_landed(b.pos, b.vel, false, b.owner);
+            }
             b.vel = [0.0; 3];
             b.grounded = true;
             if b.age.is_multiple_of(20) {

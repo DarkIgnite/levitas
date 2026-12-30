@@ -182,7 +182,7 @@ impl World {
                     self.arrows.insert(id, arrow);
                 }
                 Some(Hit::Block) => {
-                    self.projectile_rings_bell(arrow.pos, arrow.vel);
+                    self.projectile_landed(arrow.pos, arrow.vel, true, arrow.shooter);
                     arrow.stuck = Some(0);
                     arrow.vel = [0.0; 3];
                     let sound = if arrow.trident.is_some() {
@@ -652,6 +652,10 @@ fn arrow_add(id: i32, arrow: &Arrow) -> Writer {
 }
 
 impl Arrow {
+    pub(super) fn pos(&self) -> [f64; 3] {
+        self.pos
+    }
+
     /// The arrow (or thrown trident) as vanilla saves it.
     pub(super) fn to_nbt(&self, owner: Option<u128>) -> levitas_nbt::Compound {
         let id = if self.trident.is_some() {

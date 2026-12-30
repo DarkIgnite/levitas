@@ -30,6 +30,12 @@ pub enum ThrownKind {
     LingeringPotion,
 }
 
+impl Thrown {
+    pub(super) fn pos(&self) -> [f64; 3] {
+        self.pos
+    }
+}
+
 impl ThrownKind {
     pub fn of_item(name: &str) -> Option<ThrownKind> {
         match name {
@@ -229,6 +235,9 @@ impl World {
             match self.thrown_flight(&mut t) {
                 Some(hit) => {
                     self.broadcast(items::remove_entity(id), None);
+                    if matches!(hit, Hit::Block) {
+                        self.projectile_landed(t.pos, t.vel, false, t.thrower);
+                    }
                     self.thrown_hits(&t, hit);
                 }
                 None => {

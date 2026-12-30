@@ -973,6 +973,9 @@ fn tick_skulls(w: &mut World, state: &mut State) {
         }
         if let Some(hit) = skull_flight(w, &mut s) {
             w.broadcast(items::remove_entity(id), None);
+            if matches!(hit, Hit::Block) {
+                w.projectile_landed(s.pos, s.vel, false, s.shooter);
+            }
             skull_hits(w, &s, hit);
             continue;
         }
