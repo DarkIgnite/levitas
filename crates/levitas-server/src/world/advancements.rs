@@ -970,6 +970,13 @@ fn announcement(player: &str, d: &Display) -> Writer {
     text(Writer::packet(clientbound::SYSTEM_CHAT), &message).bool(false)
 }
 
+/// Whether a player has the advancement called `name`, for tests.
+#[cfg(test)]
+pub(super) fn done(w: &World, id: i32, name: &str) -> bool {
+    let a = tree().index(name).expect(name);
+    w.players[&id].advancements.is_done(a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1000,11 +1007,6 @@ mod tests {
             .players
             .insert(id, Player::new(profile, out, [0.5, -60.0, 0.5]));
         (world, id, frames)
-    }
-
-    fn done(w: &World, id: i32, name: &str) -> bool {
-        let a = tree().index(name).expect(name);
-        w.players[&id].advancements.is_done(a)
     }
 
     #[test]

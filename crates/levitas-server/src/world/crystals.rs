@@ -15,6 +15,8 @@ use super::*;
 use crate::blocks::{offset, Dir};
 
 const POWER: f32 = 6.0;
+/// How far players may hit it from, with room for lag, as with mobs.
+const REACH: f64 = 6.0;
 /// Half its width, and its height.
 const HALF: f64 = 1.0;
 const HEIGHT: f64 = 2.0;
@@ -262,10 +264,26 @@ impl World {
 
     /// A player hit `target`. Returns whether it is a crystal.
     pub(super) fn hit_crystal(&mut self, player: i32, target: i32) -> bool {
-        if !self.crystals.contains_key(&target) {
+        let Some(crystal) = self.crystals.get(&target) else {
             return false;
+        };
+        let near = self.players.get(&player).is_some_and(|p| {
+            let (eye, _, _) = p.eye_ray();
+            // To the nearest point of its box.
+            let off = |i: usize, low: f64, high: f64| {
+                let at = eye[i] - crystal.pos[i];
+                (low - at).max(at - high).max(0.0)
+            };
+            let d = [
+                off(0, -HALF, HALF),
+                off(1, 0.0, HEIGHT),
+                off(2, -HALF, HALF),
+            ];
+            p.alive && d.iter().map(|v| v * v).sum::<f64>().sqrt() <= REACH
+        });
+        if near {
+            self.blow_up_crystal(target, Some(player));
         }
-        self.blow_up_crystal(target, Some(player));
         true
     }
 

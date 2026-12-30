@@ -81,6 +81,8 @@ const CHARGE_LIMIT: u32 = 200;
 
 /// Ticks between two hits, and during which its wings and head do nothing.
 const HURT_TICKS: u32 = 10;
+/// A death within 5 seconds of a player's hit is a kill of theirs.
+const KILL_CREDIT: u32 = 100;
 const HEAD_DAMAGE: f32 = 10.0;
 const WING_DAMAGE: f32 = 5.0;
 
@@ -160,6 +162,8 @@ pub struct Dragon {
     last_damage: f32,
     /// While a blow to the head is fresh, hits anywhere count in full.
     head_open: u32,
+    /// The player who hurt it last, and how many ticks more its death is their doing.
+    hunter: Option<(i32, u32)>,
     /// Ticks since the fatal blow landed it on the portal.
     pub(super) death: u32,
 }
@@ -201,6 +205,7 @@ impl Dragon {
             hurt_ticks: 0,
             last_damage: 0.0,
             head_open: 0,
+            hunter: None,
             death: 0,
         }
     }
@@ -376,6 +381,9 @@ impl World {
         d.timer += 1;
         d.hurt_ticks = d.hurt_ticks.saturating_sub(1);
         d.head_open = d.head_open.saturating_sub(1);
+        d.hunter = d
+            .hunter
+            .and_then(|(p, left)| Some((p, left.checked_sub(1)?)));
         // On top of the portal's pillar, or whatever stands in its middle.
         let perch_y = self.highest_loaded(0, 0).map_or(0, |y| y + 1);
         let perch = [0.5, f64::from(perch_y), 0.5];
@@ -665,15 +673,18 @@ impl World {
             }
             d.vel = [0.0; 3];
             d.health = 0.0;
-            let at = super::block_index::cell_of(d.pos);
-            self.broadcast(
-                Writer::packet(clientbound::LEVEL_EVENT)
-                    .i32(LEVEL_EVENT_DIES)
-                    .position(at)
-                    .i32(0)
-                    .bool(true),
-                None,
-            );
+            // Heard in all of the End, or not at all.
+            if crate::rules::bool("global_sound_events") {
+                let at = super::block_index::cell_of(d.pos);
+                self.broadcast(
+                    Writer::packet(clientbound::LEVEL_EVENT)
+                        .i32(LEVEL_EVENT_DIES)
+                        .position(at)
+                        .i32(0)
+                        .bool(true),
+                    None,
+                );
+            }
         }
         d.death += 1;
         d.pos[1] += 0.1;
@@ -831,6 +842,9 @@ impl World {
         }
         d.hurt_ticks = HURT_TICKS;
         d.health -= damage;
+        if let Some(p) = player {
+            d.hunter = Some((p, KILL_CREDIT));
+        }
         if let Some(p) = player.and_then(|p| self.players.get_mut(&p)) {
             let tenths = (damage * 10.0).round() as i32;
             p.stats.add(
@@ -864,7 +878,8 @@ impl World {
             // Not dead before it is back at the portal.
             d.health = 1.0;
             d.enter(Phase::Dying);
-            if let Some(p) = player {
+            // A bed or crystal finishing it off counts for who hurt it just before.
+            if let Some((p, _)) = d.hunter {
                 let kind = entity_type::ENDER_DRAGON;
                 self.stat(p, stat_type::KILLED, kind, 1);
                 self.advance(p, super::advancements::Trigger::KilledEntity(kind));

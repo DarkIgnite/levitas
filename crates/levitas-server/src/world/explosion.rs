@@ -42,17 +42,29 @@ impl World {
         power: f32,
         by: &'static str,
     ) -> Vec<BlockPos> {
+        // Mobs' explosions (creepers, fireballs) leave blocks alone without `mobGriefing`.
+        let by_mob = !matches!(by, "TNT" | "End Crystal" | "[Intentional Game Design]");
+        let breaks = !by_mob || crate::rules::bool("mob_griefing");
+        self.blast(centre, power, by, breaks)
+    }
+
+    /// An explosion that breaks blocks only if it `breaks`.
+    pub(super) fn blast(
+        &mut self,
+        centre: [f64; 3],
+        power: f32,
+        by: &'static str,
+        breaks: bool,
+    ) -> Vec<BlockPos> {
         self.game_event(
             super::vibrations::Event::Explode,
             centre,
             super::vibrations::Cause::NONE,
         );
-        // Mobs' explosions (creepers, fireballs) leave blocks alone without `mobGriefing`.
-        let by_mob = !matches!(by, "TNT" | "End Crystal" | "[Intentional Game Design]");
-        let destroyed = if by_mob && !crate::rules::bool("mob_griefing") {
-            Default::default()
-        } else {
+        let destroyed = if breaks {
             self.blast_rays(centre, power)
+        } else {
+            Default::default()
         };
 
         // Blocks break; each drops what it would with a chance of 1 in `power`.

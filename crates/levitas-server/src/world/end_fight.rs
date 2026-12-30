@@ -15,8 +15,9 @@
 //!
 //! The state is saved as vanilla does, in `ender_dragon_fight.dat`; what older worlds
 //! have (`DragonFight` in level.dat, Levitas' own `levitas_dragon.dat`) is taken over.
-//! The wiki does not say in which order gateways open, nor when exactly the dragon roars
-//! while it is summoned; Levitas shuffles by the world's seed and picked the moments.
+//! The wiki only says that the order in which gateways open depends on the world's seed;
+//! Levitas shuffles by it. The roars of the summoning are the wiki's, but for the last
+//! ones: it has them go on for two seconds, Pumpkin for one.
 //!
 //! The lengths of the stages (40 ticks a pillar) and the power of the blasts on the
 //! pillars are Pumpkin's (`crates/pumpkin-core/src/world/dragon_fight.rs`), as is the
@@ -202,7 +203,17 @@ impl Fight {
 
     /// Whether there is anything to do: a dragon alive or on its way.
     fn is_on(&self) -> bool {
-        !self.killed || self.summoning.is_some() || self.scan || self.gateways_owed > 0
+        !self.killed
+            || self.summoning.is_some()
+            || self.unsettled()
+            // Killed by a server that did not say where: crystals need to know.
+            || self.podium.is_none()
+    }
+
+    /// Whether something is still to be made up for with the arena in memory, which its
+    /// file could not tell after a restart.
+    fn unsettled(&self) -> bool {
+        self.scan || self.crystals_due.is_some() || self.gateways_owed > 0
     }
 }
 
@@ -355,9 +366,8 @@ impl World {
         }
         self.fight = Some(f);
         if changed {
-            // The crystals first: the fight's file is what says they are there.
-            self.save_mobs();
-            self.save_fight();
+            // All of it: the fight's file says that the crystals and gateways are there.
+            self.save_all();
         }
     }
 
@@ -411,6 +421,7 @@ impl World {
 
     /// The exit portal: a basin of bedrock on end stone with a pillar in the middle and
     /// a torch on each of its sides, filled once the dragon is dead.
+    /// What was built in its way breaks and drops.
     fn build_podium(&mut self, centre: BlockPos, open: bool) {
         let portal = state_named("minecraft:end_portal");
         let end_stone = state_named("minecraft:end_stone");
@@ -436,6 +447,9 @@ impl World {
                     if middle {
                         self.set_part(at(dy), block::BEDROCK);
                     } else if far != 1 || dy != 2 {
+                        if let Some(s) = self.loaded_block(at(dy)).filter(|&s| !is_air(s)) {
+                            self.pop_block(at(dy), s);
+                        }
                         self.set_part(at(dy), block::AIR);
                     }
                 }
@@ -475,6 +489,9 @@ impl World {
             .copied()
             .filter(|id| shown && !f.viewers.contains(id))
             .collect();
+        if leaving.is_empty() && coming.is_empty() {
+            return;
+        }
         for id in &leaving {
             f.viewers.remove(id);
         }
@@ -612,7 +629,8 @@ impl World {
         };
         // Vanilla keeps it with the entities of the chunk it is in.
         let mut in_chunk = None;
-        for entities in self.kept_entities.values_mut() {
+        for (&chunk, entities) in &mut self.kept_entities {
+            let before = entities.len();
             entities.retain(|e| {
                 let it = e.str("id") == Some("minecraft:ender_dragon")
                     && (uuid.is_none() || e.int_array("UUID").and_then(uuid_of) == uuid);
@@ -621,6 +639,10 @@ impl World {
                 }
                 !it
             });
+            if entities.len() < before {
+                // Saved again without it, or it would be back after its death.
+                self.mob_chunks.insert(chunk);
+            }
         }
         let dragon = kept
             .or(in_chunk)
@@ -722,7 +744,9 @@ impl World {
                 self.set_block_updating(at, block::DRAGON_EGG);
             }
         }
-        self.save_fight();
+        // The portal, the egg and the gateway with it: were the fight saved alone, a crash
+        // would leave a dead dragon and no way out.
+        self.save_all();
     }
 
     /// Someone put a crystal down: with one on every side of the open portal, the dragon
@@ -844,10 +868,13 @@ impl World {
                 c.invulnerable = false;
             }
         }
-        for id in four {
-            if let Some(c) = self.take_crystal(id) {
-                self.explode(c.pos, 6.0, "End Crystal");
-            }
+        // All taken first, as a blast makes other crystals vanish. These spare the ground.
+        let spent: Vec<Crystal> = four
+            .into_iter()
+            .filter_map(|id| self.take_crystal(id))
+            .collect();
+        for c in spent {
+            self.blast(c.pos, 6.0, "End Crystal", false);
         }
         self.bring_dragon();
         let summoned = super::advancements::Trigger::SummonedEntity(entity_type::ENDER_DRAGON);
@@ -863,7 +890,7 @@ impl World {
         for id in near {
             self.advance(id, summoned);
         }
-        self.save_fight();
+        self.save_all();
     }
 
     /// The crystals on the pillars, and `four`.
@@ -895,7 +922,7 @@ impl World {
             }
         }
         self.build_podium(podium, true);
-        self.save_fight();
+        self.save_all();
     }
 
     fn roar(&mut self) {
@@ -1017,15 +1044,23 @@ impl World {
             read_levitas_fight(&mut fight, &old.1);
             return fight;
         }
-        let level = fs::read(self.dir.join("level.dat"))
-            .ok()
-            .and_then(|b| levitas_nbt::from_gzip(&b).ok());
-        if let Some(d) = level
-            .as_ref()
-            .and_then(|(_, root)| root.compound("Data")?.compound("DragonFight"))
-        {
-            read_fight(&mut fight, d, true);
-            return fight;
+        // Paper and Leaf give the End a level.dat of its own, beside the world.
+        let mut levels = vec![self.dir.join("level.dat")];
+        if let (Some(parent), Some(name)) = (self.dir.parent(), self.dir.file_name()) {
+            let end = format!("{}_the_end", name.to_string_lossy());
+            levels.insert(0, parent.join(end).join("level.dat"));
+        }
+        for path in levels {
+            let level = fs::read(path)
+                .ok()
+                .and_then(|b| levitas_nbt::from_gzip(&b).ok());
+            if let Some(d) = level
+                .as_ref()
+                .and_then(|(_, root)| root.compound("Data")?.compound("DragonFight"))
+            {
+                read_fight(&mut fight, d, true);
+                return fight;
+            }
         }
         fight.scan = true;
         fight.crystals_due = Some(None);
@@ -1037,8 +1072,8 @@ impl World {
         let Some(f) = &self.fight else {
             return;
         };
-        if f.scan {
-            return; // nothing is known yet
+        if f.unsettled() {
+            return; // what the world has now still says more than this could
         }
         let mut data = Compound::new()
             .with("dragon_killed", f.killed)
@@ -1140,13 +1175,19 @@ fn read_fight(f: &mut Fight, d: &Compound, old: bool) {
                 _ => None,
             })
             .collect();
-        let stage = d
-            .str("respawn_stage")
-            .and_then(|s| STAGES.iter().position(|(n, _)| *n == s));
+        let mut time = d.int("respawn_time").unwrap_or(0).clamp(0, 10_000) as u32;
+        let stage = d.str("respawn_stage").and_then(|s| {
+            if s == "end" {
+                // The dragon is due: the last tick of the last stage brings it.
+                time = u32::MAX;
+                return Some(STAGES.len() - 1);
+            }
+            STAGES.iter().position(|(n, _)| *n == s)
+        });
         if let (Some(stage), true) = (stage, f.killed) {
             f.summoning = Some(Summoning {
                 stage,
-                time: (d.int("respawn_time").unwrap_or(0).max(0) as u32).min(STAGES[stage].1 - 1),
+                time: time.min(STAGES[stage].1 - 1),
                 crystals,
             });
         }

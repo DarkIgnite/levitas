@@ -336,16 +336,31 @@ impl World {
                 && at[1] + height > min[1]
                 && at[1] < min[1] + 1.0
         };
-        let player = self.players.iter().find(|(_, p)| {
-            p.alive && p.mode != SPECTATOR && p.portal_cooldown == 0 && inside(p.pos, 0.6, 1.8)
-        });
-        if let Some((&id, _)) = player {
-            return Some(Traveller::Player(id));
-        }
         let waiting = |who: Traveller| self.gateways.trips.iter().any(|t| t.who.contains(&who));
+        let player = self
+            .players
+            .iter()
+            .filter(|(_, p)| {
+                p.alive && p.mode != SPECTATOR && p.portal_cooldown == 0 && inside(p.pos, 0.6, 1.8)
+            })
+            // In a boat or cart they go with it.
+            .map(|(&id, p)| match p.riding {
+                Some(v) if self.boats.contains_key(&v) => Traveller::Boat(v),
+                Some(v) if self.carts.contains_key(&v) => Traveller::Cart(v),
+                _ => Traveller::Player(id),
+            })
+            .find(|&who| !waiting(who));
+        if player.is_some() {
+            return player;
+        }
+        // Riders come along with what they ride; bosses take no portals.
         let mob = self.mobs.iter().find(|(&id, m)| {
             let (w, h) = m.size();
-            m.alive() && inside(m.pos, w, h) && !waiting(Traveller::Mob(id))
+            m.alive()
+                && m.vehicle.is_none()
+                && m.kind != super::mobs::MobKind::Wither
+                && inside(m.pos, w, h)
+                && !waiting(Traveller::Mob(id))
         });
         if let Some((&id, _)) = mob {
             return Some(Traveller::Mob(id));
@@ -466,7 +481,7 @@ impl World {
                     if !self.chunks_around(place, SETTLE) || !self.ensure_origin(trip.from) {
                         return false;
                     }
-                    if place.y == VOID_ISLAND_Y && self.ground_in(place.chunk()).is_none() {
+                    if self.ground_in(place.chunk()).is_none() {
                         self.make_island(place);
                     }
                     let top = self.highest_around(place, SETTLE);
@@ -514,7 +529,8 @@ impl World {
         })
     }
 
-    /// End stone with room above it in a loaded chunk: the one farthest to the south-east.
+    /// The south-east corner of a loaded chunk, if it has end stone with room above it
+    /// anywhere (which vanilla then forgets to use, MC-173351).
     fn ground_in(&self, chunk: (i32, i32)) -> Option<BlockPos> {
         let c = self.chunks.get(&chunk)?;
         let end_stone = BlockInfo::by_name("minecraft:end_stone")?.default_state;
@@ -525,11 +541,7 @@ impl World {
                         && !is_full(c.get(x, y + 1, z))
                         && !is_full(c.get(x, y + 2, z))
                     {
-                        return Some(BlockPos::new(
-                            chunk.0 * 16 + x as i32,
-                            y,
-                            chunk.1 * 16 + z as i32,
-                        ));
+                        return Some(BlockPos::new(chunk.0 * 16 + 15, y, chunk.1 * 16 + 15));
                     }
                 }
             }
@@ -627,6 +639,7 @@ impl World {
                 };
                 m.pos = at;
                 m.fall_distance = 0.0;
+                m.path.clear();
                 self.show_shoved(id, at, [0.0; 3]);
             }
             Traveller::Item(id) => {
@@ -637,10 +650,10 @@ impl World {
                 self.show_shoved(id, at, [0.0; 3]);
             }
             Traveller::Boat(id) => {
-                let Some(rider) = self.boats.get(&id).map(|b| b.rider) else {
+                let Some(riders) = self.boats.get(&id).map(|b| [b.rider, b.second]) else {
                     return;
                 };
-                if let Some(rider) = rider {
+                for rider in riders.into_iter().flatten() {
                     self.come_out(Traveller::Player(rider), at);
                 }
                 if let Some(b) = self.boats.get_mut(&id) {
@@ -648,6 +661,10 @@ impl World {
                     b.vel = [0.0; 3];
                 }
                 self.show_shoved(id, at, [0.0; 3]);
+                // Their clients know where the boat is now: back in, in the same order.
+                for rider in riders.into_iter().flatten() {
+                    self.board_boat(rider, id);
+                }
             }
             Traveller::Cart(id) => {
                 let Some(rider) = self.carts.get(&id).map(|c| c.rider) else {
@@ -661,6 +678,9 @@ impl World {
                     c.vel = [0.0; 3];
                 }
                 self.show_shoved(id, at, [0.0; 3]);
+                if let Some(rider) = rider {
+                    self.board_cart(rider, id);
+                }
             }
         }
     }

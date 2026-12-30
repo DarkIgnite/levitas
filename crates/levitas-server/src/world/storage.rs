@@ -204,12 +204,15 @@ impl LevelData {
                     ),
                 ),
             );
-        // Every data version that has saved this world, oldest first.
-        let mut history: Vec<i32> = fs::read(dir.join("level.dat"))
+        let old = fs::read(dir.join("level.dat"))
             .ok()
             .and_then(|bytes| levitas_nbt::from_gzip(&bytes).ok())
-            .and_then(|(_, root)| {
-                let list = root.compound("Data")?.list("version_history")?;
+            .and_then(|(_, root)| root.compound("Data").cloned());
+        // Every data version that has saved this world, oldest first.
+        let mut history: Vec<i32> = old
+            .as_ref()
+            .and_then(|old| {
+                let list = old.list("version_history")?;
                 Some(
                     list.iter()
                         .filter_map(|t| Some(t.as_i64()? as i32))
@@ -220,7 +223,7 @@ impl LevelData {
         if history.last() != Some(&DATA_VERSION) {
             history.push(DATA_VERSION);
         }
-        let data = Compound::new()
+        let mut data = Compound::new()
             .with("DataVersion", DATA_VERSION)
             .with("version", 19133) // the Anvil format
             .with(
@@ -263,6 +266,11 @@ impl LevelData {
                     .unwrap_or_default()
                     .as_millis() as i64,
             );
+        // How the dragon's fight stood before 26.1: the End reads it (`end_fight.rs`) when
+        // someone first goes there, which may be long after this file is written again.
+        if let Some(fight) = old.as_ref().and_then(|old| old.compound("DragonFight")) {
+            data.insert("DragonFight", fight.clone());
+        }
         let root = Compound::new().with("Data", data);
         // A world where nothing has changed yet has no folder so far.
         fs::create_dir_all(dir)?;

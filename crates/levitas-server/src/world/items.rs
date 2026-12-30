@@ -13,6 +13,8 @@ const PICKUP_DELAY_BROKEN: u32 = 10;
 const PICKUP_DELAY_THROWN: u32 = 40;
 /// Items vanish after five minutes.
 const DESPAWN_AGE: i32 = 6000;
+/// The saved age of an item that never despawns.
+const AGELESS: i32 = i16::MIN as i32;
 const GRAVITY: f64 = 0.04;
 /// An item's height, and half its width.
 pub(super) const SIZE: f64 = 0.25;
@@ -291,7 +293,9 @@ impl World {
         let ids: Vec<i32> = self.items.keys().copied().collect();
         for id in ids {
             let mut item = self.items.remove(&id).expect("item exists");
-            item.age += 1;
+            if item.age != AGELESS {
+                item.age += 1;
+            }
             item.pickup_delay = item.pickup_delay.saturating_sub(1);
             self.move_item(&mut item);
 

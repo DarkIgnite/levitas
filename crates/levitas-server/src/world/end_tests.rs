@@ -101,6 +101,21 @@ fn slay(w: &mut World, player: i32) -> i32 {
     panic!("it never burst");
 }
 
+/// Hits a crystal from right beside it.
+fn break_crystal(w: &mut World, player: i32, id: i32) {
+    let c = w.crystals[&id].pos;
+    w.players.get_mut(&player).unwrap().pos = [c[0] + 2.5, c[1], c[2]];
+    assert!(w.hit_crystal(player, id));
+    assert!(!w.crystals.contains_key(&id));
+}
+
+/// The end stone of the floor's surface around the exit portal.
+fn ground_near_portal(w: &World) -> usize {
+    let near = (-12..=12).flat_map(|x| (-12..=12).map(move |z| BlockPos::new(x, 60, z)));
+    let stone = state("minecraft:end_stone");
+    near.filter(|&at| w.loaded_block(at) == Some(stone)).count()
+}
+
 fn gateways(w: &World) -> Vec<BlockPos> {
     (0..20)
         .map(gateway_spot)
@@ -162,6 +177,9 @@ fn the_dragon_dies_leaves_its_treasures_and_comes_back_for_four_crystals() {
     }
     // Breaking one calls it off.
     assert!(w.hit_crystal(player, four[0]));
+    assert!(w.crystals.contains_key(&four[0]), "too far to hit");
+    break_crystal(&mut w, player, four[0]);
+    w.players.get_mut(&player).unwrap().pos = [60.5, 61.0, 0.5];
     w.tick_dragon_fight();
     assert_eq!(
         name(w.block(BlockPos::new(1, p.y, 1))),
@@ -192,12 +210,18 @@ fn the_dragon_dies_leaves_its_treasures_and_comes_back_for_four_crystals() {
     let player = join(&mut w, [60.5, 61.0, 0.5]);
     w.players.get_mut(&player).unwrap().mode = GAME_MODE_CREATIVE;
     let mut ticks = 300;
+    let ground = ground_near_portal(&w);
     while killed_or_new(&w) {
         w.tick_dragon_fight();
         ticks += 1;
         assert!(ticks < 700);
     }
     assert!((600..=606).contains(&ticks), "{ticks}");
+    assert_eq!(
+        ground_near_portal(&w),
+        ground,
+        "the four spare the ground as they burst"
+    );
     assert_eq!(dragon(&w).health, MAX_HEALTH);
     assert_eq!(
         w.crystals.len(),
@@ -346,7 +370,7 @@ fn a_crystal_heals_the_dragon_and_its_loss_hurts() {
         w.tick_dragon_fight();
     }
     assert_eq!(dragon(&w).health, 110.0);
-    assert!(w.hit_crystal(player, id));
+    break_crystal(&mut w, player, id);
     assert!(dragon(&w).health <= 100.0);
     assert_eq!(w.crystals.len(), 9);
 }
@@ -439,6 +463,154 @@ fn fights_of_older_worlds_are_taken_over() {
     }
     assert!(killed(&w) && w.crystals.is_empty());
     assert_eq!(podium(&w).y, 63);
+}
+
+/// Where Levitas kept the fight before.
+fn old_fight(dir: &Path, fight: &Compound) {
+    let folder = Dimension::End.folder(dir);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("levitas_dragon.dat"),
+        levitas_nbt::to_gzip("", fight),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_old_fight_is_not_lost_when_saved_before_anyone_came_near() {
+    let crystal = Compound::new()
+        .with("x", 42.5)
+        .with("y", 104.0)
+        .with("z", 0.5);
+    let alive = Compound::new()
+        .with("DragonKilled", false)
+        .with("Podium", vec![0, 61, 0])
+        .with("Crystals", vec![Tag::Compound(crystal)])
+        .with("Health", 77.0f32);
+    let dead = Compound::new()
+        .with("DragonKilled", true)
+        .with("Podium", vec![0, 61, 0]);
+    for (fight, crystals, gates) in [(alive, 1, 0), (dead, 0, 1)] {
+        let dir = temp_dir();
+        old_fight(&dir, &fight);
+        // Someone is in the End, but far out, when the server stops.
+        let mut w = end_in(&dir);
+        join(&mut w, [5000.5, 61.0, 0.5]);
+        w.tick_dragon_fight();
+        assert!(w.fight.is_some());
+        w.players.clear();
+        w.save_all();
+        drop(w);
+        let mut w = end_in(&dir);
+        arena(&mut w);
+        join(&mut w, [10.5, 61.0, 0.5]);
+        w.tick_dragon_fight();
+        assert_eq!(w.crystals.len(), crystals);
+        assert_eq!(gateways(&w).len(), gates);
+    }
+}
+
+#[test]
+fn the_fight_in_level_dat_outlives_saving_the_overworld() {
+    let dir = temp_dir();
+    level_dat(&dir, Compound::new().with("DragonKilled", true));
+    let new = NewWorld {
+        kind: WorldKind::Flat,
+        seed: Some(1),
+    };
+    let mut w = World::new(dir.clone(), new).0;
+    w.save_all();
+    let saved = std::fs::read(dir.join("level.dat")).unwrap();
+    let (_, root) = levitas_nbt::from_gzip(&saved).unwrap();
+    let data = root.compound("Data").unwrap();
+    assert!(data.compound("spawn").is_some(), "written anew");
+    let fight = data.compound("DragonFight").expect("kept");
+    assert_eq!(fight.int("DragonKilled"), Some(1));
+}
+
+#[test]
+fn a_dead_dragon_without_a_portals_place_can_still_be_brought_back() {
+    let dir = temp_dir();
+    let left: Vec<Tag> = (0..19).map(Tag::Int).collect();
+    let fight = Compound::new()
+        .with("DragonKilled", true)
+        .with("Gateways", left);
+    // As Paper and Leaf keep it: in the End's own level.dat beside the world.
+    let mut beside = dir.clone().into_os_string();
+    beside.push("_the_end");
+    level_dat(Path::new(&beside), fight);
+    let mut w = end_in(&dir);
+    arena(&mut w);
+    let player = join(&mut w, [10.5, 61.0, 0.5]);
+    w.players.get_mut(&player).unwrap().mode = GAME_MODE_CREATIVE;
+    for dir in Dir::HORIZONTAL {
+        let [dx, _, dz] = dir.step();
+        w.set_block(BlockPos::new(dx, 63, dz), state("minecraft:end_portal"));
+        w.set_block(BlockPos::new(3 * dx, 63, 3 * dz), block::BEDROCK);
+    }
+    w.tick_dragon_fight();
+    assert!(killed(&w) && gateways(&w).is_empty());
+    assert_eq!(place_four(&mut w, player).len(), 4);
+    assert_eq!(w.block(BlockPos::new(1, 63, 0)), block::AIR, "it closes");
+    let _ = std::fs::remove_dir_all(&beside);
+}
+
+#[test]
+fn a_blast_that_finishes_the_dragon_counts_for_who_hurt_it() {
+    for (wait, counts) in [(50, true), (150, false)] {
+        let mut w = end_in(&temp_dir());
+        arena(&mut w);
+        let player = join(&mut w, [50.5, 61.0, 0.5]);
+        w.players.get_mut(&player).unwrap().mode = GAME_MODE_CREATIVE;
+        for _ in 0..30 {
+            w.tick_dragon_fight();
+        }
+        w.advance(player, advancements::Trigger::Location); // sets the tracking up
+        assert!(w.hurt_dragon(4.0, true, Some(player)));
+        w.fight.as_mut().unwrap().dragon.as_mut().unwrap().phase = Phase::Hovering;
+        for _ in 0..wait {
+            w.tick_dragon_fight();
+        }
+        assert!(w.hurt_dragon(1000.0, true, None));
+        assert_eq!(dragon(&w).phase, Phase::Dying);
+        let kills = w.players[&player].stats.get(
+            levitas_registry::stat_type::KILLED,
+            levitas_registry::entity_type::ENDER_DRAGON,
+        );
+        assert_eq!(kills, i32::from(counts));
+        let done = advancements::done(&w, player, "minecraft:end/kill_dragon");
+        assert_eq!(done, counts);
+    }
+}
+
+#[test]
+fn a_dragon_saved_in_a_chunk_is_taken_out_of_it() {
+    let dir = temp_dir();
+    let uuid = vec![1, 2, 3, 4];
+    level_dat(
+        &dir,
+        Compound::new()
+            .with("DragonKilled", false)
+            .with("Gateways", vec![Tag::Int(3)])
+            .with("Dragon", uuid.clone())
+            .with("ExitPortalLocation", vec![0, 61, 0]),
+    );
+    let mut w = end_in(&dir);
+    arena(&mut w);
+    let saved = Compound::new()
+        .with("id", "minecraft:ender_dragon")
+        .with(
+            "Pos",
+            vec![Tag::Double(40.5), Tag::Double(90.0), Tag::Double(8.5)],
+        )
+        .with("UUID", uuid)
+        .with("Health", 55.0f32);
+    w.kept_entities.entry((2, 0)).or_default().push(saved);
+    join(&mut w, [10.5, 61.0, 0.5]);
+    w.tick_dragon_fight();
+    assert_eq!(dragon(&w).health, 55.0, "vanilla's dragon goes on");
+    assert!(w.kept_entities[&(2, 0)].is_empty());
+    assert!(w.mob_chunks.contains(&(2, 0)), "that chunk is saved again");
 }
 
 #[test]
@@ -564,6 +736,102 @@ async fn gateways_lead_out_and_back_for_all_kinds_of_things() {
     );
     let shown = w.portals_shown(gate.chunk());
     assert!(shown.iter().any(|(at, _, _)| *at == gate));
+}
+
+#[tokio::test]
+async fn gateways_take_boats_with_everyone_in_them_but_no_wither() {
+    let mut w = end_in(&temp_dir());
+    arena(&mut w);
+    let gate = gateway_spot(0);
+    w.open_gateway(gate);
+    let inside = [gate.x as f64 + 0.5, f64::from(gate.y), gate.z as f64 + 0.5];
+    let wither = next_entity_id();
+    let mob = mobs::Mob::new(mobs::MobKind::Wither, inside, &mut w.rng);
+    w.mobs.insert(wither, mob);
+    w.tick_gateways();
+    assert_eq!(w.mobs[&wither].pos, inside);
+    w.mobs.clear();
+
+    let (alice, bob) = (join(&mut w, inside), join(&mut w, inside));
+    w.advance(alice, advancements::Trigger::Location); // sets the tracking up
+    let boat = next_entity_id();
+    let made = boats::Boat::new("minecraft:oak_boat", inside, 0.0, &mut w.rng);
+    w.boats.insert(boat, made);
+    assert!(w.board_boat(alice, boat) && w.board_boat(bob, boat));
+    w.tick_gateways();
+    let out = w.boats[&boat].pos;
+    assert!(out[0].hypot(out[2]) > 700.0, "{out:?}");
+    let seats = [w.boats[&boat].rider, w.boats[&boat].second];
+    assert_eq!(seats, [Some(alice), Some(bob)], "everyone where they sat");
+    for id in [alice, bob] {
+        let p = &w.players[&id];
+        assert_eq!((p.pos, p.riding), (out, Some(boat)));
+    }
+    let gateway = "minecraft:end/enter_end_gateway";
+    assert!(advancements::done(&w, alice, gateway));
+
+    // A pig in a minecart comes along with it, a loose one goes by itself.
+    for _ in 0..41 {
+        w.tick_gateways();
+    }
+    let cart = next_entity_id();
+    let made = minecarts::Cart::new(inside, &mut w.rng);
+    w.carts.insert(cart, made);
+    let [rides, walks] = [Some(cart), None].map(|vehicle| {
+        let id = next_entity_id();
+        let mut pig = mobs::Mob::new(mobs::MobKind::Pig, inside, &mut w.rng);
+        pig.vehicle = vehicle;
+        w.mobs.insert(id, pig);
+        id
+    });
+    w.carts.get_mut(&cart).unwrap().mob = Some(rides);
+    w.tick_gateways();
+    let far = |at: [f64; 3]| at[0].hypot(at[2]) > 700.0;
+    assert!(far(w.mobs[&walks].pos));
+    assert!(!far(w.carts[&cart].pos), "one at a time");
+    for _ in 0..41 {
+        w.tick_gateways();
+    }
+    assert!(far(w.carts[&cart].pos));
+    w.tick_mobs();
+    assert!(far(w.mobs[&rides].pos));
+}
+
+#[test]
+fn breath_is_bottled_fruit_cools_down_and_eggs_drop_on_torches() {
+    let mut w = end_in(&temp_dir());
+    arena(&mut w);
+    let player = join(&mut w, [8.5, 61.0, 8.5]);
+    let slot = w.players[&player].hand_slot(0);
+    let give = |w: &mut World, name: &str| {
+        w.players.get_mut(&player).unwrap().inventory.slots[slot] = Stack::new(item(name), 1);
+    };
+    give(&mut w, "minecraft:glass_bottle");
+    w.spawn_fireball_cloud([8.5, 61.0, 8.5]);
+    w.use_item(player, 0, 0);
+    let held = w.players[&player].inventory.slots[slot].item;
+    assert_eq!(held, item("minecraft:dragon_breath"));
+
+    give(&mut w, "minecraft:chorus_fruit");
+    w.teleport_randomly(player, 16.0);
+    w.use_item(player, 0, 0);
+    assert!(w.players[&player].eating.is_none(), "too soon");
+    w.tick += 20;
+    w.use_item(player, 0, 0);
+    assert!(w.players[&player].eating.is_some());
+
+    let torch = BlockPos::new(40, 61, 40);
+    w.set_block(torch, state("minecraft:torch"));
+    let egg = BlockPos::new(40, 66, 40);
+    w.set_block_updating(egg, block::DRAGON_EGG);
+    for _ in 0..60 {
+        w.tick += 1;
+        w.tick_scheduled();
+        w.tick_falling_blocks();
+    }
+    let dropped = item("minecraft:dragon_egg");
+    assert!(w.items.values().any(|i| i.stack_ref().item == dropped));
+    assert_eq!(w.block(egg), block::AIR);
 }
 
 fn block_item(name: &str) -> i32 {
