@@ -369,6 +369,11 @@ fn got_off(w: &World, id: i32, r: i32) -> bool {
         .is_none_or(|p| !p.alive || p.riding != Some(id))
 }
 
+/// Who steers it.
+pub(super) fn pilot(mob: &Mob) -> Option<i32> {
+    mob.kin.as_ref()?.downcast_ref::<Ghast>()?.riders.first()
+}
+
 /// Lets go of riders who got off, putting them on top.
 fn sync_riders(w: &mut World, id: i32, mob: &mut Mob) {
     let before = ghast(mob).riders;

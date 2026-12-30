@@ -517,6 +517,9 @@ impl World {
         let Some((hand, start)) = p.drawing.take() else {
             return;
         };
+        if !p.inventory.slots[p.hand_slot(hand)].is_named("minecraft:bow") {
+            return;
+        }
         let f = (tick.saturating_sub(start) as f64) / FULL_DRAW;
         let power = ((f * f + f * 2.0) / 3.0).min(1.0);
         if power < 0.1 {

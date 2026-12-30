@@ -432,11 +432,13 @@ fn body(w: &World, c: &Charge, id: i32) -> Option<Body> {
 /// The body of a player or mob, `player_vel` telling how fast players move.
 pub(super) fn body_of(w: &World, player_vel: &dyn Fn(i32) -> [f64; 3], id: i32) -> Option<Body> {
     if let Some(p) = w.players.get(&id).filter(|p| p.alive) {
+        let lying = p.gliding || p.swimming;
+        let (height, eye) = if lying { (0.6, 0.4) } else { (1.8, 1.62) };
         return Some(Body {
-            pos: p.pos,
+            pos: super::player_spears::feet(w, p),
             half: 0.3,
-            height: 1.8,
-            eye: 1.62,
+            height,
+            eye,
             vel: player_vel(id),
         });
     }
@@ -455,17 +457,29 @@ pub(super) fn body_of(w: &World, player_vel: &dyn Fn(i32) -> [f64; 3], id: i32) 
         half: width / 2.0,
         height,
         eye: height * 0.85,
-        vel: carried.unwrap_or([
-            mover.vel[0] + mover.knockback[0],
-            // Standing on the ground gravity still tugs at it.
-            if mover.on_ground_now() {
-                0.0
-            } else {
-                mover.vel[1]
-            },
-            mover.vel[2] + mover.knockback[1],
-        ]),
+        vel: carried.unwrap_or_else(|| match driver(mover) {
+            Some(player) => player_vel(player),
+            None => own_velocity(mover),
+        }),
     })
+}
+
+/// The player whose client moves this mount, if one steers it.
+pub(super) fn driver(mount: &Mob) -> Option<i32> {
+    if World::horse_steered(mount) {
+        return mount.horse.as_ref()?.rider;
+    }
+    super::happy_ghasts::pilot(mount)
+}
+
+/// How a mob moves that nobody steers.
+pub(super) fn own_velocity(mob: &Mob) -> [f64; 3] {
+    [
+        mob.vel[0] + mob.knockback[0],
+        // Standing on the ground gravity still tugs at it.
+        if mob.on_ground_now() { 0.0 } else { mob.vel[1] },
+        mob.vel[2] + mob.knockback[1],
+    ]
 }
 
 /// A spot some way off on the other side of the mob from `foe`, if there is ground.

@@ -33,6 +33,17 @@ pub(super) enum Target {
     Mob(i32),
 }
 
+impl Player {
+    /// How long a blow with an item of this attack speed takes to recharge, in ticks:
+    /// haste makes it a tenth faster a level, mining fatigue a tenth slower.
+    pub(super) fn attack_ticks(&self, item_speed: f32) -> f64 {
+        use levitas_registry::mob_effect::{HASTE, MINING_FATIGUE};
+        let haste = 1.0 + 0.1 * f64::from(self.effect_level(HASTE));
+        let fatigue = 1.0 - 0.1 * f64::from(self.effect_level(MINING_FATIGUE));
+        20.0 / (f64::from(item_speed) * haste * fatigue).max(0.01)
+    }
+}
+
 impl World {
     /// A player hits an entity with what they hold.
     pub(super) fn attack(&mut self, attacker: i32, target: i32) {
@@ -66,7 +77,7 @@ impl World {
         let slot = p.hand_slot(0);
         let item = ItemInfo::get(p.inventory.slots[slot].item);
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
-        let cooldown = 20.0 / f64::from(speed);
+        let cooldown = p.attack_ticks(speed);
         let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
         let base_damage = (damage + p.attack_bonus()).max(0.0);
         let enchants = p.inventory.slots[slot].enchants;

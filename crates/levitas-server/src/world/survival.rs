@@ -618,6 +618,8 @@ impl World {
         p.food_timer = 0;
         p.air = 300;
         p.fire_ticks = 0;
+        p.gliding = false;
+        p.swimming = false;
         p.pos = spawn;
         p.sent_pos = spawn;
         p.yaw = 0.0;
@@ -662,6 +664,8 @@ impl World {
         if let Some(p) = self.players.get_mut(&id) {
             p.sent_attributes = None;
         }
+        let shown = (self.player_flags(id), self.player_pose(id));
+        self.players.get_mut(&id).expect("player exists").shown_pose = shown;
         let spawn = spawn_player(id, &self.players[&id]);
         for packet in spawn {
             self.broadcast(packet, Some(id));

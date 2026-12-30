@@ -112,6 +112,7 @@ fn base_value(id: i32) -> f64 {
         attribute::SNEAKING_SPEED => 0.3,
         attribute::BURNING_TIME => 1.0,
         attribute::MAX_HEALTH => 20.0,
+        attribute::ATTACK_SPEED => 4.0,
         _ => 0.0,
     }
 }
@@ -174,6 +175,59 @@ fn modifiers(p: &Player) -> Modifiers {
         ));
     }
     out.push((attribute::MAX_HEALTH, health));
+    out.push((attribute::ATTACK_SPEED, attack_speed(p)));
+    let (armor, toughness) = armor(p);
+    out.push((attribute::ARMOR, armor));
+    out.push((attribute::ARMOR_TOUGHNESS, toughness));
+    out
+}
+
+/// The held item's attack speed, haste and mining fatigue: the client recharges its
+/// blows by it.
+fn attack_speed(p: &Player) -> Vec<Modifier> {
+    use levitas_registry::mob_effect::{HASTE, MINING_FATIGUE};
+    let mut out = Vec::new();
+    let held = p.inventory.held(p.held);
+    let item = ItemInfo::get(held.item).filter(|_| !held.is_empty());
+    let own = item.map_or(0.0, |i| {
+        f64::from(i.attack_speed) - base_value(attribute::ATTACK_SPEED)
+    });
+    if own != 0.0 {
+        out.push(("minecraft:base_attack_speed".to_owned(), own, 0));
+    }
+    let effects = [
+        ("minecraft:effect.haste", HASTE, 0.1),
+        ("minecraft:effect.mining_fatigue", MINING_FATIGUE, -0.1),
+    ];
+    for (name, effect, each) in effects {
+        let level = p.effect_level(effect);
+        if level > 0 {
+            out.push((name.to_owned(), each * f64::from(level), 2));
+        }
+    }
+    out
+}
+
+/// What each worn piece adds to armour and armour toughness.
+fn armor(p: &Player) -> (Vec<Modifier>, Vec<Modifier>) {
+    let pieces = [
+        (5, "helmet"),
+        (6, "chestplate"),
+        (7, "leggings"),
+        (8, "boots"),
+    ];
+    let mut out = (Vec::new(), Vec::new());
+    for (slot, piece) in pieces {
+        let stack = p.inventory.slots[slot];
+        let Some(item) = ItemInfo::get(stack.item).filter(|_| !stack.is_empty()) else {
+            continue;
+        };
+        for (value, list) in [(item.armor, &mut out.0), (item.toughness, &mut out.1)] {
+            if value > 0.0 {
+                list.push((format!("minecraft:armor.{piece}"), f64::from(value), 0));
+            }
+        }
+    }
     out
 }
 
@@ -202,15 +256,20 @@ impl World {
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
-            let p = &self.players[&id];
-            let now = modifiers(p);
-            if p.sent_attributes.as_ref() == Some(&now) {
-                continue;
-            }
-            let packet = attributes_packet(id, &now);
-            self.players.get_mut(&id).expect("listed").sent_attributes = Some(now);
-            self.send(id, packet);
+            self.sync_attributes(id);
         }
+    }
+
+    /// Sends a player their attributes if they changed.
+    pub(super) fn sync_attributes(&mut self, id: i32) {
+        let p = &self.players[&id];
+        let now = modifiers(p);
+        if p.sent_attributes.as_ref() == Some(&now) {
+            return;
+        }
+        let packet = attributes_packet(id, &now);
+        self.players.get_mut(&id).expect("listed").sent_attributes = Some(now);
+        self.send(id, packet);
     }
 }
 

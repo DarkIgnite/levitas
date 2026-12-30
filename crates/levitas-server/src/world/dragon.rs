@@ -520,7 +520,7 @@ impl World {
         };
         let item = ItemInfo::get(p.inventory.slots[p.hand_slot(0)].item);
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
-        let cooldown = 20.0 / f64::from(speed);
+        let cooldown = p.attack_ticks(speed);
         let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
         let damage = damage * (0.2 + (charge * charge) as f32 * 0.8);
         if let Some(p) = self.players.get_mut(&player) {

@@ -723,7 +723,13 @@ impl Player {
 
     /// Where the player's eyes are, which way they look, and how far they reach.
     fn eye_ray(&self) -> ([f64; 3], [f64; 3], f64) {
-        let eye_height = if self.sneaking { 1.27 } else { 1.62 };
+        let eye_height = if self.gliding || self.swimming {
+            0.4
+        } else if self.sneaking {
+            1.27
+        } else {
+            1.62
+        };
         let eye = [self.pos[0], self.pos[1] + eye_height, self.pos[2]];
         let (yaw, pitch) = (
             f64::from(self.yaw).to_radians(),
@@ -1127,9 +1133,9 @@ impl World {
                 if let (Some(p), Ok(slot)) = (self.players.get_mut(&id), usize::try_from(slot)) {
                     if slot < 9 {
                         p.held = slot;
-                        p.eating = None;
-                        p.brushing = None;
-                        // A bow in the off hand stays drawn.
+                        // What the off hand does goes on.
+                        p.eating = p.eating.filter(|&(hand, _)| hand != 0);
+                        p.brushing = p.brushing.filter(|b| b.hand != 0);
                         p.drawing = p.drawing.filter(|&(hand, _)| hand != 0);
                         p.attack_reset = self.tick;
                         lower = p.blocking.is_some_and(|(hand, _)| hand == 0);
@@ -1923,6 +1929,7 @@ impl World {
     /// Broadcasts entity movement and runs survival and item updates.
     fn tick(&mut self) {
         self.tick += 1;
+        player_looks::end_stale_uses(self);
         self.send_light_changes();
         let mut packets = Vec::new();
         for (&id, p) in self.players.iter_mut().filter(|(_, p)| p.moved && p.alive) {

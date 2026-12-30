@@ -101,6 +101,9 @@ impl World {
         player.blocking = None;
         player.using_spyglass = None;
         player.brushing = None;
+        // Every dimension counts its own ticks: what is left of a wait goes along.
+        player.shield_ready = player.shield_ready.saturating_sub(self.tick);
+        player.pearl_ready = player.pearl_ready.saturating_sub(self.tick);
         player.step = Default::default();
         player.fall_distance = 0.0;
         if let Some(route) = &player.route {
@@ -121,7 +124,11 @@ impl World {
     pub(super) fn arrive(&mut self, arrival: Arrival) {
         let Arrival { id, player, via } = arrival;
         super::wardens::read_tracker(self, player.profile.uuid, &player.saved_extra);
-        self.players.insert(id, *player);
+        let mut player = *player;
+        player.attack_reset = self.tick;
+        player.shield_ready += self.tick;
+        player.pearl_ready += self.tick;
+        self.players.insert(id, player);
         let exit = match via {
             Via::Login => {
                 self.welcome(id);

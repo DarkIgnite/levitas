@@ -33,44 +33,65 @@ fn worn(p: &Player) -> [Stack; SLOTS_SHOWN] {
     shown.map(|s| if s.is_empty() { Stack::EMPTY } else { s })
 }
 
-/// The flags for the hand the player is using, if its item can be used that way (it may
-/// have been dropped meanwhile).
-fn busy_hand(p: &Player) -> u8 {
-    let item = |hand: i32| {
-        let stack = p.inventory.slots[p.hand_slot(hand)];
-        (!stack.is_empty())
-            .then(|| ItemInfo::get(stack.item))
-            .flatten()
-    };
-    let hand = [
-        p.eating
-            .map(|(hand, _)| hand)
-            .filter(|&h| item(h).is_some_and(|i| i.consumable.is_some())),
-        p.drawing.map(|(hand, _)| hand).filter(|&h| {
-            item(h).is_some_and(|i| {
+/// Ends every use of an item that has left the hand (thrown, moved in the inventory,
+/// broken): the client stops by itself and does not say so.
+pub(super) fn end_stale_uses(w: &mut World) {
+    let mut glasses = Vec::new();
+    for (&id, p) in &mut w.players {
+        let holds = |hand: i32, usable: &dyn Fn(&ItemInfo) -> bool| {
+            let stack = p.inventory.slots[p.hand_slot(hand)];
+            !stack.is_empty() && ItemInfo::get(stack.item).is_some_and(usable)
+        };
+        let eating = p
+            .eating
+            .filter(|&(h, _)| holds(h, &|i| i.consumable.is_some()));
+        let drawing = p.drawing.filter(|&(h, _)| {
+            holds(h, &|i| {
                 matches!(
                     i.name,
                     "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident"
                 )
             })
-        }),
-        p.blocking
-            .map(|(hand, _)| hand)
-            .filter(|&h| item(h).is_some_and(|i| i.name == "minecraft:shield")),
-        p.using_spyglass
-            .filter(|&h| item(h).is_some_and(|i| i.name == "minecraft:spyglass")),
-        p.brushing
+        });
+        let blocking = p
+            .blocking
+            .filter(|&(h, _)| holds(h, &|i| i.name == "minecraft:shield"));
+        let brushing = p
+            .brushing
+            .filter(|b| holds(b.hand, &|i| i.name == "minecraft:brush"));
+        let glass = p
+            .using_spyglass
+            .is_some_and(|h| !holds(h, &|i| i.name == "minecraft:spyglass"));
+        let spear = p
+            .lowered
             .as_ref()
-            .map(|b| b.hand)
-            .filter(|&h| item(h).is_some_and(|i| i.name == "minecraft:brush")),
-        p.lowered
-            .as_ref()
-            .map(|l| l.hand())
-            .filter(|&h| item(h).is_some_and(|i| i.kinetic.is_some())),
-    ]
-    .into_iter()
-    .flatten()
-    .next();
+            .is_some_and(|l| !holds(l.hand(), &|i| i.kinetic.is_some()));
+        p.eating = eating;
+        p.drawing = drawing;
+        p.blocking = blocking;
+        p.brushing = brushing;
+        if spear {
+            p.lowered = None;
+        }
+        if glass {
+            glasses.push(id);
+        }
+    }
+    for id in glasses {
+        w.stop_spyglass(id);
+    }
+}
+
+/// The flags for the hand the player is using.
+fn busy_hand(p: &Player) -> u8 {
+    let hand = p
+        .eating
+        .or(p.drawing)
+        .or(p.blocking)
+        .map(|(hand, _)| hand)
+        .or(p.using_spyglass)
+        .or(p.brushing.map(|b| b.hand))
+        .or(p.lowered.as_ref().map(|l| l.hand()));
     match hand {
         Some(_) if !p.alive => 0,
         Some(1) => HAND_ACTIVE | OFFHAND_ACTIVE,
@@ -112,12 +133,17 @@ pub(super) fn spawn_extras(id: i32, p: &Player) -> Vec<Writer> {
             packets.push(hazards::pose_packet(id, pose));
         }
     }
+    if let Some(bed) = p.sleeping {
+        packets.push(time::sleep_data(id, Some(bed)));
+    }
     packets
 }
 
 /// Tells everyone what changed about how the others look.
 pub(super) fn tick(w: &mut World) {
+    end_stale_uses(w);
     let mut packets = Vec::new();
+    let mut changed_gear = Vec::new();
     for (&id, p) in &mut w.players {
         let now = worn(p);
         if now != p.looks.worn {
@@ -128,6 +154,7 @@ pub(super) fn tick(w: &mut World) {
                 .collect();
             packets.extend(equipment_packet(id, &changed).map(|packet| (id, packet)));
             p.looks.worn = now;
+            changed_gear.push(id);
         }
         // After the item it is busy with.
         let hand = busy_hand(p);
@@ -138,6 +165,10 @@ pub(super) fn tick(w: &mut World) {
     }
     for (id, packet) in packets {
         w.broadcast(packet, Some(id));
+    }
+    // Their own client needs the attack speed of a new weapon at once.
+    for id in changed_gear {
+        w.sync_attributes(id);
     }
 }
 
@@ -216,7 +247,9 @@ mod tests {
         // Things elsewhere in the inventory are nobody's business.
         put(&mut w, alice, 20, sword);
         assert!(seen(&mut w, &mut bobs).is_empty());
-        assert!(own.try_recv().is_err(), "Alice knows what she holds");
+        // Alice knows what she holds, but not how fast she can strike with it.
+        let to_her: Vec<Frame> = std::iter::from_fn(|| own.try_recv().ok()).collect();
+        assert_eq!(to_her.len(), 2, "attributes, on each change");
     }
 
     #[test]
@@ -273,5 +306,56 @@ mod tests {
             assert!(!seen(&mut w, &mut bobs).contains(&busy), "{name}");
             assert_eq!(w.players[&alice].looks.hand, 0, "{name}");
         }
+    }
+
+    #[test]
+    fn a_dropped_bow_does_not_come_back_drawn() {
+        let mut w = world();
+        let (alice, _own) = join(&mut w, "Alice");
+        w.chunk(0, 0);
+        put(&mut w, alice, HOTBAR, item("bow"));
+        put(&mut w, alice, HOTBAR + 1, item("arrow"));
+        w.use_item(alice, 0, 0);
+        assert!(w.players[&alice].drawing.is_some());
+        w.dig(alice, DROP_ITEM, BlockPos::new(0, 0, 0), 0);
+        put(&mut w, alice, HOTBAR, item("bow"));
+        w.tick += 40;
+        w.dig(alice, RELEASE_USE_ITEM, BlockPos::new(0, 0, 0), 0);
+        assert!(w.players[&alice].drawing.is_none());
+        assert!(w.players[&alice].inventory.slots[HOTBAR + 1].count == 1);
+    }
+
+    #[test]
+    fn the_off_hand_goes_on_when_the_main_hand_changes() {
+        let mut w = world();
+        let (alice, _own) = join(&mut w, "Alice");
+        put(&mut w, alice, OFFHAND, item("golden_apple"));
+        w.use_item(alice, 1, 0);
+        w.handle(Event::HeldSlot { id: alice, slot: 5 });
+        assert!(w.players[&alice].eating.is_some());
+        put(&mut w, alice, OFFHAND, Stack::EMPTY);
+        tick(&mut w);
+        assert!(w.players[&alice].eating.is_none());
+    }
+
+    #[test]
+    fn flames_and_beds_show_to_newcomers_and_end_with_death() {
+        let mut w = world();
+        let (alice, _own) = join(&mut w, "Alice");
+        let burning = frame(hazards::flags_packet(alice, 1));
+        let extras = |w: &World| -> Vec<Frame> {
+            let packets = spawn_extras(alice, &w.players[&alice]);
+            packets.into_iter().map(frame).collect()
+        };
+        w.ignite_player(alice, 100);
+        assert!(extras(&w).contains(&burning));
+        let p = w.players.get_mut(&alice).unwrap();
+        p.alive = false;
+        p.gliding = true;
+        w.respawn(alice);
+        assert!(extras(&w).is_empty());
+        let bed = BlockPos::new(3, -60, 3);
+        w.players.get_mut(&alice).unwrap().sleeping = Some(bed);
+        assert_eq!(extras(&w), [frame(time::sleep_data(alice, Some(bed)))]);
     }
 }

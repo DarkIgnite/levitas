@@ -239,6 +239,10 @@ Known gaps are listed under each phase instead of being hidden.
       off by stage, in either hand; Lunge throws the player forwards. How fast a player goes
       is taken from their client's latest step; how a strike wears the spear is a guess.
       F swaps the items in the two hands.
+      Players see each other's held items, armor, busy hands, flames and sleeping pose,
+      also when they join later (`world/player_looks.rs`). Clients are sent attack speed
+      (with haste and mining fatigue), armor and toughness as attributes. How high a
+      rider sits on a horse or camel is a guess (`player_spears::feet`).
 - [x] Armor and armor toughness, shields, damage types and immunities. Worn armor
       reduces mob and explosion damage by the wiki's formula and wears down;
       protection enchantments work. Shields (`world/shields.rs`) block hits, arrows,

@@ -41,6 +41,8 @@ const LUNGE_FOOD: i32 = 7;
 const STEP_TICKS: u64 = 3;
 const LONGEST_STEP: f64 = 6.0;
 const SPECTATOR: u8 = 3;
+/// Stands for the ender dragon and the end crystals among what a charge struck.
+const FIGHT: i32 = i32::MIN;
 const STAB: i32 = 2;
 const ENTITY_EVENT_SPEAR_HIT: i8 = 2;
 const ENTITY_EVENT_OFFHAND_BREAK: i8 = 48;
@@ -91,6 +93,23 @@ pub(super) fn stepped(w: &mut World, id: i32, before: [f64; 3]) {
     }
 }
 
+/// Where a player's feet are. On a horse or camel `Player::pos` is the mount's; how high
+/// they sit is not on the wiki, so this is a guess.
+pub(super) fn feet(w: &World, p: &Player) -> [f64; 3] {
+    let mount = p.riding.and_then(|v| w.mobs.get(&v));
+    let up = mount
+        .filter(|m| (m.pos[1] - p.pos[1]).abs() < 0.01)
+        .map_or(0.0, |m| m.size().1 * 0.75 - 0.35);
+    [p.pos[0], p.pos[1] + up, p.pos[2]]
+}
+
+/// A player's eye and the way they look.
+fn aim(w: &World, p: &Player) -> ([f64; 3], [f64; 3]) {
+    let (eye, dir, _) = p.eye_ray();
+    let up = feet(w, p)[1] - p.pos[1];
+    ([eye[0], eye[1] + up, eye[2]], dir)
+}
+
 /// How a player moves, in blocks a tick.
 fn velocity(w: &World, id: i32) -> [f64; 3] {
     let Some(p) = w.players.get(&id) else {
@@ -99,12 +118,18 @@ fn velocity(w: &World, id: i32) -> [f64; 3] {
     if let Some(cart) = p.riding.and_then(|v| w.carts.get(&v)) {
         return cart.vel;
     }
-    // In the back seat one goes as fast as whoever steers.
-    let steers = p
-        .riding
-        .and_then(|v| w.boats.get(&v)?.rider)
-        .and_then(|r| w.players.get(&r))
-        .unwrap_or(p);
+    // In the back seat one goes as fast as whoever steers, or as the mount goes by itself.
+    let mut steers = p;
+    if let Some(v) = p.riding {
+        let driver = match w.mobs.get(&v) {
+            Some(mount) => match super::spears::driver(mount) {
+                Some(driver) => Some(driver),
+                None => return super::spears::own_velocity(mount),
+            },
+            None => w.boats.get(&v).and_then(|b| b.rider),
+        };
+        steers = driver.and_then(|d| w.players.get(&d)).unwrap_or(p);
+    }
     if w.tick < steers.step.1 + STEP_TICKS {
         steers.step.0
     } else {
@@ -116,7 +141,7 @@ fn velocity(w: &World, id: i32) -> [f64; 3] {
 /// move: not the player, what they ride, nor who rides with them.
 fn in_the_way(w: &World, id: i32) -> Vec<(f64, Target, [f64; 3])> {
     let p = &w.players[&id];
-    let (from, dir, _) = p.eye_ray();
+    let (from, dir) = aim(w, p);
     let (near, far) = reach(p);
     let along = |b: &Body| {
         let d = enters_at(b, from, dir);
@@ -161,7 +186,7 @@ fn in_the_way(w: &World, id: i32) -> Vec<(f64, Target, [f64; 3])> {
 /// fireballs and shulker bullets.
 fn things_in_the_way(w: &World, id: i32) -> Vec<i32> {
     let p = &w.players[&id];
-    let (from, dir, _) = p.eye_ray();
+    let (from, dir) = aim(w, p);
     let (near, far) = reach(p);
     let hit = |pos: [f64; 3], half: f64, height: f64| {
         let d = enters_at(&Body::still(pos, half, height), from, dir);
@@ -208,13 +233,13 @@ pub(super) fn jab(w: &mut World, id: i32) {
         return;
     };
     let k = info.kinetic.expect("a spear");
-    let cooldown = 20.0 / f64::from(info.attack_speed);
+    let cooldown = p.attack_ticks(info.attack_speed);
     let waited = tick.saturating_sub(p.attack_reset) as f64;
     if !p.alive || p.mode == SPECTATOR || p.lowered.is_some() || waited + EARLY < cooldown {
         return;
     }
     let base = (info.attack_damage + p.attack_bonus()).max(0.0);
-    let (from, dir, _) = p.eye_ray();
+    let (from, dir) = aim(w, p);
     let (near, far) = reach(p);
     let (at, away) = (p.pos, away_of(dir));
     let enchants = stack.enchants;
@@ -244,15 +269,7 @@ pub(super) fn jab(w: &mut World, id: i32) {
     for thing in things {
         hit |= w.hit_thing(id, thing);
     }
-    let steps = ((far - near) / 0.25) as usize;
-    let fight = (0..=steps)
-        .map(|n| near + n as f64 * 0.25)
-        .map(|d| std::array::from_fn(|i| from[i] + dir[i] * d))
-        .take_while(|&point| w.line_of_sight(from, point))
-        .collect::<Vec<[f64; 3]>>();
-    hit |= fight
-        .into_iter()
-        .any(|point| w.dragon_or_crystal_at(point, base));
+    hit |= strike_fight(w, from, dir, (near, far), base);
     super::spears::push_tnt(w, &mut Vec::new(), (near, far), from, dir, away);
     if hit {
         if let Some(p) = w.players.get_mut(&id) {
@@ -262,6 +279,30 @@ pub(super) fn jab(w: &mut World, id: i32) {
         wear(w, id, 0);
     }
     lunge(w, id, &enchants, dir);
+}
+
+/// Strikes the ender dragon or an end crystal in the way. Returns whether there was one.
+fn strike_fight(
+    w: &mut World,
+    from: [f64; 3],
+    dir: [f64; 3],
+    (near, far): (f64, f64),
+    damage: f32,
+) -> bool {
+    if w.fight.is_none() {
+        return false;
+    }
+    let steps = ((far - near) / 0.25) as usize;
+    for d in (0..=steps).map(|n| near + n as f64 * 0.25) {
+        let point = std::array::from_fn(|i| from[i] + dir[i] * d);
+        if !w.line_of_sight(from, point) {
+            return false;
+        }
+        if w.dragon_or_crystal_at(point, damage) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A point of wear for the spear in `hand`.
@@ -376,7 +417,7 @@ fn strike(w: &mut World, id: i32, l: &mut Lowered, k: Kinetic, t: u32) {
     let now = w.tick;
     l.struck.retain(|&(_, when)| now < when + AGAIN);
     let p = &w.players[&id];
-    let (from, dir, _) = p.eye_ray();
+    let (from, dir) = aim(w, p);
     let (range, at, slot) = (reach(p), p.pos, p.hand_slot(l.hand));
     let enchants = if l.hand == 0 {
         p.inventory.slots[slot].enchants
@@ -413,6 +454,13 @@ fn strike(w: &mut World, id: i32, l: &mut Lowered, k: Kinetic, t: u32) {
     }
     if pushes {
         hit |= super::spears::push_tnt(w, &mut l.struck, range, from, dir, away);
+    }
+    if works(k.damage, pace) && !l.struck.iter().any(|&(s, _)| s == FIGHT) {
+        let damage = HAND_DAMAGE + (pace * f64::from(k.damage_multiplier)).floor() as f32;
+        if strike_fight(w, from, dir, range, damage) {
+            l.struck.push((FIGHT, now));
+            hit = true;
+        }
     }
     if !hit {
         return;
@@ -754,5 +802,54 @@ mod tests {
         assert!(p.lowered.is_none() && spear(p, 1).is_some() && !holds_spear(p));
         w.dig(alice, SWAP_HANDS, BlockPos::new(0, 0, 0), 0);
         assert!(holds_spear(&w.players[&alice]));
+    }
+
+    #[test]
+    fn haste_recharges_jabs_sooner() {
+        let mut w = flat_world();
+        let (alice, _f) = join(&mut w, "Alice", [0.5, GROUND, 0.5]);
+        arm(&mut w, alice, 0, "iron_spear", &[]);
+        let speed = ItemInfo::get(ItemInfo::id_of("minecraft:iron_spear").unwrap())
+            .unwrap()
+            .attack_speed;
+        assert!((w.players[&alice].attack_ticks(speed) - 19.0).abs() < 0.01);
+        w.effect_command(alice, &["give", "haste", "30", "1"]);
+        assert!((w.players[&alice].attack_ticks(speed) - 19.0 / 1.2).abs() < 0.01);
+    }
+
+    #[test]
+    fn riding_away_as_fast_as_the_charge_comes_hurts_nobody() {
+        for (hers, hurt) in [(0.5, false), (-0.3, true)] {
+            let mut w = flat_world();
+            let (alice, _f) = join(&mut w, "Alice", [0.5, GROUND, 0.5]);
+            let (bob, _g) = join(&mut w, "Bob", [0.5, GROUND, 4.0]);
+            let mut horse = Mob::new(MobKind::Horse, [0.5, GROUND, 4.0], &mut w.rng);
+            horse.age = 0;
+            horse.owner = Some(1);
+            horse.vel = [0.0, 0.0, -0.4]; // from when it last walked by itself
+            let h = horse.horse.as_mut().unwrap();
+            h.rider = Some(bob);
+            h.saddled = true;
+            let id = next_entity_id();
+            w.mobs.insert(id, horse);
+            w.players.get_mut(&bob).unwrap().riding = Some(id);
+            arm(&mut w, alice, 0, "wooden_spear", &[]);
+            lower(&mut w, alice, 0);
+            w.tick += 20;
+            w.players.get_mut(&alice).unwrap().step = ([0.0, 0.0, 0.5], w.tick);
+            w.players.get_mut(&bob).unwrap().step = ([0.0, 0.0, hers], w.tick);
+            tick(&mut w);
+            assert_eq!(w.players[&bob].health < 20.0, hurt, "{hers}");
+            // She sits up there, not at the hooves.
+            assert!(feet(&w, &w.players[&bob])[1] > GROUND + 0.5);
+        }
+    }
+
+    #[test]
+    fn gliding_eyes_are_low() {
+        let mut w = flat_world();
+        let (alice, _f) = join(&mut w, "Alice", [0.5, GROUND, 0.5]);
+        w.players.get_mut(&alice).unwrap().gliding = true;
+        assert_eq!(w.players[&alice].eye_ray().0[1], GROUND + 0.4);
     }
 }

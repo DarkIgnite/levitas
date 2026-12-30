@@ -153,7 +153,6 @@ impl World {
         let air_changed = p.air != air_before;
         let burning_changed = was_burning != (p.fire_ticks > 0);
         let air = p.air;
-        let flags = self.player_flags(id);
         if air_changed {
             self.send(
                 id,
@@ -166,15 +165,7 @@ impl World {
             );
         }
         if burning_changed {
-            self.broadcast(
-                Writer::packet(clientbound::SET_ENTITY_DATA)
-                    .varint(id)
-                    .u8(DATA_FLAGS)
-                    .varint(SERIALIZER_BYTE)
-                    .u8(flags)
-                    .u8(0xFF),
-                None,
-            );
+            self.send_player_flags(id);
         }
         for (amount, kind) in hits {
             self.damage(id, amount, kind);
@@ -193,16 +184,7 @@ impl World {
         let was_burning = p.fire_ticks > 0;
         p.fire_ticks = p.fire_ticks.max(ticks);
         if !was_burning {
-            let flags = self.player_flags(id);
-            self.broadcast(
-                Writer::packet(clientbound::SET_ENTITY_DATA)
-                    .varint(id)
-                    .u8(DATA_FLAGS)
-                    .varint(SERIALIZER_BYTE)
-                    .u8(flags)
-                    .u8(0xFF),
-                None,
-            );
+            self.send_player_flags(id);
         }
     }
 
@@ -229,7 +211,7 @@ impl World {
     }
 
     /// The pose others see a player in (sleeping is sent on its own).
-    fn player_pose(&self, id: i32) -> i32 {
+    pub(super) fn player_pose(&self, id: i32) -> i32 {
         let p = &self.players[&id];
         if p.gliding {
             POSE_FALL_FLYING

@@ -285,6 +285,7 @@ impl World {
         }
         let update = p.inventory.set_slot_packet(slot);
         self.send(id, update);
+        super::player_looks::end_stale_uses(self);
         self.throw_from_player(id, stack);
     }
 
