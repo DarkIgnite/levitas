@@ -60,6 +60,17 @@ impl ItemEntity {
         )
     }
 
+    pub fn velocity(&self) -> [f64; 3] {
+        self.vel
+    }
+
+    /// Moves it, as a piston does.
+    pub fn shove(&mut self, to: [f64; 3], vel: [f64; 3]) {
+        self.pos = to;
+        self.vel = vel;
+        self.on_ground = false;
+    }
+
     /// The item as vanilla saves it in `entities/` region files.
     pub fn to_nbt(&self) -> Compound {
         let doubles = |v: [f64; 3]| v.iter().map(|&x| Tag::Double(x)).collect::<Vec<_>>();

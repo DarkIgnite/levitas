@@ -1,32 +1,91 @@
 //! Redstone in the world: power reaching blocks, dust carrying it, and the blocks that
-//! answer it (lamps, doors, trapdoors, fence gates, TNT, torches and repeaters).
+//! answer it (lamps, doors, trapdoors, fence gates, TNT, torches, repeaters, ...).
 //!
-//! Every block change marks its surroundings; at the end of the tick the marked dust
-//! networks are worked out again and the marked components react. Dust takes the
-//! strongest power fed into it and loses one per block; torches and repeaters switch a
-//! few ticks later, so clocks run instead of settling in one tick.
+//! Follows the Minecraft Wiki (Block update, Redstone mechanics, Redstone Dust, Redstone
+//! Torch, Redstone Repeater, Redstone Comparator). A changed block updates the blocks
+//! the wiki lists for it: the six around it when it becomes another block, further ones
+//! when it gives off power. Only updated blocks look at their power again, which is what
+//! block update detectors are built on. Torches, repeaters, comparators and observers
+//! then switch a few ticks later.
+//!
+//! Changes are noted by [`World::set_block`] and worked through by
+//! [`World::tick_redstone`], which runs after every single cause (a block tick, a piston,
+//! a player's click), and what a change brings about comes before the changes noted after
+//! it. Nothing depends on the order of a hash map, so a machine always runs the same.
 
 use std::collections::{HashSet, VecDeque};
 
+use levitas_nbt::Compound;
+
 use super::*;
 use crate::blocks::redstone::{
-    attached_to, diode_output, is_comparator, is_conductor, is_diode, is_observer, is_repeater,
-    is_wire, reacts, repeater_delay, strong, weak, wire_links, wire_power, wire_shape, MAX_POWER,
+    as_cross, attached_to, diode_output, is_comparator, is_conductor, is_diode, is_measurable,
+    is_observer, is_repeater, is_torch, is_wire, listens, may_give_power, repeater_delay, strong,
+    weak, wire_fed_by, wire_feeds, wire_power, wire_shape, MAX_POWER,
 };
-use crate::blocks::{self, offset, prop, with, with_bool, Dir};
+use crate::blocks::{self, offset, prop, same_block, with, with_bool, Dir};
 
-/// The most dust one network update looks at, and the most redstone work in one tick,
-/// as guards against runaway contraptions.
-const MAX_NETWORK: usize = 4096;
-const MAX_WORK: usize = 20_000;
+/// The most redstone work done in one tick, as a guard against runaway contraptions.
+/// What is left over waits for the next tick.
+const MAX_WORK: usize = 60_000;
 /// A lamp stays lit this long after its power goes.
 const LAMP_OFF_DELAY: u64 = 4;
 const TORCH_DELAY: u64 = 2;
+/// A torch turned off this often within so many ticks burns out, and may light again
+/// after a longer rest.
+const BURNOUT_CHANGES: usize = 8;
+const BURNOUT_TICKS: u64 = 60;
+const BURNOUT_REST: u64 = 160;
+const LEVEL_EVENT_TORCH_BURNOUT: i32 = 1502;
 /// How long pressure plates stay down after something leaves them.
 const PLATE_TICKS: u64 = 20;
 /// Observers pulse for two ticks, two ticks after what they watch changes.
-const OBSERVER_TICKS: u64 = 2;
+pub(super) const OBSERVER_TICKS: u64 = 2;
 const COMPARATOR_DELAY: u64 = 2;
+/// The order blocks around a change are updated in (Block update, "Neighbor changed").
+const AROUND: [Dir; 6] = [
+    Dir::West,
+    Dir::East,
+    Dir::Down,
+    Dir::Up,
+    Dir::North,
+    Dir::South,
+];
+
+/// Something redstone still has to look at.
+enum Work {
+    /// A block that changed, from one state to another.
+    Changed(BlockPos, u16, u16),
+    /// A block that something next to it updated.
+    Update(BlockPos),
+    /// A block whose contents changed, without the block itself changing.
+    Refilled(BlockPos),
+}
+
+/// The state of the redstone in a world that its blocks do not show.
+#[derive(Default)]
+pub struct Circuits {
+    /// Blocks changed since redstone last settled.
+    changes: Vec<(BlockPos, u16, u16)>,
+    /// What is left to do; the last entry comes first.
+    work: Vec<Work>,
+    /// The work done this tick.
+    spent: usize,
+    spent_at: u64,
+    /// Set while dust takes its new power, which spreads on its own.
+    laying_dust: bool,
+    /// Comparators' output levels, which their block states do not hold.
+    comparators: HashMap<BlockPos, u8>,
+    /// When torches last turned off.
+    torches: HashMap<BlockPos, VecDeque<u64>>,
+    /// The frequency each sculk sensor last heard.
+    pub(super) sculk: HashMap<BlockPos, u8>,
+}
+
+/// What of a block's state its power output comes from.
+fn power_shown(state: u16) -> [Option<&'static str>; 3] {
+    ["powered", "lit", "power"].map(|p| prop(state, p))
+}
 
 impl World {
     fn state_at(&self, pos: BlockPos) -> u16 {
@@ -34,11 +93,21 @@ impl World {
     }
 
     /// The power the block `state` at `pos` gives towards `to`, strong or weak. Only
-    /// comparators need the world: their output level is kept apart from their state.
+    /// comparators and jukeboxes need the world: what they give is not in their state.
     fn emitted(&self, pos: BlockPos, state: u16, to: Dir, strong_only: bool) -> u8 {
+        if !may_give_power(state) {
+            return 0;
+        }
         if is_comparator(state) {
             return if diode_output(state) == Some(to) {
                 self.comparator_output(pos, state)
+            } else {
+                0
+            };
+        }
+        if let Some(BlockEntity::Jukebox(j)) = self.block_entities.get(&pos) {
+            return if !strong_only && j.signal() > 0 {
+                MAX_POWER
             } else {
                 0
             };
@@ -51,43 +120,50 @@ impl World {
     }
 
     fn comparator_output(&self, pos: BlockPos, state: u16) -> u8 {
-        self.comparators.get(&pos).copied().unwrap_or_else(|| {
-            if prop(state, "powered") == Some("true") {
-                MAX_POWER
-            } else {
-                0
-            }
-        })
+        self.circuits
+            .comparators
+            .get(&pos)
+            .copied()
+            .unwrap_or_else(|| {
+                if prop(state, "powered") == Some("true") {
+                    MAX_POWER
+                } else {
+                    0
+                }
+            })
     }
 
     /// Strong power going into the block at `pos` from its neighbours. Dust counts only
     /// when `with_dust`.
     fn strong_into(&self, pos: BlockPos, with_dust: bool) -> u8 {
-        Dir::ALL
-            .iter()
-            .map(|&d| {
-                let at = offset(pos, d);
-                let from = self.state_at(at);
-                if !with_dust && is_wire(from) {
-                    0
-                } else {
-                    self.emitted(at, from, d.opposite(), true)
-                }
-            })
-            .max()
-            .unwrap_or(0)
+        let mut most = 0;
+        for d in Dir::ALL {
+            let at = offset(pos, d);
+            let from = self.state_at(at);
+            if !may_give_power(from) || (!with_dust && is_wire(from)) {
+                continue;
+            }
+            most = most.max(self.emitted(at, from, d.opposite(), true));
+            if most == MAX_POWER {
+                break;
+            }
+        }
+        most
     }
 
-    /// The power the block at `from` gives its neighbour in direction `to`: a solid
-    /// block passes on the strong power it gets, anything else gives its own.
+    /// The power the block at `from` gives its neighbour in direction `to`: its own, and
+    /// if it conducts, the strong power it gets.
     pub(super) fn power_from(&self, from: BlockPos, to: Dir, with_dust: bool) -> u8 {
         let state = self.state_at(from);
-        if is_conductor(state) {
-            self.strong_into(from, with_dust)
-        } else if !with_dust && is_wire(state) {
+        let own = if !with_dust && is_wire(state) {
             0
         } else {
             self.emitted(from, state, to, false)
+        };
+        if own < MAX_POWER && is_conductor(state) {
+            own.max(self.strong_into(from, with_dust))
+        } else {
+            own
         }
     }
 
@@ -97,129 +173,415 @@ impl World {
     }
 
     fn power_at_excluding(&self, pos: BlockPos, with_dust: bool) -> u8 {
-        Dir::ALL
-            .iter()
-            .map(|&d| self.power_from(offset(pos, d), d.opposite(), with_dust))
-            .max()
-            .unwrap_or(0)
+        let mut most = 0;
+        for d in Dir::ALL {
+            most = most.max(self.power_from(offset(pos, d), d.opposite(), with_dust));
+            if most == MAX_POWER {
+                break;
+            }
+        }
+        most
     }
 
-    /// Notes a changed block so the redstone around it is looked at again.
+    /// Notes that something about the block at `pos` changed that its state does not
+    /// show (what a container holds, say), so comparators read it again.
     pub(super) fn redstone_changed(&mut self, pos: BlockPos) {
         self.redstone_dirty.push(pos);
     }
 
-    /// Works out every marked redstone change. Runs at the end of each tick.
-    pub(super) fn tick_redstone(&mut self) {
-        let mut work = 0;
-        while !self.redstone_dirty.is_empty() && work < MAX_WORK {
-            let changed: HashSet<BlockPos> = std::mem::take(&mut self.redstone_dirty)
-                .into_iter()
-                .collect();
-            // Power passes through a block, so look two steps out.
-            let mut near = HashSet::new();
-            for &pos in &changed {
-                near.insert(pos);
-                for d in Dir::ALL {
-                    let one = offset(pos, d);
-                    near.insert(one);
-                    for e in Dir::ALL {
-                        near.insert(offset(one, e));
-                    }
-                }
-            }
-            // Observers watching a changed block start their pulse.
-            for &pos in &changed {
-                for d in Dir::ALL {
-                    let watcher = offset(pos, d);
-                    let Some(state) = self.loaded_block(watcher) else {
-                        continue;
-                    };
-                    if is_observer(state)
-                        && blocks::facing(state) == Some(d.opposite())
-                        && prop(state, "powered") != Some("true")
-                    {
-                        self.schedule_once(watcher, state, OBSERVER_TICKS);
-                    }
-                }
-            }
-            let mut wires_done = HashSet::new();
-            for pos in near {
-                work += 1;
-                let Some(state) = self.loaded_block(pos) else {
-                    continue;
-                };
-                if is_wire(state) {
-                    if !wires_done.contains(&pos) {
-                        work += self.update_dust(pos, &mut wires_done);
-                    }
-                } else if reacts(state) {
-                    self.react(pos, state);
-                }
-            }
-        }
-        if work >= MAX_WORK {
-            self.redstone_dirty.clear();
+    /// Notes a changed block. Every change of a block comes through here.
+    pub(super) fn block_changed(&mut self, pos: BlockPos, old: u16, new: u16) {
+        if !self.circuits.laying_dust {
+            self.circuits.changes.push((pos, old, new));
         }
     }
 
-    /// Works out the power and shape of the dust network containing `start`. Returns
-    /// how much dust it looked at.
-    fn update_dust(&mut self, start: BlockPos, done: &mut HashSet<BlockPos>) -> usize {
-        // The whole connected network.
-        let mut network = vec![start];
-        let mut seen: HashSet<BlockPos> = HashSet::from([start]);
-        let mut queue = VecDeque::from([start]);
-        while let Some(pos) = queue.pop_front() {
-            if network.len() >= MAX_NETWORK {
-                break;
+    /// Works out everything the changes noted so far bring about at once.
+    pub(super) fn tick_redstone(&mut self) {
+        if self.circuits.spent_at != self.tick {
+            self.circuits.spent_at = self.tick;
+            self.circuits.spent = 0;
+        }
+        loop {
+            // What the last step caused goes on top, the first cause topmost.
+            let circuits = &mut self.circuits;
+            circuits
+                .work
+                .extend(self.redstone_dirty.drain(..).rev().map(Work::Refilled));
+            circuits.work.extend(
+                circuits
+                    .changes
+                    .drain(..)
+                    .rev()
+                    .map(|(pos, old, new)| Work::Changed(pos, old, new)),
+            );
+            if circuits.spent >= MAX_WORK {
+                return; // on with it next tick
             }
-            for next in wire_links(pos, &mut |q| self.state_at(q)) {
-                if seen.insert(next) {
-                    network.push(next);
-                    queue.push_back(next);
+            let Some(work) = circuits.work.pop() else {
+                return;
+            };
+            circuits.spent += 1;
+            match work {
+                Work::Changed(pos, old, new) => self.spread_change(pos, old, new),
+                Work::Update(pos) => self.update_block(pos),
+                Work::Refilled(pos) => {
+                    let state = self.state_at(pos);
+                    let mut next = Vec::new();
+                    if may_give_power(state) {
+                        self.around(pos, &mut next);
+                        self.around(offset(pos, Dir::Down), &mut next);
+                    }
+                    if block_has_tag(state, "minecraft:rails") {
+                        self.rails_around(pos, &mut next);
+                    }
+                    if listens(state) {
+                        next.push(pos);
+                    }
+                    next.extend(self.comparators_reading(pos));
+                    self.enqueue(next);
                 }
             }
         }
-        done.extend(network.iter().copied());
+    }
 
-        // Power fed in from outside the dust, then spread along it, one less per block.
-        let mut power: HashMap<BlockPos, u8> = network
-            .iter()
-            .map(|&pos| (pos, self.power_at_excluding(pos, false)))
-            .collect();
-        let mut by_level: Vec<Vec<BlockPos>> = vec![Vec::new(); usize::from(MAX_POWER) + 1];
-        for (&pos, &p) in &power {
-            by_level[usize::from(p)].push(pos);
+    /// Adds updates to do next, the first one first.
+    fn enqueue(&mut self, next: Vec<BlockPos>) {
+        self.circuits
+            .work
+            .extend(next.into_iter().rev().map(Work::Update));
+    }
+
+    /// Lists the blocks around `pos` that care about updates.
+    fn around(&self, pos: BlockPos, next: &mut Vec<BlockPos>) {
+        for d in AROUND {
+            let at = offset(pos, d);
+            if self.loaded_block(at).is_some_and(listens) {
+                next.push(at);
+            }
         }
-        for level in (1..=usize::from(MAX_POWER)).rev() {
-            let current = std::mem::take(&mut by_level[level]);
-            for pos in current {
-                if usize::from(power[&pos]) != level {
-                    continue;
+    }
+
+    /// Lists the rails a rail at `pos` may pass its power on to.
+    fn rails_around(&self, pos: BlockPos, next: &mut Vec<BlockPos>) {
+        for d in Dir::HORIZONTAL {
+            let beside = offset(pos, d);
+            for at in [offset(beside, Dir::Down), beside, offset(beside, Dir::Up)] {
+                if self
+                    .loaded_block(at)
+                    .is_some_and(|s| block_has_tag(s, "minecraft:rails"))
+                {
+                    next.push(at);
                 }
-                for next in wire_links(pos, &mut |q| self.state_at(q)) {
-                    let Some(p) = power.get_mut(&next) else {
-                        continue;
-                    };
-                    let carried = level as u8 - 1;
-                    if *p < carried {
-                        *p = carried;
-                        by_level[usize::from(carried)].push(next);
+            }
+        }
+    }
+
+    /// Lists what a repeater, comparator or observer updates as its output changes: the
+    /// block in front of it and those around that one.
+    fn in_front(&self, pos: BlockPos, state: u16, next: &mut Vec<BlockPos>) {
+        if let Some(out) = diode_output(state) {
+            let front = offset(pos, out);
+            if self.loaded_block(front).is_some_and(listens) {
+                next.push(front);
+            }
+            self.around(front, next);
+        }
+    }
+
+    /// Lets everything around a changed block know.
+    fn spread_change(&mut self, pos: BlockPos, old: u16, new: u16) {
+        self.wake_observers(pos);
+        let same = same_block(old, new);
+        if !same {
+            self.forget_replaced(pos, old, new);
+        }
+        let mut next = Vec::new();
+        if same {
+            if is_wire(new) {
+                self.wire_turned(pos, &mut next);
+            } else if power_shown(old) != power_shown(new) {
+                self.output_changed(pos, old, new, &mut next);
+            } else if crate::blocks::piston::is_piston(new) {
+                self.around(pos, &mut next);
+            } else if is_comparator(new) || block_has_tag(new, "minecraft:rails") {
+                next.push(pos); // another mode, or another way the rail runs
+            }
+        } else {
+            self.shape_dust(pos, is_wire(new));
+            if listens(new) {
+                next.push(pos);
+            }
+            self.around(pos, &mut next);
+            for state in [old, new] {
+                self.power_appeared(pos, state, &mut next);
+            }
+            // Dust joins or leaves what is near it on other levels.
+            for d in Dir::HORIZONTAL {
+                let beside = offset(pos, d);
+                for at in [offset(beside, Dir::Up), offset(beside, Dir::Down)] {
+                    if self.loaded_block(at).is_some_and(is_wire) {
+                        next.push(at);
                     }
                 }
             }
         }
+        if is_measurable(old) || is_measurable(new) {
+            next.extend(self.comparators_reading(pos));
+        }
+        self.enqueue(next);
+    }
 
-        for &pos in &network {
-            let state = self.state_at(pos);
-            let shaped = wire_shape(state, pos, &mut |q| self.state_at(q));
-            let new = with(shaped, "power", &power[&pos].to_string());
-            if new != state {
-                self.set_block(pos, new);
+    /// Observers watching `pos` start their pulse.
+    pub(super) fn wake_observers(&mut self, pos: BlockPos) {
+        for d in AROUND {
+            let at = offset(pos, d);
+            let Some(state) = self.loaded_block(at).filter(|&s| may_give_power(s)) else {
+                continue;
+            };
+            if is_observer(state)
+                && blocks::facing(state) == Some(d.opposite())
+                && prop(state, "powered") != Some("true")
+            {
+                self.schedule(at, state, OBSERVER_TICKS);
             }
         }
-        network.len()
+    }
+
+    /// Drops what was known of a block that is gone.
+    fn forget_replaced(&mut self, pos: BlockPos, old: u16, new: u16) {
+        if is_comparator(old) && !is_comparator(self.state_at(pos)) {
+            self.circuits.comparators.remove(&pos);
+        }
+        if !self.circuits.sculk.is_empty() {
+            self.circuits.sculk.remove(&pos);
+        }
+        self.piston_part_replaced(pos, old, new);
+    }
+
+    /// Lists what a source giving off more or less power updates.
+    fn output_changed(&self, pos: BlockPos, old: u16, new: u16, next: &mut Vec<BlockPos>) {
+        if !may_give_power(new) {
+            if block_has_tag(new, "minecraft:rails") {
+                self.around(pos, next);
+                self.around(offset(pos, Dir::Down), next);
+                self.rails_around(pos, next);
+            }
+            return;
+        }
+        if is_diode(new) || is_observer(new) {
+            self.in_front(pos, new, next);
+            return;
+        }
+        self.around(pos, next);
+        if is_torch(new) {
+            for d in AROUND {
+                self.around(offset(pos, d), next);
+            }
+            return;
+        }
+        for d in AROUND {
+            if strong(old, d) != strong(new, d) {
+                self.around(offset(pos, d), next);
+            }
+        }
+    }
+
+    /// Lists what a source further than next to it updates as it comes or goes.
+    fn power_appeared(&self, pos: BlockPos, state: u16, next: &mut Vec<BlockPos>) {
+        if !may_give_power(state) {
+            if block_has_tag(state, "minecraft:rails") {
+                self.rails_around(pos, next);
+            }
+            return;
+        }
+        if is_diode(state) || is_observer(state) {
+            self.in_front(pos, state, next);
+        } else if is_torch(state) || is_wire(state) {
+            for d in AROUND {
+                self.around(offset(pos, d), next);
+            }
+        } else {
+            for d in AROUND {
+                if strong(state, d) > 0 {
+                    self.around(offset(pos, d), next);
+                }
+            }
+        }
+    }
+
+    /// Lists what dust that turned to other sides updates. As in vanilla that is little:
+    /// the blocks behind the solid ones beside it.
+    fn wire_turned(&self, pos: BlockPos, next: &mut Vec<BlockPos>) {
+        for d in Dir::HORIZONTAL {
+            let beside = offset(pos, d);
+            let state = self.state_at(beside);
+            if is_conductor(state) {
+                self.around(beside, next);
+            }
+        }
+    }
+
+    /// Works out the shape of the dust that a block coming or going at `pos` may turn:
+    /// `placed` if it is dust itself.
+    fn shape_dust(&mut self, pos: BlockPos, placed: bool) {
+        let below = offset(pos, Dir::Down);
+        let mut near = [pos; 14];
+        near[1] = below;
+        for (i, d) in Dir::HORIZONTAL.into_iter().enumerate() {
+            let beside = offset(pos, d);
+            near[2 + 3 * i] = beside;
+            near[3 + 3 * i] = offset(beside, Dir::Up);
+            near[4 + 3 * i] = offset(beside, Dir::Down);
+        }
+        for at in near {
+            let Some(state) = self.loaded_block(at).filter(|&s| is_wire(s)) else {
+                continue;
+            };
+            // Fresh dust with nothing around is a cross.
+            let before = if placed && at == pos {
+                as_cross(state)
+            } else {
+                state
+            };
+            let shaped = wire_shape(before, at, &mut |q| self.state_at(q));
+            if shaped != state {
+                self.set_block(at, shaped);
+            }
+        }
+    }
+
+    /// The power dust at `pos` should have: fed in from outside, or one less than the
+    /// strongest dust passing it on.
+    fn dust_target(&self, pos: BlockPos) -> u8 {
+        let fed = self.power_at_excluding(pos, false);
+        if fed == MAX_POWER {
+            return fed;
+        }
+        wire_fed_by(pos, &mut |q| self.state_at(q))
+            .iter()
+            .map(|q| wire_power(self.state_at(q)).saturating_sub(1))
+            .fold(fed, u8::max)
+    }
+
+    /// Dust that something updated: if its power is no longer right, that and the power
+    /// of all dust depending on it is worked out again.
+    fn update_dust(&mut self, start: BlockPos, state: u16) {
+        let power = wire_power(state);
+        let target = self.dust_target(start);
+        if target == power {
+            return;
+        }
+        // The dust touched so far: its power before and now.
+        let mut touched: HashMap<BlockPos, (u8, u8)> = HashMap::new();
+        let mut order = vec![start];
+        let mut by_power: [Vec<BlockPos>; MAX_POWER as usize + 1] = Default::default();
+        touched.insert(start, (power, target));
+        if target > power {
+            by_power[usize::from(target)].push(start);
+        } else {
+            // First everything that may have had its power from here goes dark...
+            touched.insert(start, (power, 0));
+            let mut next = 0;
+            while next < order.len() {
+                let pos = order[next];
+                next += 1;
+                let (had, _) = touched[&pos];
+                for to in wire_feeds(pos, &mut |q| self.state_at(q)).iter() {
+                    let has = wire_power(self.state_at(to));
+                    if has > 0 && has < had && !touched.contains_key(&to) {
+                        touched.insert(to, (has, 0));
+                        order.push(to);
+                    }
+                }
+            }
+            // ...then what still gets power, from outside or from other dust, is lit.
+            for &pos in &order {
+                let mut fed = self.power_at_excluding(pos, false);
+                for from in wire_fed_by(pos, &mut |q| self.state_at(q)).iter() {
+                    if !touched.contains_key(&from) {
+                        fed = fed.max(wire_power(self.state_at(from)).saturating_sub(1));
+                    }
+                }
+                if fed > 0 {
+                    touched.get_mut(&pos).expect("listed").1 = fed;
+                    by_power[usize::from(fed)].push(pos);
+                }
+            }
+        }
+        // Power spreads from the strongest dust down, one less per block.
+        for level in (2..=MAX_POWER).rev() {
+            for pos in std::mem::take(&mut by_power[usize::from(level)]) {
+                if touched[&pos].1 != level {
+                    continue; // stronger power got there first
+                }
+                for to in wire_feeds(pos, &mut |q| self.state_at(q)).iter() {
+                    let entry = touched.entry(to).or_insert_with(|| {
+                        order.push(to);
+                        let has = wire_power(self.state_at(to));
+                        (has, has)
+                    });
+                    if entry.1 < level - 1 {
+                        entry.1 = level - 1;
+                        by_power[usize::from(level - 1)].push(to);
+                    }
+                }
+            }
+        }
+        self.circuits.spent += order.len();
+        order.retain(|pos| touched[pos].0 != touched[pos].1);
+
+        self.circuits.laying_dust = true;
+        for &pos in &order {
+            let state = self.state_at(pos);
+            self.set_block(pos, with(state, "power", &touched[&pos].1.to_string()));
+        }
+        self.circuits.laying_dust = false;
+        // Then everything within two blocks of the dust hears of it, once.
+        let mut heard = HashSet::new();
+        let mut next = Vec::new();
+        for &pos in &order {
+            self.wake_observers(pos);
+            self.around_unheard(pos, &mut heard, &mut next);
+            for d in AROUND {
+                self.around_unheard(offset(pos, d), &mut heard, &mut next);
+            }
+        }
+        self.enqueue(next);
+    }
+
+    /// Lists the blocks around `middle` that answer power and were not listed yet. Each
+    /// middle is looked around only once, too.
+    fn around_unheard(
+        &self,
+        middle: BlockPos,
+        heard: &mut HashSet<(BlockPos, bool)>,
+        next: &mut Vec<BlockPos>,
+    ) {
+        if !heard.insert((middle, true)) {
+            return;
+        }
+        for d in AROUND {
+            let at = offset(middle, d);
+            let cares = self
+                .loaded_block(at)
+                .is_some_and(|s| listens(s) && !is_wire(s));
+            if cares && heard.insert((at, false)) {
+                next.push(at);
+            }
+        }
+    }
+
+    /// A block next to a change looks at its power.
+    fn update_block(&mut self, pos: BlockPos) {
+        let Some(state) = self.loaded_block(pos) else {
+            return;
+        };
+        if is_wire(state) {
+            self.update_dust(pos, state);
+        } else if listens(state) {
+            self.react(pos, state);
+        }
     }
 
     /// A component next to a change answers the power it now gets.
@@ -240,20 +602,15 @@ impl World {
         } else if n == "minecraft:crafter" {
             self.react_crafter(pos, state);
         } else if blocks::is_door(state) {
-            if prop(state, "half") == Some("upper") {
-                return; // the lower half decides for both
-            }
-            let upper = offset(pos, Dir::Up);
-            let powered = self.power_at(pos) > 0 || self.power_at(upper) > 0;
-            if (prop(state, "powered") == Some("true")) != powered {
-                let new = with_bool(with_bool(state, "powered", powered), "open", powered);
-                self.set_block(pos, new);
-                let top = self.state_at(upper);
-                if blocks::is_door(top) {
-                    let top = with_bool(with_bool(top, "powered", powered), "open", powered);
-                    self.set_block(upper, top);
-                }
-                self.play_open_sound(pos, state, powered);
+            // The lower half decides for both.
+            let lower = if prop(state, "half") == Some("upper") {
+                offset(pos, Dir::Down)
+            } else {
+                pos
+            };
+            let state = self.state_at(lower);
+            if blocks::is_door(state) && prop(state, "half") == Some("lower") {
+                self.react_door(lower, state);
             }
         } else if block_has_tag(state, "minecraft:trapdoors")
             || block_has_tag(state, "minecraft:fence_gates")
@@ -262,7 +619,9 @@ impl World {
             if (prop(state, "powered") == Some("true")) != powered {
                 let new = with_bool(with_bool(state, "powered", powered), "open", powered);
                 self.set_block(pos, new);
-                self.play_open_sound(pos, state, powered);
+                if (prop(state, "open") == Some("true")) != powered {
+                    self.play_open_sound(pos, state, powered);
+                }
             }
         } else if n == "minecraft:redstone_lamp" {
             let powered = self.power_at(pos) > 0;
@@ -270,7 +629,7 @@ impl World {
             if powered && !lit {
                 self.set_block(pos, with_bool(state, "lit", true));
             } else if !powered && lit {
-                self.schedule_once(pos, state, LAMP_OFF_DELAY);
+                self.schedule(pos, state, LAMP_OFF_DELAY);
             }
         } else if n == "minecraft:tnt" {
             if self.power_at(pos) > 0 {
@@ -284,19 +643,60 @@ impl World {
                 self.set_block(pos, with_bool(state, "locked", locked));
             }
             let input = self.repeater_input(pos, state) > 0;
-            if !locked && input != (prop(state, "powered") == Some("true")) {
-                self.schedule_once(pos, state, repeater_delay(state));
+            let on = prop(state, "powered") == Some("true");
+            if !locked && input != on {
+                let priority = if self.faces_other_diode(pos, state) {
+                    -3
+                } else if on {
+                    -2
+                } else {
+                    -1
+                };
+                self.schedule_with(pos, state, repeater_delay(state), priority);
             }
         } else if is_comparator(state) {
             if self.comparator_target(pos, state) != self.comparator_output(pos, state) {
-                self.schedule_once(pos, state, COMPARATOR_DELAY);
+                let priority = if self.faces_other_diode(pos, state) {
+                    -1
+                } else {
+                    0
+                };
+                self.schedule_with(pos, state, COMPARATOR_DELAY, priority);
             }
-        } else if attached_to(state).is_some() {
-            // A redstone torch.
-            if self.torch_should_light(pos, state) != (prop(state, "lit") == Some("true")) {
-                self.schedule_once(pos, state, TORCH_DELAY);
-            }
+        } else if is_torch(state)
+            && self.torch_should_light(pos, state) != (prop(state, "lit") == Some("true"))
+        {
+            self.schedule(pos, state, TORCH_DELAY);
         }
+    }
+
+    fn react_door(&mut self, pos: BlockPos, state: u16) {
+        let upper = offset(pos, Dir::Up);
+        let powered = self.power_at(pos) > 0 || self.power_at(upper) > 0;
+        if (prop(state, "powered") == Some("true")) == powered {
+            return;
+        }
+        let new = with_bool(with_bool(state, "powered", powered), "open", powered);
+        self.set_block(pos, new);
+        let top = self.state_at(upper);
+        if blocks::is_door(top) {
+            let top = with_bool(with_bool(top, "powered", powered), "open", powered);
+            self.set_block(upper, top);
+        }
+        if (prop(state, "open") == Some("true")) != powered {
+            self.play_open_sound(pos, state, powered);
+        }
+    }
+
+    /// Whether the block in front of a repeater or comparator is another one that does
+    /// not face back into it. Such chains switch ahead of others (Redstone Repeater,
+    /// "Scheduled tick priority").
+    fn faces_other_diode(&self, pos: BlockPos, state: u16) -> bool {
+        let Some(out) = diode_output(state) else {
+            return false;
+        };
+        let front = self.state_at(offset(pos, out));
+        is_diode(front) && blocks::facing(front) != Some(out)
     }
 
     fn play_open_sound(&mut self, pos: BlockPos, state: u16, open: bool) {
@@ -324,13 +724,6 @@ impl World {
         self.play_sound(&sound, pos, None);
     }
 
-    /// Schedules a block tick unless one is already waiting there.
-    fn schedule_once(&mut self, pos: BlockPos, state: u16, delay: u64) {
-        if !self.is_scheduled(pos, state) {
-            self.schedule(pos, state, delay);
-        }
-    }
-
     /// The power arriving at a repeater's back.
     fn repeater_input(&self, pos: BlockPos, state: u16) -> u8 {
         let Some(back) = blocks::facing(state) else {
@@ -339,8 +732,8 @@ impl World {
         self.power_from(offset(pos, back), back.opposite(), true)
     }
 
-    /// Power coming into a repeater's or comparator's sides. Only dust, blocks of
-    /// redstone and other diodes count, and only diodes when `diodes_only`.
+    /// Power coming into a repeater's or comparator's sides. Dust, blocks of redstone and
+    /// strong power straight from a component count, and only diodes when `diodes_only`.
     fn side_input(&self, pos: BlockPos, state: u16, diodes_only: bool) -> u8 {
         let Some(back) = blocks::facing(state) else {
             return 0;
@@ -350,83 +743,18 @@ impl World {
             .map(|side| {
                 let at = offset(pos, side);
                 let s = self.state_at(at);
-                if is_diode(s) {
-                    self.emitted(at, s, side.opposite(), false)
-                } else if diodes_only {
+                if diodes_only && !is_diode(s) {
                     0
                 } else if is_wire(s) {
                     wire_power(s)
                 } else if blocks::name(s) == "minecraft:redstone_block" {
                     MAX_POWER
                 } else {
-                    0
+                    self.emitted(at, s, side.opposite(), true)
                 }
             })
             .max()
             .unwrap_or(0)
-    }
-
-    /// How full a container is, as a comparator reads it: 0 when empty, else 1 to 15.
-    pub(super) fn container_signal(&self, pos: BlockPos) -> Option<u8> {
-        // Composters and cauldrons give their level.
-        let state = self.state_at(pos);
-        match blocks::name(state) {
-            "minecraft:composter"
-            | "minecraft:water_cauldron"
-            | "minecraft:powder_snow_cauldron" => {
-                return prop(state, "level").and_then(|l| l.parse().ok());
-            }
-            "minecraft:lava_cauldron" => return Some(3),
-            "minecraft:lectern" => {
-                return Some(match self.block_entities.get(&pos) {
-                    Some(BlockEntity::Lectern(l)) => l.signal(),
-                    _ => 0,
-                });
-            }
-            "minecraft:crafter" => {
-                return Some(match self.block_entities.get(&pos) {
-                    Some(BlockEntity::Crafter(c)) => c.signal(),
-                    _ => 0,
-                });
-            }
-            "minecraft:jukebox" => {
-                return Some(match self.block_entities.get(&pos) {
-                    Some(BlockEntity::Jukebox(j)) => j.signal(),
-                    _ => 0,
-                });
-            }
-            "minecraft:cauldron" => return Some(0),
-            _ => {}
-        }
-        let entity = self.block_entities.get(&pos)?;
-        let items = entity.stacks();
-        if items.is_empty() {
-            return Some(0);
-        }
-        let fullness: f64 = items
-            .iter()
-            .filter(|s| !s.is_empty())
-            .map(|s| f64::from(s.count) / f64::from(s.max_stack()))
-            .sum::<f64>()
-            / items.len() as f64;
-        Some(if fullness <= 0.0 {
-            0
-        } else {
-            1 + (fullness * 14.0).floor() as u8
-        })
-    }
-
-    /// An item frame in `pos` facing `facing`, as a comparator reads it: its item's
-    /// rotation plus one, or 0 when empty.
-    fn frame_signal(&self, pos: BlockPos, facing: Dir) -> Option<u8> {
-        self.hanging.values().find_map(|h| match h.what {
-            super::hanging::What::Frame { item, rotation, .. }
-                if h.block == pos && h.facing == facing =>
-            {
-                Some(if item.is_empty() { 0 } else { rotation % 8 + 1 })
-            }
-            _ => None,
-        })
     }
 
     /// What a comparator should give out: its back input, compared with or less its
@@ -436,22 +764,16 @@ impl World {
             return 0;
         };
         let behind = offset(pos, back);
-        let behind_state = self.state_at(behind);
-        // A container behind it, or behind the solid block behind it, is read for how
-        // full it is.
-        let read = self
-            .container_signal(behind)
-            .or_else(|| self.frame_signal(behind, back))
-            .or_else(|| {
-                is_conductor(behind_state)
-                    .then(|| {
-                        let further = offset(behind, back);
-                        self.container_signal(further)
-                            .or_else(|| self.frame_signal(further, back))
-                    })
-                    .flatten()
-            });
-        let input = read.unwrap_or_else(|| self.power_from(behind, back.opposite(), true));
+        // A container behind it is read instead of any power, and so is one behind the
+        // solid block behind it unless that block is fully powered.
+        let input = self.measured(behind, back).unwrap_or_else(|| {
+            let power = self.power_from(behind, back.opposite(), true);
+            if power < MAX_POWER && is_conductor(self.state_at(behind)) {
+                self.measured(offset(behind, back), back).unwrap_or(power)
+            } else {
+                power
+            }
+        });
         let side = self.side_input(pos, state, false);
         if prop(state, "mode") == Some("subtract") {
             input.saturating_sub(side)
@@ -470,6 +792,81 @@ impl World {
         self.power_from(offset(pos, support), support.opposite(), true) == 0
     }
 
+    /// How often the torch at `pos` turned off within the last 60 ticks.
+    fn torch_flickers(&mut self, pos: BlockPos) -> usize {
+        let now = self.tick;
+        let Some(times) = self.circuits.torches.get_mut(&pos) else {
+            return 0;
+        };
+        while times.front().is_some_and(|t| t + BURNOUT_TICKS < now) {
+            times.pop_front();
+        }
+        if times.is_empty() {
+            self.circuits.torches.remove(&pos);
+            return 0;
+        }
+        times.len()
+    }
+
+    /// A torch switches. One forced off eight times within 60 ticks burns out: it stays
+    /// dark until something updates it after it has calmed down.
+    fn torch_tick(&mut self, pos: BlockPos, state: u16) {
+        let light = self.torch_should_light(pos, state);
+        if light == (prop(state, "lit") == Some("true")) {
+            return;
+        }
+        if light {
+            if self.torch_flickers(pos) < BURNOUT_CHANGES {
+                self.set_block(pos, with_bool(state, "lit", true));
+            }
+            return;
+        }
+        self.set_block(pos, with_bool(state, "lit", false));
+        let now = self.tick;
+        self.circuits.torches.entry(pos).or_default().push_back(now);
+        if self.torch_flickers(pos) >= BURNOUT_CHANGES {
+            self.level_event(LEVEL_EVENT_TORCH_BURNOUT, pos, 0);
+            self.schedule(pos, state, BURNOUT_REST);
+        }
+    }
+
+    /// Forgets what is only needed for a while or for loaded chunks: how torches in
+    /// unloaded chunks flickered.
+    pub(super) fn unload_circuits(&mut self, chunk: (i32, i32)) {
+        self.circuits.torches.retain(|p, _| p.chunk() != chunk);
+        self.circuits.comparators.retain(|p, _| p.chunk() != chunk);
+        self.circuits.sculk.retain(|p, _| p.chunk() != chunk);
+    }
+
+    /// The comparators of a chunk as vanilla saves them, with their output levels.
+    pub(super) fn comparators_nbt(&self, chunk: (i32, i32)) -> Vec<Compound> {
+        let mut found: Vec<(BlockPos, u8)> = self
+            .circuits
+            .comparators
+            .iter()
+            .filter(|(p, _)| p.chunk() == chunk)
+            .map(|(&p, &level)| (p, level))
+            .collect();
+        found.sort_unstable_by_key(|(p, _)| (p.y, p.z, p.x));
+        found
+            .into_iter()
+            .map(|(p, level)| {
+                Compound::new()
+                    .with("id", "minecraft:comparator")
+                    .with("x", p.x)
+                    .with("y", p.y)
+                    .with("z", p.z)
+                    .with("OutputSignal", i32::from(level))
+            })
+            .collect()
+    }
+
+    /// Restores a saved comparator's output level.
+    pub(super) fn load_comparator(&mut self, pos: BlockPos, nbt: &Compound) {
+        let level = nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8;
+        self.circuits.comparators.insert(pos, level);
+    }
+
     /// A scheduled tick of a redstone component: torches and repeaters switch, lamps go
     /// out, pressure plates come back up.
     pub(super) fn redstone_tick(&mut self, pos: BlockPos, state: u16) {
@@ -479,20 +876,18 @@ impl World {
                 self.set_block(pos, with_bool(state, "lit", false));
             }
         } else if is_repeater(state) {
-            if prop(state, "locked") == Some("true") {
-                return;
-            }
-            let input = self.repeater_input(pos, state) > 0;
-            self.set_block(pos, with_bool(state, "powered", input));
+            self.repeater_tick(pos, state);
         } else if is_comparator(state) {
             let output = self.comparator_target(pos, state);
             let before = self.comparator_output(pos, state);
-            self.comparators.insert(pos, output);
+            self.circuits.comparators.insert(pos, output);
             let new = with_bool(state, "powered", output > 0);
             if new != state {
                 self.set_block(pos, new);
             } else if output != before {
-                self.redstone_changed(pos);
+                let mut next = Vec::new();
+                self.in_front(pos, state, &mut next);
+                self.enqueue(next);
             }
         } else if n == "minecraft:dropper" || n == "minecraft:dispenser" {
             self.dispense(pos, state);
@@ -506,15 +901,34 @@ impl World {
                 self.set_block(pos, on);
                 self.schedule(pos, on, OBSERVER_TICKS);
             }
-        } else if n == "minecraft:redstone_torch" || n == "minecraft:redstone_wall_torch" {
-            let lit = self.torch_should_light(pos, state);
-            self.set_block(pos, with_bool(state, "lit", lit));
+        } else if is_torch(state) {
+            self.torch_tick(pos, state);
         } else if n.ends_with("_pressure_plate") {
             if !self.someone_on(pos) {
                 self.set_plate(pos, state, false);
             } else {
                 self.schedule(pos, state, PLATE_TICKS);
             }
+        }
+    }
+
+    /// A repeater switches. One that is off always turns on, even if its input is gone
+    /// again: a pulse shorter than its delay comes out as long as the delay.
+    fn repeater_tick(&mut self, pos: BlockPos, state: u16) {
+        if self.side_input(pos, state, true) > 0 {
+            return; // locked
+        }
+        let input = self.repeater_input(pos, state) > 0;
+        if prop(state, "powered") == Some("true") {
+            if !input {
+                self.set_block(pos, with_bool(state, "powered", false));
+            }
+            return;
+        }
+        let on = with_bool(state, "powered", true);
+        self.set_block(pos, on);
+        if !input {
+            self.schedule_with(pos, on, repeater_delay(on), -2);
         }
     }
 
@@ -575,7 +989,7 @@ impl World {
             if !down {
                 self.set_plate(pos, state, true);
                 let state = self.state_at(pos);
-                self.schedule_once(pos, state, PLATE_TICKS);
+                self.schedule(pos, state, PLATE_TICKS);
             }
         }
     }

@@ -316,6 +316,20 @@ fn orb_packets(id: i32, orb: &XpOrb) -> [Writer; 2] {
 }
 
 impl XpOrb {
+    pub fn pos(&self) -> [f64; 3] {
+        self.pos
+    }
+
+    pub fn velocity(&self) -> [f64; 3] {
+        self.vel
+    }
+
+    /// Moves it, as a piston does.
+    pub fn shove(&mut self, to: [f64; 3], vel: [f64; 3]) {
+        self.pos = to;
+        self.vel = vel;
+    }
+
     pub(super) fn to_nbt(&self) -> levitas_nbt::Compound {
         levitas_nbt::Compound::new()
             .with("id", "minecraft:experience_orb")

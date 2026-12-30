@@ -1448,6 +1448,7 @@ impl World {
             .iter()
             .filter(|(pos, _)| pos.chunk() == (cx, cz))
             .map(|(&pos, e)| (pos, e.type_id(), e.network_data()))
+            .chain(self.movers_shown((cx, cz)))
             .collect()
     }
 

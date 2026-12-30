@@ -198,7 +198,7 @@ impl World {
     }
 
     pub(super) fn tick_hoppers(&mut self) {
-        let hoppers: Vec<BlockPos> = self
+        let mut hoppers: Vec<BlockPos> = self
             .block_entities
             .iter_mut()
             .filter_map(|(&pos, e)| match e {
@@ -209,6 +209,8 @@ impl World {
                 _ => None,
             })
             .collect();
+        // Always in the same order, whatever the map's.
+        hoppers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
         for pos in hoppers {
             let Some(state) = self.loaded_block(pos) else {
                 continue;

@@ -36,6 +36,12 @@ impl PrimedTnt {
         self.pos
     }
 
+    /// Moves it, as a piston does.
+    pub fn shove(&mut self, to: [f64; 3], vel: [f64; 3]) {
+        self.pos = to;
+        self.vel = vel;
+    }
+
     pub fn velocity(&self) -> [f64; 3] {
         self.vel
     }

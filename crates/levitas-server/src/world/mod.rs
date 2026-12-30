@@ -16,6 +16,7 @@ mod axolotls;
 mod bats;
 mod beacon;
 mod bees;
+mod block_ticks;
 mod boats;
 mod breeding;
 mod breezes;
@@ -78,6 +79,7 @@ mod leads;
 mod lectern;
 mod llamas;
 mod maps;
+mod measuring;
 mod minecarts;
 mod mobs;
 mod monsters;
@@ -89,6 +91,7 @@ mod parrots;
 mod pathfinding;
 mod piglins;
 mod piston;
+mod piston_push;
 mod player_looks;
 mod player_spears;
 mod portal;
@@ -149,7 +152,6 @@ use crate::loot::{LootContext, LootTables};
 use crate::recipes::Recipes;
 use crate::rng::Rng;
 use crate::terrain::{default_workers, Generated, GenerationPool, Terrain};
-use building::ScheduledTick;
 use containers::{BlockEntity, Open};
 use items::ItemEntity;
 use levitas_pumpkin::PumpkinTerrain;
@@ -841,12 +843,12 @@ struct World {
     fight: Option<dragon::Fight>,
     /// Blocks changed this tick, for redstone to look around.
     redstone_dirty: Vec<BlockPos>,
-    /// Comparators' output levels, which their block states do not hold.
-    comparators: HashMap<BlockPos, u8>,
-    /// Blocks a piston is moving, waiting to land.
-    landings: Vec<piston::Landing>,
+    /// What redstone keeps track of beside the blocks themselves.
+    circuits: redstone::Circuits,
+    /// Pistons about to move and the blocks on their way.
+    pistons: piston::Pistons,
     block_entities: HashMap<BlockPos, BlockEntity>,
-    scheduled: Vec<ScheduledTick>,
+    scheduled: block_ticks::BlockTicks,
     terrain: Arc<dyn Terrain>,
     /// Workers generating chunks for expensive terrain.
     generation: Option<GenerationPool>,
@@ -981,12 +983,12 @@ impl World {
             eyes: HashMap::new(),
             fight: None,
             redstone_dirty: Vec::new(),
-            comparators: HashMap::new(),
-            landings: Vec::new(),
+            circuits: redstone::Circuits::default(),
+            pistons: piston::Pistons::default(),
             block_entities: HashMap::new(),
             kept: HashMap::new(),
             unreadable: HashSet::new(),
-            scheduled: Vec::new(),
+            scheduled: block_ticks::BlockTicks::default(),
             terrain,
             generation,
             generating: HashSet::new(),
@@ -1023,6 +1025,8 @@ impl World {
                 _ = tick.tick() => self.tick(),
                 Some(area) = generated.recv() => self.area_generated(area),
             }
+            // What a click or a step set off works itself out before the next event.
+            self.tick_redstone();
             let kicked: Vec<i32> = self
                 .players
                 .iter()
@@ -1629,7 +1633,10 @@ impl World {
         {
             fallen * 0.5
         } else {
+            let sneaking = self.players[&id].sneaking;
             fallen
+                * piston_push::fall_felt(at_ground, sneaking)
+                    .min(piston_push::fall_felt(at_feet, sneaking))
         };
         if (crate::blocks::is_sharp_stalagmite(at_feet)
             || crate::blocks::is_sharp_stalagmite(at_ground))
@@ -1928,6 +1935,7 @@ impl World {
 
     /// Broadcasts entity movement and runs survival and item updates.
     fn tick(&mut self) {
+        self.tick_redstone();
         self.tick += 1;
         player_looks::end_stale_uses(self);
         self.send_light_changes();
@@ -1968,16 +1976,20 @@ impl World {
         for (id, packet) in packets {
             self.broadcast(packet, Some(id));
         }
+        // In the order of the wiki (Tick, "Game process"): scheduled block ticks, fluids,
+        // random ticks and block events, then entities, then block entities. Redstone
+        // settles after each.
         self.tick_scheduled();
-        self.tick_pressure_plates();
-        self.tick_pistons();
-        self.tick_redstone();
         self.tick_fluids();
+        self.tick_redstone();
         self.tick_random();
+        self.tick_redstone();
+        self.tick_block_events();
         if self.dimension.has_sky() {
             self.tick_time();
         }
         self.tick_weather_effects();
+        self.tick_pressure_plates();
         self.tick_falling_blocks();
         self.tick_tnt();
         self.tick_mobs();
@@ -2017,6 +2029,8 @@ impl World {
         self.tick_wandering_trader_spawning();
         self.tick_effects();
         self.tick_items();
+        self.tick_redstone();
+        self.tick_moving_blocks();
         self.tick_furnaces();
         self.tick_campfires();
         self.tick_hoppers();
@@ -2034,6 +2048,7 @@ impl World {
         self.tick_conduits();
         self.tick_daylight_detectors();
         self.tick_spawners();
+        self.tick_redstone();
         if self.tick.is_multiple_of(AUTOSAVE_TICKS) {
             self.save_all();
         }
@@ -2313,23 +2328,29 @@ impl World {
 
     /// Changes a block and tells every player who has its chunk loaded.
     fn set_block(&mut self, pos: BlockPos, state: u16) {
+        self.set_block_unseen(pos, state);
+        let update = frame(block_update(pos, state));
+        let chunk = pos.chunk();
+        for p in self.players.values_mut() {
+            if p.loaded.contains(&chunk) {
+                p.deliver(&update);
+            }
+        }
+    }
+
+    /// Changes a block without telling clients, who work this one out on their own.
+    fn set_block_unseen(&mut self, pos: BlockPos, state: u16) {
         let (cx, cz) = pos.chunk();
         let old =
             self.chunk(cx, cz)
                 .set((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize, state);
         self.dirty.insert((cx, cz));
         if old != state {
-            self.redstone_changed(pos);
+            self.block_changed(pos, old, state);
         }
         self.light
             .block_changed(&mut self.chunks, [pos.x, pos.y, pos.z], old, state);
         self.fluids_changed_around(pos);
-        let update = frame(block_update(pos, state));
-        for p in self.players.values_mut() {
-            if p.loaded.contains(&(cx, cz)) {
-                p.deliver(&update);
-            }
-        }
     }
 
     /// Sends the light that changed since the last tick to players who see it, and

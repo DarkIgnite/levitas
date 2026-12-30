@@ -2909,6 +2909,30 @@ impl World {
         axis: usize,
         delta: f64,
     ) -> f64 {
+        self.clip(pos, half, height, axis, delta, true)
+    }
+
+    /// Like [`World::clip_move`], but blocks that pistons are moving do not count.
+    pub(super) fn clip_move_still(
+        &self,
+        pos: [f64; 3],
+        half: f64,
+        height: f64,
+        axis: usize,
+        delta: f64,
+    ) -> f64 {
+        self.clip(pos, half, height, axis, delta, false)
+    }
+
+    fn clip(
+        &self,
+        pos: [f64; 3],
+        half: f64,
+        height: f64,
+        axis: usize,
+        delta: f64,
+        with_moving: bool,
+    ) -> f64 {
         if delta == 0.0 {
             return 0.0;
         }
@@ -2938,7 +2962,14 @@ impl World {
                         None => &[],
                     };
                     let origin = [f64::from(bx), f64::from(by), f64::from(bz)];
-                    for b in boxes {
+                    let moving = if with_moving {
+                        self.moving_shapes(block)
+                    } else {
+                        [None, None]
+                    };
+                    let shapes =
+                        std::iter::once((boxes, origin)).chain(moving.into_iter().flatten());
+                    for (b, origin) in shapes.flat_map(|(s, at)| s.iter().map(move |b| (b, at))) {
                         let lo = [0, 1, 2].map(|i| origin[i] + f64::from(b[i]));
                         let hi = [0, 1, 2].map(|i| origin[i] + f64::from(b[i + 3]));
                         // It must be beside the mob on the other two axes...

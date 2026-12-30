@@ -409,19 +409,20 @@ pub fn can_survive(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos) -> 
     let needs_floor = n == "minecraft:redstone_wire"
         || n == "minecraft:repeater"
         || n == "minecraft:comparator"
-        || n == "minecraft:note_block"
-        || n == "minecraft:daylight_detector"
-        || n == "minecraft:comparator"
         || n == "minecraft:snow"
         || block_has_tag(state, "minecraft:rails")
         || block_has_tag(state, "minecraft:pressure_plates")
         || block_has_tag(state, "minecraft:standing_signs")
-        || block_has_tag(state, "minecraft:wool_carpets")
         || matches!(n, "minecraft:moss_carpet" | "minecraft:pale_moss_carpet")
         || (block_has_tag(state, "minecraft:banners") && !is_wall_mounted(state))
         || (is_door(state) && prop(state, "half") == Some("lower"));
     if needs_floor {
-        return sturdy(ground, Dir::Up);
+        // Dust lies on hoppers, too.
+        return sturdy(ground, Dir::Up)
+            || (n == "minecraft:redstone_wire" && name(ground) == "minecraft:hopper");
+    }
+    if block_has_tag(state, "minecraft:wool_carpets") {
+        return !is_air(ground);
     }
     if n == "minecraft:cake" || n.ends_with("_cake") {
         return !is_air(ground);
@@ -895,6 +896,10 @@ pub fn toggles(state: u16) -> bool {
         || block_has_tag(state, "minecraft:fence_gates")
         || n == "minecraft:lever"
         || n == "minecraft:repeater"
+        || n == "minecraft:comparator"
+        || n == "minecraft:note_block"
+        || n == "minecraft:daylight_detector"
+        || n == "minecraft:redstone_wire"
         || block_has_tag(state, "minecraft:buttons")
 }
 

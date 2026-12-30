@@ -477,7 +477,15 @@ pub struct KeptChunkData {
     /// Block entities of kinds Levitas does not know yet (shulker boxes, beehives,
     /// lecterns, banners, ...), with the block they belong to: one is dropped once its
     /// block is gone.
-    block_entities: Vec<(BlockPos, &'static str, Compound)>,
+    pub(super) block_entities: Vec<(BlockPos, &'static str, Compound)>,
+}
+
+/// Block entities kept apart from the others: comparators and moving blocks.
+fn is_mechanism(nbt: &Compound) -> bool {
+    matches!(
+        nbt.str("id"),
+        Some("minecraft:comparator" | "minecraft:piston")
+    )
 }
 
 impl KeptChunkData {
@@ -766,7 +774,7 @@ impl World {
                 continue;
             };
             let pos = BlockPos::new(bx as i32, by as i32, bz as i32);
-            if pos.chunk() == (x, z) {
+            if pos.chunk() == (x, z) && !is_mechanism(be) {
                 let block = loaded
                     .chunk
                     .get((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize);
@@ -807,7 +815,26 @@ impl World {
                 warn!("chunk {x},{z} lists a block entity outside itself");
                 false
             }
-            None => false, // a kind of block entity Levitas does not handle yet
+            None => {
+                self.load_mechanism(nbt, (x, z));
+                false // or a kind of block entity Levitas does not handle yet
+            }
+        }
+    }
+
+    /// Restores a comparator's level or a block that a piston was moving.
+    fn load_mechanism(&mut self, nbt: &Compound, chunk: (i32, i32)) {
+        let (Some(x), Some(y), Some(z)) = (nbt.int("x"), nbt.int("y"), nbt.int("z")) else {
+            return;
+        };
+        let pos = BlockPos::new(x as i32, y as i32, z as i32);
+        if pos.chunk() != chunk {
+            return;
+        }
+        match nbt.str("id") {
+            Some("minecraft:comparator") => self.load_comparator(pos, nbt),
+            Some("minecraft:piston") => self.load_mover(pos, nbt),
+            _ => {}
         }
     }
 
@@ -825,6 +852,8 @@ impl World {
             .filter(|(pos, _)| pos.chunk() == (x, z))
             .map(|(&pos, e)| e.to_nbt(pos))
             .collect();
+        entities.extend(self.comparators_nbt((x, z)));
+        entities.extend(self.movers_nbt((x, z)));
         if let Some(kept) = self.kept.get_mut(&(x, z)) {
             // Unknown block entities go back while their block is still there.
             kept.block_entities.retain(|(pos, block, _)| {
@@ -919,6 +948,8 @@ impl World {
             self.kept.remove(&(x, z));
             self.unreadable.remove(&(x, z));
             self.drop_scheduled_ticks(x, z);
+            self.unload_circuits((x, z));
+            self.unload_movers((x, z));
             self.drop_fluid_ticks(x, z);
         }
     }

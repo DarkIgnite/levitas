@@ -17,14 +17,6 @@ const SOUND_CATEGORY_BLOCKS: i32 = 4;
 const WOODEN_BUTTON_TICKS: u64 = 30;
 const STONE_BUTTON_TICKS: u64 = 20;
 
-/// A block update due at a given game tick (vanilla's "block ticks").
-pub struct ScheduledTick {
-    due: u64,
-    pos: BlockPos,
-    /// The block (any of its states) the tick is for; skipped if it changed meanwhile.
-    block: u16,
-}
-
 impl World {
     pub(super) fn use_item_on(
         &mut self,
@@ -234,6 +226,14 @@ impl World {
             self.set_block(pos, with(state, "delay", &next.to_string()));
             return true;
         }
+        if name == "minecraft:redstone_wire" {
+            // Dust that connects to nothing turns from a cross into a dot and back.
+            let shape = blocks::redstone::click_shape(state, pos, &mut |q| self.block(q));
+            if let Some(new) = shape {
+                self.set_block(pos, new);
+            }
+            return shape.is_some();
+        }
         if name == "minecraft:lever" {
             let on = prop(state, "powered") != Some("true");
             self.set_block_updating(pos, with_bool(state, "powered", on));
@@ -315,14 +315,7 @@ impl World {
             false
         };
         if can_fall {
-            let first = BlockInfo::of(state).first_state;
-            if !self
-                .scheduled
-                .iter()
-                .any(|t| t.pos == pos && t.block == first)
-            {
-                self.schedule(pos, state, 2);
-            }
+            self.schedule(pos, state, 2);
         }
     }
 
@@ -352,107 +345,86 @@ impl World {
 
     /// Whether a block tick is waiting for this block at `pos`.
     pub(super) fn is_scheduled(&self, pos: BlockPos, state: u16) -> bool {
-        let first = BlockInfo::of(state).first_state;
         self.scheduled
-            .iter()
-            .any(|t| t.pos == pos && t.block == first)
+            .contains(pos, BlockInfo::of(state).first_state)
     }
 
+    /// Has the block at `pos` tick `delay` ticks from now, unless a tick is waiting for
+    /// it already.
     pub(super) fn schedule(&mut self, pos: BlockPos, state: u16, delay: u64) {
-        self.scheduled.push(ScheduledTick {
-            due: self.tick + delay,
-            pos,
-            block: BlockInfo::of(state).first_state,
-        });
+        self.schedule_with(pos, state, delay, 0);
     }
 
+    /// Like [`World::schedule`], ahead of the ticks with a higher `priority`.
+    pub(super) fn schedule_with(&mut self, pos: BlockPos, state: u16, delay: u64, priority: i8) {
+        let block = BlockInfo::of(state).first_state;
+        if self.scheduled.add(self.tick + delay, priority, pos, block) {
+            self.dirty.insert(pos.chunk());
+        }
+    }
+
+    /// Runs the block ticks that are due. What each one powers settles before the next.
     pub(super) fn tick_scheduled(&mut self) {
-        let now = self.tick;
-        let (due, pending): (Vec<_>, Vec<_>) = std::mem::take(&mut self.scheduled)
-            .into_iter()
-            .partition(|t| t.due <= now);
-        self.scheduled = pending;
-        for tick in due {
-            if !self.chunks.contains_key(&tick.pos.chunk()) {
-                continue;
-            }
-            let state = self.block(tick.pos);
-            if BlockInfo::of(state).first_state != tick.block {
-                continue;
-            }
-            self.lectern_tick(tick.pos, state);
-            super::kin::scheduled_tick(self, tick.pos, state);
-            if block_has_tag(state, "minecraft:lightning_rods")
-                && prop(state, "powered") == Some("true")
-            {
-                self.set_block_updating(tick.pos, with_bool(state, "powered", false));
-            }
-            if block_has_tag(state, "minecraft:buttons") && prop(state, "powered") == Some("true") {
-                self.set_block_updating(tick.pos, with_bool(state, "powered", false));
-                self.play_sound(&button_sound(blocks::name(state), false), tick.pos, None);
-            }
-            let can_fall = if blocks::is_gravity_block(state) {
-                tick.pos.y > MIN_Y
-                    && blocks::can_fall_through(self.block(offset(tick.pos, Dir::Down)))
-            } else if blocks::is_stalactite(state) {
-                tick.pos.y > MIN_Y
-                    && !blocks::stalactite_supported(tick.pos, &mut |q| self.block(q))
-            } else {
-                false
-            };
-            if can_fall {
-                self.spawn_falling_block(tick.pos, state);
-            }
-            if crate::blocks::fire::is_fire(state) {
-                self.fire_tick(tick.pos, state);
-            }
-            self.composter_tick(tick.pos, state);
-            self.frosted_ice_tick(tick.pos, state);
-            if crate::blocks::redstone::is_component(state) {
-                self.redstone_tick(tick.pos, state);
-            }
+        for (pos, block) in self.scheduled.take_due(self.tick) {
+            self.run_block_tick(pos, block);
+            self.tick_redstone();
+        }
+    }
+
+    /// One block tick, for `block` in any of its states; nothing if it is gone.
+    fn run_block_tick(&mut self, pos: BlockPos, block: u16) {
+        if !self.chunks.contains_key(&pos.chunk()) {
+            return;
+        }
+        self.dirty.insert(pos.chunk());
+        let state = self.block(pos);
+        if BlockInfo::of(state).first_state != block {
+            return;
+        }
+        self.lectern_tick(pos, state);
+        super::kin::scheduled_tick(self, pos, state);
+        if block_has_tag(state, "minecraft:lightning_rods")
+            && prop(state, "powered") == Some("true")
+        {
+            self.set_block_updating(pos, with_bool(state, "powered", false));
+        }
+        if block_has_tag(state, "minecraft:buttons") && prop(state, "powered") == Some("true") {
+            self.set_block_updating(pos, with_bool(state, "powered", false));
+            self.play_sound(&button_sound(blocks::name(state), false), pos, None);
+        }
+        let can_fall = if blocks::is_gravity_block(state) {
+            pos.y > MIN_Y && blocks::can_fall_through(self.block(offset(pos, Dir::Down)))
+        } else if blocks::is_stalactite(state) {
+            pos.y > MIN_Y && !blocks::stalactite_supported(pos, &mut |q| self.block(q))
+        } else {
+            false
+        };
+        if can_fall {
+            self.spawn_falling_block(pos, state);
+        }
+        if crate::blocks::fire::is_fire(state) {
+            self.fire_tick(pos, state);
+        }
+        self.composter_tick(pos, state);
+        self.frosted_ice_tick(pos, state);
+        if crate::blocks::redstone::is_component(state) {
+            self.redstone_tick(pos, state);
         }
     }
 
     /// Scheduled ticks in a chunk, in the vanilla `block_ticks` form.
     pub(super) fn scheduled_ticks_in(&self, cx: i32, cz: i32) -> Vec<Compound> {
-        self.scheduled
-            .iter()
-            .filter(|t| t.pos.chunk() == (cx, cz))
-            .map(|t| {
-                Compound::new()
-                    .with("i", BlockInfo::of(t.block).name)
-                    .with("x", t.pos.x)
-                    .with("y", t.pos.y)
-                    .with("z", t.pos.z)
-                    .with("t", t.due.saturating_sub(self.tick) as i32)
-                    .with("p", 0)
-            })
-            .collect()
+        self.scheduled.save((cx, cz), self.tick)
     }
 
     /// Restores scheduled ticks saved with a chunk.
     pub(super) fn load_scheduled_ticks(&mut self, ticks: &[Tag]) {
-        for tick in ticks.iter().filter_map(Tag::as_compound) {
-            let (Some(name), Some(x), Some(y), Some(z)) =
-                (tick.str("i"), tick.int("x"), tick.int("y"), tick.int("z"))
-            else {
-                continue;
-            };
-            let Some(info) = BlockInfo::by_name(name) else {
-                continue;
-            };
-            self.scheduled.push(ScheduledTick {
-                due: self.tick + tick.int("t").unwrap_or(0).max(0) as u64,
-                pos: BlockPos::new(x as i32, y as i32, z as i32),
-                block: info.first_state,
-            });
-        }
+        self.scheduled.load(ticks, self.tick);
     }
 
     /// Forgets scheduled ticks of an unloaded chunk (they were saved with it).
     pub(super) fn drop_scheduled_ticks(&mut self, cx: i32, cz: i32) {
-        self.scheduled.retain(|t| t.pos.chunk() != (cx, cz));
+        self.scheduled.drop_chunk((cx, cz));
     }
 
     pub(super) fn play_sound(&mut self, name: &str, pos: BlockPos, except: Option<i32>) {
