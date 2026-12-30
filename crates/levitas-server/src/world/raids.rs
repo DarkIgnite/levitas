@@ -992,6 +992,8 @@ mod tests {
             std::process::id(),
             next_entity_id()
         ));
+        // A run long ago may have had the same process ID.
+        let _ = std::fs::remove_dir_all(&dir);
         let (w, _) = World::new(
             dir,
             NewWorld {
@@ -1108,10 +1110,11 @@ mod tests {
     #[test]
     fn raid_wave_spawns_and_clearing_grants_victory() {
         let mut w = test_world();
-        let pid = 100;
+        // Not made up: a raider could be given the same ID.
+        let [pid, other, home] = [0; 3].map(|_| next_entity_id());
         add_test_player(&mut w, pid, [0.0, -60.0, 0.0]);
         let villager = Mob::new(MobKind::Villager, [0.0, -60.0, 0.0], &mut w.rng);
-        w.mobs.insert(200, villager);
+        w.mobs.insert(home, villager);
 
         let raid_id = w.start_raid([0.0, -60.0, 0.0], 0);
         // Force total waves to 1 for quick test
@@ -1133,7 +1136,7 @@ mod tests {
         assert_eq!(leader_count, 1);
 
         // A bystander who kills nothing gets no reward.
-        add_test_player(&mut w, 101, [2.0, -60.0, 0.0]);
+        add_test_player(&mut w, other, [2.0, -60.0, 0.0]);
         // The player kills one raider; the rest die otherwise.
         let (first, rest) = raider_ids.split_first().unwrap();
         w.hit_mob(
@@ -1154,7 +1157,7 @@ mod tests {
         assert!(matches!(raid.state, RaidState::Victory { .. }));
         let p = &w.players[&pid];
         assert!(p.effect(mob_effect::HERO_OF_THE_VILLAGE).is_some());
-        assert!(w.players[&101]
+        assert!(w.players[&other]
             .effect(mob_effect::HERO_OF_THE_VILLAGE)
             .is_none());
     }
