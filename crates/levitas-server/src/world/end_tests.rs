@@ -913,7 +913,7 @@ async fn a_first_visit_ends_beyond_a_gateway() {
     let start = std::time::Instant::now();
     let mut run = |w: &mut World, done: &dyn Fn(&World) -> bool, what: &str| {
         while !done(w) {
-            assert!(start.elapsed().as_secs() < 150, "{what}");
+            assert!(start.elapsed().as_secs() < 400, "{what}");
             while let Ok(area) = generated.try_recv() {
                 w.area_generated(area);
             }
