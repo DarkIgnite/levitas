@@ -168,13 +168,21 @@ impl Hanging {
         self.block.chunk()
     }
 
-    fn centre(&self) -> [f64; 3] {
+    pub(super) fn centre(&self) -> [f64; 3] {
         let b = self.block;
         [
             f64::from(b.x) + 0.5,
             f64::from(b.y) + 0.5,
             f64::from(b.z) + 0.5,
         ]
+    }
+
+    pub(super) fn type_name(&self) -> &'static str {
+        self.item_name()
+    }
+
+    pub(super) fn uuid(&self) -> u128 {
+        self.uuid
     }
 
     /// The blocks it takes up.

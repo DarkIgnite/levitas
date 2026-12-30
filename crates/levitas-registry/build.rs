@@ -207,6 +207,12 @@ fn main() {
         "Recipes as JSON: an object mapping recipe names to recipes.",
         &mut out,
     );
+    let commands = read_json(&data.join("reports/commands.json"));
+    fs::write(out_dir.join("commands.json"), commands.to_string()).unwrap();
+    out.push_str(
+        "/// The syntax of every command, as the game's data generator reports it.\n\
+         pub static COMMANDS_JSON: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/commands.json\"));\n",
+    );
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 }
 
@@ -664,6 +670,11 @@ fn items_and_entities(data: &Path, block_defaults: &HashMap<String, u64>, out: &
             "command_argument",
             "minecraft:command_argument_type",
             "Command argument parser IDs (`BRIGADIER_INTEGER`, `ITEM_STACK`, ...).",
+        ),
+        (
+            "point_of_interest",
+            "minecraft:point_of_interest_type",
+            "Point of interest type IDs.",
         ),
     ] {
         writeln!(out, "/// {doc}\npub mod {module} {{").unwrap();

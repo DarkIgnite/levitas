@@ -31,6 +31,12 @@ pub enum ThrownKind {
 }
 
 impl Thrown {
+    pub(super) fn type_name(&self) -> &'static str {
+        self.kind.name()
+    }
+}
+
+impl Thrown {
     #[cfg(test)]
     pub(super) fn thrown_by(&mut self, id: i32, uuid: u128) {
         self.thrower = id;

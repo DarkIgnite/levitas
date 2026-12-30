@@ -21,14 +21,14 @@ impl World {
     /// The saved forms of those in this chunk. Pearls of players here are not among them.
     pub(super) fn saved_flights(&self, chunk: (i32, i32)) -> Vec<Compound> {
         let mut out: Vec<Compound> = Vec::new();
-        for t in self.tnt.values() {
+        for (&id, t) in &self.tnt {
             if chunk_of(t.pos) == chunk {
-                out.push(t.to_nbt());
+                out.push(self.tagged(id, t.to_nbt()));
             }
         }
-        for t in self.thrown.values() {
+        for (&id, t) in &self.thrown {
             if chunk_of(t.pos) == chunk && !self.is_players_pearl(t) {
-                out.push(t.to_nbt());
+                out.push(self.tagged(id, t.to_nbt()));
             }
         }
         out
@@ -88,6 +88,7 @@ impl World {
         } else {
             return false;
         };
+        self.crossing.read_rest(id, nbt);
         self.mob_chunks.insert(chunk);
         for packet in packets {
             self.broadcast(packet, None);
@@ -149,6 +150,7 @@ impl World {
                 lead: false,
                 riders: Vec::new(),
                 cooldown: 1,
+                tags: Vec::new(),
             });
             if to == self.dimension {
                 self.entity_comes(traveller);

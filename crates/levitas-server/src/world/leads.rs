@@ -1329,6 +1329,13 @@ impl World {
         }
     }
 
+    /// The knots as entities: ID, UUID and position.
+    pub(super) fn knots(&self) -> Vec<(i32, u128, [f64; 3])> {
+        let knots = state(self).map(|s| s.knots.iter());
+        let seen = knots.into_iter().flatten();
+        seen.map(|(&id, k)| (id, k.uuid, k.centre())).collect()
+    }
+
     /// What players joining are sent: the knots.
     pub(super) fn knot_packets(&self) -> Vec<Writer> {
         state(self)

@@ -359,6 +359,8 @@ impl World {
         } else {
             super::jockeys::to_nbt(self, self.mobs.get(&id)?)
         };
+        let nbt = self.tagged(id, nbt);
+        self.crossing.tags.remove(&id);
         self.take_away(id);
         Some((chunk, nbt))
     }

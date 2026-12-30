@@ -45,30 +45,44 @@ impl World {
     pub(super) fn saved_extras(&self, cx: i32, cz: i32) -> Vec<Compound> {
         let mut out: Vec<Compound> = self
             .arrows
-            .values()
-            .filter(|a| a.chunk() == (cx, cz) && !a.returning)
-            .map(|a| {
+            .iter()
+            .filter(|(_, a)| a.chunk() == (cx, cz) && !a.returning)
+            .map(|(&id, a)| {
                 let owner = self.players.get(&a.shooter).map(|p| p.profile.uuid);
-                a.to_nbt(owner)
+                self.tagged(id, a.to_nbt(owner))
             })
             .collect();
         out.extend(
             self.orbs
-                .values()
-                .filter(|o| o.chunk() == (cx, cz))
-                .map(experience::XpOrb::to_nbt),
+                .iter()
+                .filter(|(_, o)| o.chunk() == (cx, cz))
+                .map(|(&id, o)| self.tagged(id, o.to_nbt())),
         );
         out.extend(
             self.falling_blocks
-                .values()
-                .filter(|f| f.chunk() == (cx, cz))
-                .map(falling::FallingBlock::to_nbt),
+                .iter()
+                .filter(|(_, f)| f.chunk() == (cx, cz))
+                .map(|(&id, f)| self.tagged(id, f.to_nbt())),
+        );
+        out.extend(
+            self.stills
+                .iter()
+                .filter(|(_, s)| chunk_of(s.pos) == (cx, cz))
+                .map(|(&id, s)| self.tagged(id, s.to_nbt())),
         );
         out.extend(self.saved_knots(cx, cz));
         out.extend(self.saved_crystals((cx, cz)));
         out.extend(self.saved_dragon((cx, cz)));
         out.extend(self.saved_flights((cx, cz)));
         out
+    }
+
+    /// An entity's saved form with its tags.
+    pub(super) fn tagged(&self, id: i32, nbt: Compound) -> Compound {
+        match self.crossing.saved(id, nbt) {
+            levitas_nbt::Tag::Compound(c) => c,
+            _ => unreachable!("saved entities are compounds"),
+        }
     }
 
     /// Chunks holding any of them.
@@ -82,6 +96,7 @@ impl World {
                     .values()
                     .map(falling::FallingBlock::chunk),
             )
+            .chain(self.stills.values().map(|s| chunk_of(s.pos)))
             .chain(self.knot_chunks())
             .chain(self.crystals.values().map(crystals::Crystal::chunk))
             .chain(self.dragon_chunk())
@@ -109,7 +124,11 @@ impl World {
             .filter(|(_, f)| f.chunk() == (cx, cz))
             .map(|(&id, _)| id)
             .collect();
-        let knots = self.unload_flights((cx, cz)) | self.unload_knots(cx, cz);
+        let before = self.stills.len();
+        self.stills.retain(|_, s| chunk_of(s.pos) != (cx, cz));
+        let knots = self.unload_flights((cx, cz))
+            | self.unload_knots(cx, cz)
+            | (self.stills.len() != before);
         let crystals = self.unload_crystals((cx, cz));
         let any =
             knots || crystals || !(arrows.is_empty() && orbs.is_empty() && falling.is_empty());
@@ -133,6 +152,13 @@ impl World {
         if self.load_knot(nbt) || self.load_crystal(nbt) || self.dragon_loaded(nbt) {
             return true;
         }
+        if let Some(s) = super::entity_data::Still::from_nbt(nbt, &mut self.rng) {
+            let id = next_entity_id();
+            self.mob_chunks.insert(chunk_of(s.pos));
+            self.crossing.read_rest(id, nbt);
+            self.stills.insert(id, s);
+            return true;
+        }
         let owner = nbt.int_array("Owner").and_then(uuid_of).and_then(|u| {
             self.players
                 .iter()
@@ -144,6 +170,7 @@ impl World {
             for p in arrows::spawn_saved(id, &arrow) {
                 self.broadcast(p, None);
             }
+            self.crossing.read_rest(id, nbt);
             self.mob_chunks.insert(arrow.chunk());
             self.arrows.insert(id, arrow);
             return true;
@@ -153,6 +180,7 @@ impl World {
             for p in experience::spawn_saved(id, &orb) {
                 self.broadcast(p, None);
             }
+            self.crossing.read_rest(id, nbt);
             self.mob_chunks.insert(orb.chunk());
             self.orbs.insert(id, orb);
             return true;
@@ -160,7 +188,9 @@ impl World {
         if let Some(f) = falling::FallingBlock::from_nbt(nbt) {
             // Shown by `track_ground_entities`.
             self.mob_chunks.insert(f.chunk());
-            self.falling_blocks.insert(next_entity_id(), f);
+            let id = next_entity_id();
+            self.crossing.read_rest(id, nbt);
+            self.falling_blocks.insert(id, f);
             return true;
         }
         self.load_flight(nbt, owner)

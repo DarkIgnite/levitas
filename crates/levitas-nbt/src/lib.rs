@@ -37,7 +37,8 @@ pub enum Tag {
     Double(f64),
     ByteArray(Vec<i8>),
     String(String),
-    /// Every element has the same type.
+    /// Elements of several types are saved the way the game does since 1.21.5: each in a
+    /// compound of its own, under an empty name.
     List(Vec<Tag>),
     Compound(Compound),
     IntArray(Vec<i32>),
@@ -139,6 +140,10 @@ impl Compound {
 
     pub fn get(&self, key: &str) -> Option<&Tag> {
         self.0.iter().find(|(k, _)| k == key).map(|(_, t)| t)
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Tag> {
+        self.0.iter_mut().find(|(k, _)| k == key).map(|(_, t)| t)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Tag)> {
@@ -388,7 +393,7 @@ impl<'a> Reader<'a> {
                 }
                 let mut list = Vec::with_capacity(len);
                 for _ in 0..len {
-                    list.push(self.payload(element, depth + 1)?);
+                    list.push(unwrap(self.payload(element, depth + 1)?));
                 }
                 Tag::List(list)
             }
@@ -419,6 +424,18 @@ impl<'a> Reader<'a> {
             }
             other => return Err(Error::InvalidTagType(other)),
         })
+    }
+}
+
+/// Whether a list element is one of another type in a compound of its own.
+fn is_wrapping(tag: &Tag) -> bool {
+    matches!(tag, Tag::Compound(c) if c.len() == 1 && c.0[0].0.is_empty())
+}
+
+fn unwrap(tag: Tag) -> Tag {
+    match tag {
+        Tag::Compound(mut c) if c.len() == 1 && c.0[0].0.is_empty() => c.0.remove(0).1,
+        tag => tag,
     }
 }
 
@@ -458,13 +475,20 @@ fn write_payload(out: &mut Vec<u8>, tag: &Tag) {
         }
         Tag::String(s) => write_string(out, s),
         Tag::List(list) => {
-            let element = list.first().map_or(END, Tag::id);
-            out.push(element);
-            // Elements of another type than the first cannot be represented; skip them.
-            let items: Vec<&Tag> = list.iter().filter(|t| t.id() == element).collect();
-            write_len(out, items.len());
-            for item in items {
-                write_payload(out, item);
+            let first = list.first().map_or(END, Tag::id);
+            let mixed = list.iter().any(|t| t.id() != first);
+            out.push(if mixed { COMPOUND } else { first });
+            write_len(out, list.len());
+            for item in list {
+                // A compound that looks like a wrapping one is wrapped as well.
+                if mixed && item.id() != COMPOUND || is_wrapping(item) {
+                    out.push(item.id());
+                    write_string(out, "");
+                    write_payload(out, item);
+                    out.push(END);
+                } else {
+                    write_payload(out, item);
+                }
             }
         }
         Tag::Compound(c) => write_compound(out, c),
@@ -521,6 +545,16 @@ mod tests {
         assert_eq!(from_network(&to_network(&tag)).unwrap(), tag);
         assert_eq!(from_gzip(&to_gzip("", &sample())).unwrap().1, sample());
         assert_eq!(to_network(&Tag::String("hi".into())), [8, 0, 2, b'h', b'i']);
+    }
+
+    #[test]
+    fn lists_of_several_types_keep_them_all() {
+        let list = Tag::List(vec![
+            Tag::Int(1),
+            Tag::String("a".into()),
+            Tag::Compound(Compound::new().with("", 2i32)),
+        ]);
+        assert_eq!(from_network(&to_network(&list)).unwrap(), list);
     }
 
     #[test]

@@ -62,6 +62,18 @@ enum Hit {
     Mob(i32),
 }
 
+impl Fireball {
+    pub(super) fn type_name(&self) -> &'static str {
+        if self.dragon {
+            "minecraft:dragon_fireball"
+        } else if self.large {
+            "minecraft:fireball"
+        } else {
+            "minecraft:small_fireball"
+        }
+    }
+}
+
 pub(super) fn spawn_packet(id: i32, f: &Fireball) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)

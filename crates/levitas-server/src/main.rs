@@ -7,6 +7,7 @@ mod buckets;
 mod click;
 mod config;
 mod connection;
+mod data_paths;
 mod enchanting;
 mod fireworks;
 mod flat;
@@ -20,7 +21,9 @@ mod recipes;
 mod repair;
 mod rng;
 mod rules;
+mod snbt;
 mod terrain;
+mod text;
 #[cfg(test)]
 mod tests;
 mod world;

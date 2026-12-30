@@ -87,6 +87,7 @@ pub struct Traveller {
     /// The players on it, the one steering first.
     pub(super) riders: Vec<Arrival>,
     pub(super) cooldown: u32,
+    pub(super) tags: Vec<String>,
 }
 
 /// Who waits for the chunks they come out in.
@@ -106,6 +107,8 @@ struct Rest {
 pub(super) struct Crossings {
     /// Entities no portal takes for now.
     rests: HashMap<i32, Rest>,
+    /// The tags `/tag` gave entities other than players.
+    pub(super) tags: HashMap<i32, Vec<String>>,
     /// Chunks kept loaded, until which tick.
     kept: HashMap<(i32, i32), u64>,
     waiting: Vec<Party>,
@@ -151,10 +154,23 @@ impl Crossings {
         if let Some(rest) = self.rests.get(&id) {
             nbt.insert(COOLDOWN_KEY, rest.left as i32);
         }
+        nbt.remove("Tags");
+        if let Some(tags) = self.tags.get(&id) {
+            let tags: Vec<Tag> = tags.iter().map(|t| t.as_str().into()).collect();
+            nbt.insert("Tags", tags);
+        }
         Tag::Compound(nbt)
     }
 
     pub(super) fn read_rest(&mut self, id: i32, nbt: &Compound) {
+        let tags = nbt.list("Tags").unwrap_or_default().iter();
+        let tags: Vec<String> = tags
+            .filter_map(|t| Some(t.as_str()?.to_owned()))
+            .take(super::entity_data::MAX_TAGS)
+            .collect();
+        if !tags.is_empty() {
+            self.tags.insert(id, tags);
+        }
         let left = nbt.int(COOLDOWN_KEY).unwrap_or(0).clamp(0, 1200) as u32;
         if left > 0 {
             self.rests.insert(
@@ -539,6 +555,7 @@ impl World {
         let Some(cargo) = cargo else {
             return false;
         };
+        let tags = self.crossing.tags.remove(&id).unwrap_or_default();
         if !matches!(cargo, Cargo::Saved(_)) {
             self.broadcast(items::remove_entity(id), None);
         }
@@ -556,6 +573,7 @@ impl World {
                 lead,
                 riders,
                 cooldown,
+                tags,
             })),
         );
         for route in routes {
@@ -707,6 +725,9 @@ impl World {
             }
             return;
         };
+        if !t.tags.is_empty() {
+            self.crossing.tags.insert(id, t.tags);
+        }
         if t.lead {
             if let Some(lead) = ItemInfo::id_of("minecraft:lead") {
                 // It lies in the portal, and must not go straight back through it.

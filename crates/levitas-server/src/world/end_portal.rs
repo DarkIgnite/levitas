@@ -34,6 +34,12 @@ pub struct EyeOfEnder {
     age: u32,
 }
 
+impl EyeOfEnder {
+    pub(super) fn pos(&self) -> [f64; 3] {
+        self.pos
+    }
+}
+
 fn eye_spawn(id: i32, eye: &EyeOfEnder) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)

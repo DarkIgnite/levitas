@@ -1,614 +1,632 @@
-//! Chat commands. A small built-in set until there is a command framework and plugins.
+//! Commands, from the line someone typed to the module that carries it out.
 //!
-//! The client learns the commands' syntax from a Brigadier command tree sent when a
-//! player joins ([`command_tree`]); it uses it for tab completion and highlighting.
+//! What a line may look like is in `grammar.rs`, how it runs in `command_runs.rs`, and
+//! `/execute` and functions in `execute.rs` and `functions.rs`. Here a command is given to
+//! the family it belongs to, each a module: `command_players.rs`, `command_world.rs`,
+//! `command_board.rs`, `command_data.rs` and `admin.rs`. A family matches on the path the
+//! line took through the grammar, such as `give <targets> <item> <count>`, and reads the
+//! arguments from an [`Args`]. What a command returns is its result, which `/execute
+//! store` and `/return run` use.
 
-use levitas_registry::command_argument;
+use levitas_nbt::{Compound, Tag};
 
-use super::dimension::Dimension;
-use super::orders::Source;
+use super::command_runs::Cx;
+use super::grammar::{Command, Kind, Node, Part, TREE};
+use super::orders::{ReplyTo, Source};
+use super::selectors::{Found, Selector};
 use super::*;
+use crate::data_paths::Path;
+use crate::snbt::{self, Cursor, Fail, Parsed};
+use crate::text::Text;
 
-const HELP: &str = "Commands: /advancement, /clear, /clone, /difficulty, /effect, /enchant, \
-                    /execute, /fill, /gamemode, /gamerule, /give, /help, /kick, /kill, /list, \
-                    /me, /msg, /playsound, /save-all, /say, /seed, /setblock, /setworldspawn, \
-                    /spawnpoint, /summon, /tellraw, /time, /title, /tp, /weather, /worldborder, /xp";
+/// The most suggestions sent at once.
+const MAX_SUGGESTIONS: usize = 1000;
+/// How many parts of one text the server fills in at most.
+const MAX_FILLED: usize = 2000;
+
+/// Shorthand for an error with its translation key.
+pub(super) fn fail(key: &str, english: &str, with: Vec<Text>) -> Fail {
+    Fail::new(key, english, with)
+}
+
+/// One command being run: who runs it, and what it says.
+#[derive(Clone, Copy)]
+pub(super) struct Args<'a> {
+    pub cx: &'a Cx,
+    pub src: &'a Source,
+    pub part: &'a Part,
+}
+
+impl<'a> Args<'a> {
+    pub fn path(&self) -> &'a str {
+        &self.part.path
+    }
+
+    /// Whether this word is on the path.
+    pub fn has(&self, word: &str) -> bool {
+        self.part.path.split(' ').any(|w| w == word)
+    }
+
+    /// The last word of the path.
+    pub fn last(&self) -> &'a str {
+        self.part.path.rsplit(' ').next().unwrap_or_default()
+    }
+
+    /// The word after `word` on the path.
+    pub fn after(&self, word: &str) -> &'a str {
+        let mut words = self.part.path.split(' ').skip_while(|w| *w != word);
+        words.nth(1).unwrap_or_default()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&'a str> {
+        let args = &self.part.args;
+        args.iter().rev().find(|a| a.0 == name).map(|a| a.1.as_str())
+    }
+
+    pub fn text(&self, name: &str) -> &'a str {
+        self.get(name).unwrap_or_default()
+    }
+
+    /// A string argument without its quotes.
+    pub fn string(&self, name: &str) -> String {
+        let text = self.text(name);
+        Cursor::new(text).string().unwrap_or(text.to_owned())
+    }
+
+    pub fn number<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
+        self.get(name)?.parse().ok()
+    }
+
+    pub fn int(&self, name: &str, other: i32) -> i32 {
+        self.number(name).unwrap_or(other)
+    }
+
+    pub fn flag(&self, name: &str) -> bool {
+        self.get(name) == Some("true")
+    }
+
+    pub fn ticks(&self, name: &str) -> i32 {
+        super::grammar::time_of(self.text(name))
+    }
+
+    pub fn id(&self, name: &str) -> String {
+        super::selectors::full_name(self.text(name))
+    }
+
+    pub fn component(&self, name: &str) -> Parsed<Text> {
+        let tag = snbt::parse(self.text(name))?;
+        Text::from_tag(&tag).map_err(|e| {
+            fail(
+                "argument.component.invalid",
+                "Invalid chat component: %s",
+                vec![e.into()],
+            )
+        })
+    }
+
+    pub fn compound(&self, name: &str) -> Parsed<Compound> {
+        Cursor::new(self.text(name)).compound()
+    }
+
+    pub fn nbt_path(&self, name: &str) -> Parsed<Option<Path>> {
+        self.get(name).map(Path::parse).transpose()
+    }
+
+    pub fn position(&self, name: &str) -> Parsed<[f64; 3]> {
+        let words: Vec<&str> = self.text(name).split(' ').collect();
+        self.src
+            .coordinates(&words)
+            .map(|pos| super::orders::centred(pos, &words))
+            .ok_or_else(|| fail("argument.pos.missing.double", "Expected a coordinate", vec![]))
+    }
+
+    pub fn block(&self, name: &str) -> Parsed<BlockPos> {
+        let words: Vec<&str> = self.text(name).split(' ').collect();
+        let pos = self
+            .src
+            .coordinates(&words)
+            .filter(|p| p[0].abs() <= 3e7 && p[2].abs() <= 3e7 && p[1].abs() <= 2e7)
+            .ok_or_else(|| {
+                fail(
+                    "argument.pos.outofworld",
+                    "That position is out of this world!",
+                    vec![],
+                )
+            })?;
+        Ok(super::block_index::cell_of(pos))
+    }
+
+    /// Two coordinates, x and z.
+    pub fn flat(&self, name: &str) -> Parsed<[f64; 2]> {
+        let words: Vec<&str> = self.text(name).split(' ').collect();
+        let at = |i: usize, own: f64| {
+            words
+                .get(i)
+                .and_then(|w| super::orders::coordinate(w, own))
+                .ok_or_else(|| fail("argument.pos.missing.double", "Expected a coordinate", vec![]))
+        };
+        Ok([at(0, self.src.pos[0])?, at(1, self.src.pos[2])?])
+    }
+
+    pub fn selector(&self, name: &str) -> Parsed<Selector> {
+        Selector::read(&mut Cursor::new(self.get(name).unwrap_or("@s")))
+    }
+
+    /// Everyone and everything an argument picks; the one who runs the command if it is
+    /// left out. Nobody at all is an error.
+    pub async fn targets(&self, name: &str) -> Parsed<Vec<Found>> {
+        let selector = self.selector(name)?;
+        let found = self.cx.select(self.src, &selector).await?;
+        if found.is_empty() {
+            return Err(match selector.only_players() && !selector.is_oneself() {
+                true => fail(
+                    "argument.entity.notfound.player",
+                    "No player was found",
+                    vec![],
+                ),
+                false => fail(
+                    "argument.entity.notfound.entity",
+                    "No entity was found",
+                    vec![],
+                ),
+            });
+        }
+        Ok(found)
+    }
+
+    /// The same, where only players will do.
+    pub async fn players(&self, name: &str) -> Parsed<Vec<Found>> {
+        let mut found = self.targets(name).await?;
+        found.retain(|f| f.player);
+        if found.is_empty() {
+            return Err(fail(
+                "permissions.requires.player",
+                "A player is required to run this command here",
+                vec![],
+            ));
+        }
+        Ok(found)
+    }
+
+    pub async fn target(&self, name: &str) -> Parsed<Found> {
+        Ok(self.targets(name).await?.swap_remove(0))
+    }
+
+    /// Names on the scoreboard: a selector's, everyone's with `*`, or just the name given.
+    pub async fn holders(&self, name: &str) -> Parsed<Vec<(String, Text)>> {
+        let word = self.get(name).unwrap_or("@s");
+        if word == "*" {
+            let all = self.cx.here(|w| w.board.lock().holders()).await;
+            if all.is_empty() {
+                return Err(fail(
+                    "argument.scoreHolder.empty",
+                    "No relevant score holders could be found",
+                    vec![],
+                ));
+            }
+            return Ok(all.into_iter().map(|h| (h.clone(), h.into())).collect());
+        }
+        if !word.starts_with('@') {
+            // The UUID of an entity, and the name of a player as they write it.
+            let named = Selector::read(&mut Cursor::new(word));
+            let found = match named {
+                Ok(s) => self.cx.select(self.src, &s).await?,
+                Err(_) => Vec::new(),
+            };
+            return Ok(match found.first() {
+                Some(f) => vec![(f.holder(), f.text.clone())],
+                None => vec![(word.to_owned(), word.into())],
+            });
+        }
+        let found = self.targets(name).await?;
+        Ok(found.into_iter().map(|f| (f.holder(), f.text)).collect())
+    }
+
+    /// Tells what came of it.
+    pub async fn say(&self, key: &str, english: &str, with: Vec<Text>) {
+        self.cx.say(self.src, Text::tr(key, english, with)).await;
+    }
+
+    /// Tells it only to whoever asked.
+    pub async fn answer(&self, key: &str, english: &str, with: Vec<Text>) {
+        self.cx
+            .whisper(self.src, Text::tr(key, english, with))
+            .await;
+    }
+
+    /// Tells about one or many: `key.single` with the name, `key.multiple` with how many.
+    pub async fn say_of(&self, key: [&str; 2], english: [&str; 2], who: &[Text], mut with: Vec<Text>, at: usize) {
+        let i = usize::from(who.len() != 1);
+        let whom = match who {
+            [one] => one.clone(),
+            many => many.len().into(),
+        };
+        with.insert(at.min(with.len()), whom);
+        self.say(key[i], english[i], with).await;
+    }
+
+    /// A message argument, with its selectors replaced by whom they pick if the command
+    /// may use any.
+    pub async fn message(&self, name: &str) -> Parsed<Text> {
+        let text = self.text(name);
+        if self.src.level < 2 || !text.contains('@') {
+            return Ok(text.into());
+        }
+        let mut parts: Vec<Text> = Vec::new();
+        let (mut from, mut at) = (0, 0);
+        while let Some(i) = text[at..].find('@') {
+            let start = at + i;
+            let mut c = Cursor { text, at: start };
+            match Selector::read(&mut c) {
+                Ok(s) => {
+                    parts.push(text[from..start].into());
+                    let found = self.cx.select(self.src, &s).await?;
+                    parts.push(Text::list(found.into_iter().map(|f| f.text).collect()));
+                    from = c.at;
+                    at = c.at;
+                }
+                // An @ like any other, unless it was meant to be a selector.
+                Err(e) if text[start + 1..].starts_with(|c: char| "parsen".contains(c)) => {
+                    let after = text[start + 1..].chars().nth(1);
+                    if after == Some('[') {
+                        return Err(e);
+                    }
+                    at = start + 1;
+                }
+                Err(_) => at = start + 1,
+            }
+        }
+        if parts.is_empty() {
+            return Ok(text.into());
+        }
+        parts.push(text[from..].into());
+        Ok(Text::joined(parts))
+    }
+}
+
+/// Fills in what of a text only the server knows: scores, selectors and NBT. `viewer` is
+/// whom `*` in a score means.
+pub(super) async fn fill(
+    cx: &Cx,
+    src: &Source,
+    text: Text,
+    viewer: Option<&str>,
+) -> Parsed<Text> {
+    if !text.needs_filling() {
+        return Ok(text);
+    }
+    let mut left = MAX_FILLED;
+    let tag = fill_tag(cx, src, text.into_tag(), viewer, &mut left).await?;
+    Ok(Text::saved(&tag))
+}
+
+type Filled<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Parsed<Tag>> + Send + 'a>>;
+
+fn fill_tag<'a>(
+    cx: &'a Cx,
+    src: &'a Source,
+    tag: Tag,
+    viewer: Option<&'a str>,
+    left: &'a mut usize,
+) -> Filled<'a> {
+    // Texts are not nested deeper than `Text::from_tag` lets them.
+    Box::pin(async move {
+        if *left == 0 {
+            return Ok(tag);
+        }
+        *left -= 1;
+        let mut c = match tag {
+            Tag::Compound(c) => c,
+            Tag::List(list) => {
+                let mut out = Vec::new();
+                for t in list {
+                    out.push(fill_tag(cx, src, t, viewer, left).await?);
+                }
+                return Ok(Tag::List(out));
+            }
+            other => return Ok(other),
+        };
+        for key in ["extra", "with", "separator"] {
+            if let Some(t) = c.remove(key) {
+                c.insert(key, fill_tag(cx, src, t, viewer, left).await?);
+            }
+        }
+        if let Some(mut hover) = c.remove("hover_event") {
+            if let Tag::Compound(h) = &mut hover {
+                if h.str("action") == Some("show_text") {
+                    if let Some(v) = h.remove("value") {
+                        h.insert("value", fill_tag(cx, src, v, viewer, left).await?);
+                    }
+                }
+            }
+            c.insert("hover_event", hover);
+        }
+        let shown = if let Some(score) = c.compound("score").cloned() {
+            c.remove("score");
+            Some(score_text(cx, src, &score, viewer).await?)
+        } else if let Some(word) = c.str("selector").map(str::to_owned) {
+            c.remove("selector");
+            let selector = Selector::read(&mut Cursor::new(&word))?;
+            let found = cx.select(src, &selector).await?;
+            let names = found.into_iter().map(|f| f.text).collect();
+            Some(joined_with(names, c.remove("separator")))
+        } else if c.str("nbt").is_some() {
+            Some(nbt_text(cx, src, &mut c).await?)
+        } else {
+            None
+        };
+        if let Some(shown) = shown {
+            // It goes first, before what the text has as `extra`, in the text's format.
+            let mut extra = vec![shown.into_tag()];
+            if let Some(Tag::List(more)) = c.remove("extra") {
+                extra.extend(more);
+            }
+            c.insert("text", "");
+            c.insert("extra", extra);
+        }
+        Ok(Tag::Compound(c))
+    })
+}
+
+fn joined_with(parts: Vec<Text>, separator: Option<Tag>) -> Text {
+    let separator = separator
+        .map(|t| Text::saved(&t))
+        .unwrap_or_else(|| Text::from(", ").with("color", "gray"));
+    let mut out = Vec::new();
+    for part in parts {
+        if !out.is_empty() {
+            out.push(separator.clone());
+        }
+        out.push(part);
+    }
+    match out.len() {
+        1 => out.remove(0),
+        _ => Text::joined(out),
+    }
+}
+
+async fn score_text(
+    cx: &Cx,
+    src: &Source,
+    score: &Compound,
+    viewer: Option<&str>,
+) -> Parsed<Text> {
+    let name = score.str("name").unwrap_or_default().to_owned();
+    let objective = score.str("objective").unwrap_or_default().to_owned();
+    let holder = if name == "*" {
+        viewer.map(str::to_owned).or_else(|| src.holder())
+    } else if name.starts_with('@') {
+        let selector = Selector::read(&mut Cursor::new(&name))?;
+        let found = cx.select(src, &selector).await?;
+        if found.len() > 1 {
+            return Err(fail(
+                "argument.entity.toomany",
+                "Only one entity is allowed, but the provided selector allows more than one",
+                vec![],
+            ));
+        }
+        found.first().map(Found::holder)
+    } else {
+        Some(name)
+    };
+    let shown = cx
+        .here(move |w| {
+            let b = w.board.lock();
+            let score = holder.as_deref().and_then(|h| b.score(h, &objective))?;
+            Some(score.value.to_string())
+        })
+        .await;
+    Ok(shown.unwrap_or_default().into())
+}
+
+/// `{"nbt":<path>,"entity"|"block"|"storage":...,"interpret":...,"separator":...}`.
+async fn nbt_text(cx: &Cx, src: &Source, c: &mut Compound) -> Parsed<Text> {
+    let path = match c.remove("nbt") {
+        Some(Tag::String(p)) => Path::parse(&p)?,
+        _ => return Ok(Text::empty()),
+    };
+    let interpret = matches!(c.remove("interpret"), Some(t) if t.as_i64() == Some(1));
+    let plain = matches!(c.remove("plain"), Some(t) if t.as_i64() == Some(1));
+    let mut roots: Vec<Tag> = Vec::new();
+    if let Some(Tag::String(word)) = c.remove("entity") {
+        let selector = Selector::read(&mut Cursor::new(&word))?;
+        for f in cx.select(src, &selector).await? {
+            let nbt = cx.on(&f, |w, id| w.entity_nbt(id)).await.flatten();
+            roots.extend(nbt.map(Tag::Compound));
+        }
+    } else if let Some(Tag::String(at)) = c.remove("block") {
+        let words: Vec<&str> = at.split(' ').collect();
+        if let Some(pos) = src.block(&words) {
+            let nbt = cx.at(src.dimension, move |w| w.block_nbt(pos)).await?;
+            roots.extend(nbt.map(Tag::Compound));
+        }
+    } else if let Some(Tag::String(id)) = c.remove("storage") {
+        let id = super::selectors::full_name(&id);
+        roots.push(cx.here(move |w| w.storage_nbt(&id)).await.into());
+    }
+    let mut parts = Vec::new();
+    for root in &roots {
+        for found in path.find(root) {
+            parts.push(match &found {
+                _ if interpret => Text::saved(&found),
+                Tag::String(s) => s.as_str().into(),
+                other => crate::text::pretty(other, plain),
+            });
+        }
+    }
+    Ok(joined_with(parts, c.remove("separator")))
+}
+
+/// Carries out one command that is not `/execute`, `/function` or `/return`. Returns its
+/// result.
+pub(super) async fn carry_out(a: Args<'_>) -> Parsed<i32> {
+    let first = a.path().split(' ').next().unwrap_or_default();
+    match first {
+        "give" | "clear" | "gamemode" | "gm" | "defaultgamemode" | "effect" | "experience"
+        | "kill" | "teleport" | "msg" | "tellraw" | "title" | "playsound" | "stopsound"
+        | "spawnpoint" | "enchant" | "ride" | "rotate" | "spectate" | "damage" | "attribute"
+        | "swing" | "spreadplayers" | "transfer" => super::command_players::run(a, first).await,
+        "setblock" | "fill" | "clone" | "fillbiome" | "place" | "forceload" | "locate"
+        | "summon" | "particle" | "setworldspawn" | "seed" | "time" | "weather"
+        | "worldborder" => super::command_world::run(a, first).await,
+        "scoreboard" | "trigger" | "team" | "teammsg" | "bossbar" | "tag" => {
+            super::command_board::run(a, first).await
+        }
+        "data" | "item" | "loot" => super::command_data::run(a, first).await,
+        // The commands of the advancements and recipes go here: `/recipe` still has to come.
+        "advancement" => super::command_players::advancement(a).await,
+        _ => super::admin::run(a, first).await,
+    }
+}
 
 impl World {
     /// A command a player typed.
-    pub(super) fn command(&mut self, id: i32, command: &str) {
-        let words = super::selectors::split_words(command);
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    pub(super) fn command(&mut self, id: i32, line: &str) {
         let Some(src) = self.source_of(id) else {
             return;
         };
-        let first = words.first().copied().unwrap_or("");
-        if !self.players[&id].op && !admin::EVERYONE.contains(&first) {
-            self.send(
-                id,
-                system_chat("You do not have permission to use this command (ask an operator)"),
-            );
-            return;
-        }
-        // Selectors tell about players and entities anywhere.
-        let whispers = matches!(first, "msg" | "tell" | "w");
-        if whispers && !self.players[&id].op && words.get(1).is_some_and(|w| w.starts_with('@')) {
-            self.send(id, system_chat("Selector not allowed"));
-            return;
-        }
-        let reply = self.run_line(&src, &words);
-        info!("{} ran /{command}: {reply}", src.name);
-        self.tell(&src.reply, &reply);
+        info!("{} issued server command: /{line}", src.name);
+        self.issue(src, line);
     }
 
-    /// Runs a command for a source in this dimension. Returns what to tell them, if that
-    /// is known by now: other dimensions may have to answer first.
+    /// Reads and starts a command.
+    pub(super) fn issue(&mut self, src: Source, line: &str) -> Cx {
+        // The console may write the slash too.
+        let line = line.trim_start().trim_start_matches('/').to_owned();
+        let parsed = TREE.parse(&line, src.level);
+        self.start(move |cx| async move {
+            match parsed {
+                Ok(command) => match may_use(&src, &command) {
+                    Ok(()) => super::execute::run(&cx, src, Arc::new(command)).await,
+                    Err(e) => cx.complain(&src, &command.line, e).await,
+                },
+                Err(e) => cx.complain(&src, &line, e).await,
+            }
+        })
+    }
+
+    /// Runs a command at once and returns what was said, one message a line.
+    #[cfg(test)]
     pub(super) fn run_line(&mut self, src: &Source, words: &[&str]) -> String {
-        // The console may write the slash, and `/execute ... run` too.
-        let first = words.first().map_or("", |w| w.trim_start_matches('/'));
-        let mut words = words.to_vec();
-        if let Some(w) = words.first_mut() {
-            *w = first;
-        }
-        if let Some(reply) = self.admin_command(&words, src) {
-            return reply;
-        }
-        if let Some(reply) = self.order_command(src, &words) {
-            return reply;
-        }
-        if let Some(reply) = self.extra_command(src, &words) {
-            return reply;
-        }
-        let args = &words[words.len().min(1)..];
-        match first {
-            "time" => self.time_command(args.first().copied(), args.get(1).copied()),
-            // There is one weather, the overworld's.
-            "weather" if self.dimension != Dimension::Overworld => {
-                let mut src = src.clone();
-                src.dimension = Dimension::Overworld;
-                self.relay(src, &words, None)
-            }
-            "worldborder" => self.worldborder_command(src, args),
-            "weather" => match args {
-                [kind, rest @ ..] => {
-                    let ticks = rest
-                        .first()
-                        .and_then(|s| s.parse::<i32>().ok())
-                        .map(|s| s.saturating_mul(20));
-                    if self.set_weather(kind, ticks) {
-                        format!("Set the weather to {kind}")
-                    } else {
-                        "Usage: /weather <clear|rain|thunder> [seconds]".to_owned()
-                    }
-                }
-                [] => "Usage: /weather <clear|rain|thunder> [seconds]".to_owned(),
-            },
-            "summon" => match args {
-                [mob, at @ ..] => {
-                    let pos = match at {
-                        [] => Some(src.pos),
-                        at => src.coordinates(at),
-                    };
-                    match pos {
-                        Some(pos) => self.summon(pos, mob),
-                        None => "Usage: /summon <mob> [x y z]".to_owned(),
-                    }
-                }
-                [] => format!("Usage: /summon <{}>", mobs::summonable().join("|")),
-            },
-            "execute" => self.execute_command(src, args),
-            "help" => HELP.to_owned(),
-            _ => format!("Unknown command: /{}. {HELP}", words.join(" ")),
-        }
+        let cx = self.issue(src.clone(), &words.join(" "));
+        let heard = cx.heard.lock().unwrap().clone();
+        heard
     }
 
-    fn time_command(&mut self, action: Option<&str>, value: Option<&str>) -> String {
-        const USAGE: &str =
-            "Usage: /time <set|add> <ticks|day|noon|night|midnight> or /time query daytime";
-        let named = |v: &str| match v {
-            "day" => Some(1_000),
-            "noon" => Some(6_000),
-            "night" => Some(13_000),
-            "midnight" => Some(18_000),
-            other => other.parse::<i64>().ok(),
-        };
-        if self.dimension == Dimension::Nether {
-            return format!("{} has no clock", self.dimension.name());
-        }
-        match (action, value.and_then(named)) {
-            (Some("set"), Some(time)) => {
-                // Like vanilla, setting the time keeps the day count.
-                let day = self.day_time - self.day_time.rem_euclid(time::DAY_TICKS);
-                self.day_time = day + time.rem_euclid(time::DAY_TICKS);
-            }
-            (Some("add"), Some(ticks)) => self.day_time += ticks,
-            (Some("query"), _) => {
-                let value = match value {
-                    Some("gametime") => self.tick as i64,
-                    Some("day") => self.day_time.div_euclid(time::DAY_TICKS),
-                    _ => self.day_time.rem_euclid(time::DAY_TICKS),
-                };
-                return format!("The time is {value}");
-            }
-            _ => return USAGE.to_owned(),
-        }
-        self.broadcast(self.time_packet(), None);
-        self.share_time();
-        format!(
-            "Set the time to {}",
-            self.day_time.rem_euclid(time::DAY_TICKS)
-        )
-    }
-
-    /// Changes a player's game mode, which every client is told.
-    pub(super) fn set_game_mode(&mut self, id: i32, mode: u8) {
-        let Some(p) = self.players.get_mut(&id) else {
+    /// What may come next in the command a player is typing.
+    pub(super) fn suggest(&mut self, id: i32, request: i32, text: &str) {
+        let Some(src) = self.source_of(id) else {
             return;
         };
-        p.mode = mode;
-        p.fall_distance = 0.0;
-        let uuid = p.profile.uuid;
-        self.send(
-            id,
-            Writer::packet(clientbound::GAME_EVENT)
-                .u8(GAME_EVENT_CHANGE_GAME_MODE)
-                .f32(f32::from(mode)),
-        );
-        self.tab.set_mode(uuid, mode);
-        self.announce(
-            Writer::packet(clientbound::PLAYER_INFO_UPDATE)
-                .u8(PLAYER_INFO_UPDATE_GAME_MODE)
-                .varint(1)
-                .uuid(uuid)
-                .varint(i32::from(mode)),
-        );
-    }
-}
-
-/// One node of a Brigadier command tree.
-enum Node {
-    Root,
-    Literal(&'static str),
-    /// An argument: its name, parser ID and parser properties.
-    Argument(&'static str, i32, Vec<u8>),
-}
-
-struct TreeNode {
-    node: Node,
-    executable: bool,
-    children: Vec<usize>,
-    redirect: Option<usize>,
-}
-
-/// Entity arguments: only one, or only players.
-const SINGLE: u8 = 1;
-const PLAYERS: u8 = 2;
-
-/// Builds a command tree, nodes listed parents first.
-#[derive(Default)]
-struct Tree {
-    nodes: Vec<TreeNode>,
-}
-
-impl Tree {
-    fn add(&mut self, parent: Option<usize>, node: Node, executable: bool) -> usize {
-        let index = self.nodes.len();
-        self.nodes.push(TreeNode {
-            node,
-            executable,
-            children: Vec::new(),
-            redirect: None,
-        });
-        if let Some(parent) = parent {
-            self.nodes[parent].children.push(index);
+        let line = text.strip_prefix('/').unwrap_or(text);
+        let skipped = text.len() - line.len();
+        let (at, mut all) = TREE.complete(line, src.level, &|path, node| self.known(path, node));
+        all.truncate(MAX_SUGGESTIONS);
+        // Clients count in UTF-16 units.
+        let units = |s: &str| s.encode_utf16().count() as i32;
+        let mut packet = Writer::packet(clientbound::COMMAND_SUGGESTIONS)
+            .varint(request)
+            .varint(skipped as i32 + units(&line[..at]))
+            .varint(units(&line[at..]))
+            .varint(all.len() as i32);
+        for text in all {
+            packet = packet.string(&text).bool(false);
         }
-        index
+        self.send(id, packet);
     }
 
-    fn literal(&mut self, parent: usize, name: &'static str, executable: bool) -> usize {
-        self.add(Some(parent), Node::Literal(name), executable)
-    }
-
-    fn argument(
-        &mut self,
-        parent: usize,
-        name: &'static str,
-        parser: i32,
-        props: Vec<u8>,
-    ) -> usize {
-        self.add(Some(parent), Node::Argument(name, parser, props), true)
-    }
-
-    fn packet(&self) -> Writer {
-        const ROOT: u8 = 0;
-        const LITERAL: u8 = 1;
-        const ARGUMENT: u8 = 2;
-        const EXECUTABLE: u8 = 0x04;
-        const REDIRECT: u8 = 0x08;
-        let mut packet = Writer::packet(clientbound::COMMANDS).varint(self.nodes.len() as i32);
-        for n in &self.nodes {
-            let kind = match n.node {
-                Node::Root => ROOT,
-                Node::Literal(_) => LITERAL,
-                Node::Argument(..) => ARGUMENT,
-            };
-            let mut flags = kind;
-            if n.executable {
-                flags |= EXECUTABLE;
+    /// The names an argument may be that only the server knows.
+    fn known(&self, path: &str, node: &Node) -> Vec<String> {
+        let players = || self.tab.present().into_iter().map(|p| p.name).collect::<Vec<_>>();
+        let keys = |b: &mut dyn Iterator<Item = &String>| b.cloned().collect::<Vec<_>>();
+        let first = path.split(' ').next().unwrap_or_default();
+        match (&node.kind, node.name.as_str()) {
+            (Some(Kind::Entity { .. }), _) => players(),
+            (Some(Kind::ScoreHolder { .. }), _) => {
+                let mut all = players();
+                all.extend(self.board.lock().holders());
+                all.push("*".to_owned());
+                all
             }
-            if n.redirect.is_some() {
-                flags |= REDIRECT;
+            (Some(Kind::Word), "name") if first == "tag" => {
+                let mut all = Vec::new();
+                self.each_entity(false, &mut |s| all.extend(self.tags_of(s.id)));
+                all.sort();
+                all.dedup();
+                all
             }
-            packet = packet.u8(flags).varint(n.children.len() as i32);
-            for &child in &n.children {
-                packet = packet.varint(child as i32);
+            (Some(Kind::Phrase), "name" | "existing") if first == "datapack" => {
+                self.functions.pack_names()
             }
-            if let Some(target) = n.redirect {
-                packet = packet.varint(target as i32);
+            (Some(Kind::Greedy), "command") => {
+                TREE.nodes[0]
+                    .children
+                    .iter()
+                    .map(|&c| TREE.nodes[c].name.clone())
+                    .collect()
             }
-            packet = match &n.node {
-                Node::Root => packet,
-                Node::Literal(name) => packet.string(name),
-                Node::Argument(name, parser, props) => {
-                    packet.string(name).varint(*parser).bytes(props)
-                }
-            };
-        }
-        packet.varint(0) // the root is node 0
-    }
-}
-
-/// Properties of a `brigadier:integer` argument with a minimum.
-fn at_least(min: i32) -> Vec<u8> {
-    let mut props = vec![0x01];
-    props.extend_from_slice(&min.to_be_bytes());
-    props
-}
-
-/// The syntax of every command, for the client's tab completion.
-/// The commands a player may use, for their client's tab completion: everything for
-/// operators, only `/help` and `/list` for others.
-pub(super) fn command_tree(op: bool) -> Writer {
-    let integer = command_argument::BRIGADIER_INTEGER;
-    let word = command_argument::BRIGADIER_STRING;
-    let mut t = Tree::default();
-    let root = t.add(None, Node::Root, false);
-    t.literal(root, "help", true);
-    t.literal(root, "list", true);
-    for name in ["msg", "tell", "w"] {
-        let node = t.literal(root, name, false);
-        let target = t.argument(node, "targets", command_argument::ENTITY, vec![PLAYERS]);
-        t.argument(target, "message", command_argument::MESSAGE, Vec::new());
-    }
-    let me = t.literal(root, "me", false);
-    t.argument(me, "action", command_argument::MESSAGE, Vec::new());
-    if !op {
-        return t.packet();
-    }
-    let player = |t: &mut Tree, parent: usize| {
-        t.argument(parent, "targets", command_argument::ENTITY, vec![PLAYERS])
-    };
-    let entities = |t: &mut Tree, parent: usize| {
-        t.argument(parent, "targets", command_argument::ENTITY, vec![0])
-    };
-
-    // Running the server.
-    for name in ["op", "deop", "pardon"] {
-        let node = t.literal(root, name, false);
-        t.argument(node, "player", word, vec![0]); // a single word
-    }
-    for name in ["ban", "kick"] {
-        let node = t.literal(root, name, false);
-        let player = t.argument(node, "player", word, vec![0]);
-        t.argument(player, "reason", word, vec![2]); // the rest of the line
-    }
-    let whitelist = t.literal(root, "whitelist", false);
-    for name in ["on", "off", "list"] {
-        t.literal(whitelist, name, true);
-    }
-    for name in ["add", "remove"] {
-        let node = t.literal(whitelist, name, false);
-        t.argument(node, "player", word, vec![0]);
-    }
-    let say = t.literal(root, "say", false);
-    t.argument(say, "message", word, vec![2]);
-
-    let gamemode = t.literal(root, "gamemode", false);
-    for mode in ["survival", "creative"] {
-        let node = t.literal(gamemode, mode, true);
-        player(&mut t, node);
-    }
-    let gm = t.literal(root, "gm", false);
-    t.nodes[gm].redirect = Some(gamemode);
-
-    let give = t.literal(root, "give", false);
-    let item = t.argument(give, "item", command_argument::ITEM_STACK, Vec::new());
-    t.argument(item, "count", integer, at_least(1));
-    let who = player(&mut t, give);
-    let item = t.argument(who, "item", command_argument::ITEM_STACK, Vec::new());
-    t.argument(item, "count", integer, at_least(1));
-
-    let kill = t.literal(root, "kill", true);
-    entities(&mut t, kill);
-    let clear = t.literal(root, "clear", true);
-    let who = player(&mut t, clear);
-    let item = t.argument(who, "item", command_argument::ITEM_STACK, Vec::new());
-    t.argument(item, "maxCount", integer, at_least(0));
-
-    let pos = |t: &mut Tree, parent: usize, name: &'static str| {
-        t.argument(parent, name, command_argument::BLOCK_POS, Vec::new())
-    };
-    let setblock = t.literal(root, "setblock", false);
-    let at = pos(&mut t, setblock, "pos");
-    let block = t.argument(at, "block", command_argument::BLOCK_STATE, Vec::new());
-    for mode in ["destroy", "keep", "replace"] {
-        t.literal(block, mode, true);
-    }
-    let fill = t.literal(root, "fill", false);
-    let from = pos(&mut t, fill, "from");
-    let to = pos(&mut t, from, "to");
-    let block = t.argument(to, "block", command_argument::BLOCK_STATE, Vec::new());
-    for mode in ["replace", "destroy", "keep", "hollow", "outline"] {
-        t.literal(block, mode, true);
-    }
-    let clone = t.literal(root, "clone", false);
-    let from = pos(&mut t, clone, "begin");
-    let to = pos(&mut t, from, "end");
-    let dest = pos(&mut t, to, "destination");
-    for mask in ["replace", "masked"] {
-        let node = t.literal(dest, mask, true);
-        for mode in ["normal", "force", "move"] {
-            t.literal(node, mode, true);
+            (Some(Kind::Other(parser)), name) => match parser.as_str() {
+                "objective" => keys(&mut self.board.lock().objectives.keys()),
+                "team" => keys(&mut self.board.lock().teams.keys()),
+                "function" => self.functions.names(true),
+                "game_profile" => match first {
+                    "pardon" => crate::access::names(crate::access::List::Bans),
+                    "deop" => crate::access::names(crate::access::List::Ops),
+                    _ => players(),
+                },
+                "resource_location" => match (first, name) {
+                    ("bossbar", _) => keys(&mut self.board.lock().bars.all.keys()),
+                    ("stopwatch", _) => self.functions.stopwatch_names(),
+                    ("schedule", _) => self.functions.names(false),
+                    ("time", _) => super::time::MARKERS
+                        .iter()
+                        .map(|m| format!("minecraft:{}", m.0))
+                        .collect(),
+                    (_, "sound") => levitas_registry::SOUND_EVENTS
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .collect(),
+                    (_, "storage" | "source" | "sourceStorage" | "target" | "targetStorage") => {
+                        keys(&mut self.board.lock().storage.keys())
+                    }
+                    ("execute", _) => keys(&mut self.board.lock().bars.all.keys()),
+                    _ => Vec::new(),
+                },
+                "loot_table" => self.loot.names(),
+                "loot_predicate" => self.functions.predicate_names(),
+                "swizzle" => ["x", "xy", "xyz", "xz", "y", "yz", "z"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
         }
     }
-    let enchant = t.literal(root, "enchant", false);
-    let who = player(&mut t, enchant);
-    let mut registry = vec![b"minecraft:enchantment".len() as u8];
-    registry.extend_from_slice(b"minecraft:enchantment");
-    let which = t.argument(who, "enchantment", command_argument::RESOURCE, registry);
-    t.argument(which, "level", integer, at_least(1));
-    let spawnpoint = t.literal(root, "spawnpoint", true);
-    let who = player(&mut t, spawnpoint);
-    pos(&mut t, who, "pos");
-    let playsound = t.literal(root, "playsound", false);
-    let sound = t.argument(playsound, "sound", word, vec![0]);
-    let source = t.argument(sound, "source", word, vec![0]);
-    let who = player(&mut t, source);
-    let at = pos(&mut t, who, "pos");
-    let volume = t.argument(at, "volume", command_argument::BRIGADIER_FLOAT, vec![0]);
-    t.argument(volume, "pitch", command_argument::BRIGADIER_FLOAT, vec![0]);
-    let tellraw = t.literal(root, "tellraw", false);
-    let who = player(&mut t, tellraw);
-    t.argument(who, "message", command_argument::MESSAGE, Vec::new());
-    let title = t.literal(root, "title", false);
-    let who = player(&mut t, title);
-    for name in ["title", "subtitle", "actionbar"] {
-        let kind = t.literal(who, name, false);
-        t.argument(kind, "title", command_argument::MESSAGE, Vec::new());
-    }
-    t.literal(who, "clear", true);
-    t.literal(who, "reset", true);
-    let times = t.literal(who, "times", false);
-    let fade_in = t.argument(times, "fadeIn", integer, at_least(0));
-    let stay = t.argument(fade_in, "stay", integer, at_least(0));
-    t.argument(stay, "fadeOut", integer, at_least(0));
-    let spawn = t.literal(root, "setworldspawn", true);
-    pos(&mut t, spawn, "pos");
-    t.literal(root, "seed", true);
-    t.literal(root, "save-all", true);
-    let summon = t.literal(root, "summon", false);
-    for mob in mobs::summonable() {
-        t.literal(summon, mob, true);
-    }
-    let time = t.literal(root, "time", false);
-    let set = t.literal(time, "set", false);
-    for name in ["day", "noon", "night", "midnight"] {
-        t.literal(set, name, true);
-    }
-    t.argument(set, "time", integer, at_least(0));
-    let add = t.literal(time, "add", false);
-    t.argument(add, "time", integer, at_least(0));
-    let query = t.literal(time, "query", false);
-    for name in ["daytime", "gametime", "day"] {
-        t.literal(query, name, true);
-    }
+}
 
-    for name in ["xp", "experience"] {
-        let xp = t.literal(root, name, false);
-        let add = t.literal(xp, "add", false);
-        let amount = t.argument(add, "amount", integer, at_least(0));
-        for unit in ["points", "levels"] {
-            t.literal(amount, unit, true);
-        }
-        for what in ["add", "set"] {
-            let node = if what == "add" {
-                add
-            } else {
-                t.literal(xp, what, false)
-            };
-            let who = player(&mut t, node);
-            let amount = t.argument(who, "amount", integer, at_least(0));
-            for unit in ["points", "levels"] {
-                t.literal(amount, unit, true);
+/// Checks what the grammar does not know: selectors are for operators, as they tell about
+/// players and entities anywhere.
+fn may_use(src: &Source, command: &Command) -> Parsed<()> {
+    if src.level >= 2 {
+        return Ok(());
+    }
+    for part in &command.parts {
+        for (name, text) in &part.args {
+            // The text of a message is not looked into.
+            if name == "targets" && text.starts_with('@') {
+                return Err(fail(
+                    "argument.entity.selector.not_allowed",
+                    "Selector not allowed",
+                    vec![],
+                ));
             }
         }
-        let query = t.literal(xp, "query", true);
-        let who = t.argument(
-            query,
-            "target",
-            command_argument::ENTITY,
-            vec![SINGLE | PLAYERS],
-        );
-        for unit in ["points", "levels"] {
-            t.literal(who, unit, true);
-        }
     }
-
-    let effect = t.literal(root, "effect", false);
-    let give = t.literal(effect, "give", false);
-    let mut registry = Vec::new();
-    let name = b"minecraft:mob_effect";
-    registry.push(name.len() as u8);
-    registry.extend_from_slice(name);
-    let which = t.argument(give, "effect", command_argument::RESOURCE, registry.clone());
-    let seconds = t.argument(which, "seconds", integer, at_least(1));
-    t.literal(which, "infinite", true);
-    t.argument(seconds, "amplifier", integer, at_least(0));
-    let who = player(&mut t, give);
-    let which = t.argument(who, "effect", command_argument::RESOURCE, registry.clone());
-    let seconds = t.argument(which, "seconds", integer, at_least(1));
-    let infinite = t.literal(which, "infinite", true);
-    t.argument(infinite, "amplifier", integer, at_least(0));
-    t.argument(seconds, "amplifier", integer, at_least(0));
-    let clear = t.literal(effect, "clear", true);
-    t.argument(
-        clear,
-        "effect",
-        command_argument::RESOURCE,
-        registry.clone(),
-    );
-    let who = player(&mut t, clear);
-    t.argument(who, "effect", command_argument::RESOURCE, registry);
-
-    for name in ["tp", "teleport"] {
-        let tp = t.literal(root, name, false);
-        t.argument(tp, "location", command_argument::VEC3, Vec::new());
-        t.argument(tp, "destination", command_argument::ENTITY, vec![SINGLE]);
-        let who = entities(&mut t, tp);
-        t.argument(who, "destination", command_argument::ENTITY, vec![SINGLE]);
-        let at = t.argument(who, "location", command_argument::VEC3, Vec::new());
-        t.argument(at, "rotation", command_argument::ROTATION, Vec::new());
-        let facing = t.literal(at, "facing", false);
-        t.argument(facing, "facingLocation", command_argument::VEC3, Vec::new());
-        let entity = t.literal(facing, "entity", false);
-        t.argument(
-            entity,
-            "facingEntity",
-            command_argument::ENTITY,
-            vec![SINGLE],
-        );
-    }
-    let advancement = t.literal(root, "advancement", false);
-    for what in ["grant", "revoke"] {
-        let node = t.literal(advancement, what, false);
-        let who = player(&mut t, node);
-        t.literal(who, "everything", true);
-        let only = t.literal(who, "only", false);
-        let name = command_argument::RESOURCE_LOCATION;
-        t.argument(only, "advancement", name, Vec::new());
-    }
-    execute_tree(&mut t, root);
-
-    let gamerule = t.literal(root, "gamerule", false);
-    for rule in crate::rules::names() {
-        let node = t.literal(gamerule, rule, true);
-        t.argument(node, "value", word, vec![0]);
-    }
-    let difficulty = t.literal(root, "difficulty", true);
-    for d in crate::rules::Difficulty::ALL {
-        t.literal(difficulty, d.name(), true);
-    }
-
-    let weather = t.literal(root, "weather", false);
-    for kind in ["clear", "rain", "thunder"] {
-        let node = t.literal(weather, kind, true);
-        t.argument(node, "duration", integer, at_least(0));
-    }
-    border_tree(&mut t, root);
-    t.packet()
+    Ok(())
 }
 
-fn border_tree(t: &mut Tree, root: usize) {
-    const DOUBLE: i32 = command_argument::BRIGADIER_DOUBLE;
-    const TIME: i32 = command_argument::TIME;
-    let no_time = || 0i32.to_be_bytes().to_vec();
-    let border = t.literal(root, "worldborder", false);
-    t.literal(border, "get", true);
-    for what in ["add", "set"] {
-        let node = t.literal(border, what, false);
-        let distance = t.argument(node, "distance", DOUBLE, vec![0]);
-        t.argument(distance, "time", TIME, no_time());
-    }
-    let center = t.literal(border, "center", false);
-    t.argument(center, "pos", command_argument::VEC2, Vec::new());
-    let damage = t.literal(border, "damage", false);
-    for what in ["amount", "buffer"] {
-        let node = t.literal(damage, what, false);
-        t.argument(node, "value", DOUBLE, vec![0]);
-    }
-    let warning = t.literal(border, "warning", false);
-    let distance = t.literal(warning, "distance", false);
-    let integer = command_argument::BRIGADIER_INTEGER;
-    t.argument(distance, "distance", integer, at_least(0));
-    let time = t.literal(warning, "time", false);
-    t.argument(time, "time", TIME, no_time());
-}
-
-/// The syntax of `/execute`: every part leads back to its start, until `run` leads to
-/// any command.
-fn execute_tree(t: &mut Tree, root: usize) {
-    let execute = t.literal(root, "execute", false);
-    let run = t.literal(execute, "run", false);
-    t.nodes[run].redirect = Some(root);
-    // Adds an argument with which the command goes on.
-    let last = |t: &mut Tree, parent: usize, name: &'static str, parser: i32, props: Vec<u8>| {
-        let node = t.argument(parent, name, parser, props);
-        t.nodes[node].executable = false;
-        t.nodes[node].redirect = Some(execute);
-        node
-    };
-    let within = t.literal(execute, "in", false);
-    last(
-        t,
-        within,
-        "dimension",
-        command_argument::DIMENSION,
-        Vec::new(),
-    );
-    for name in ["as", "at"] {
-        let node = t.literal(execute, name, false);
-        last(t, node, "targets", command_argument::ENTITY, vec![0]);
-    }
-    let positioned = t.literal(execute, "positioned", false);
-    last(t, positioned, "pos", command_argument::VEC3, Vec::new());
-    let rotated = t.literal(execute, "rotated", false);
-    last(t, rotated, "rot", command_argument::ROTATION, Vec::new());
-    for node in [positioned, rotated] {
-        let of = t.literal(node, "as", false);
-        last(t, of, "targets", command_argument::ENTITY, vec![0]);
-    }
-    let facing = t.literal(execute, "facing", false);
-    last(t, facing, "pos", command_argument::VEC3, Vec::new());
-    let entity = t.literal(facing, "entity", false);
-    let who = t.argument(entity, "targets", command_argument::ENTITY, vec![0]);
-    for anchor in ["eyes", "feet"] {
-        let node = t.literal(who, anchor, false);
-        t.nodes[node].redirect = Some(execute);
-    }
-    let align = t.literal(execute, "align", false);
-    last(t, align, "axes", command_argument::SWIZZLE, Vec::new());
-    for name in ["if", "unless"] {
-        let test = t.literal(execute, name, false);
-        let entity = t.literal(test, "entity", false);
-        last(t, entity, "entities", command_argument::ENTITY, vec![0]);
-        let dimension = t.literal(test, "dimension", false);
-        last(
-            t,
-            dimension,
-            "dimension",
-            command_argument::DIMENSION,
-            Vec::new(),
-        );
-        let loaded = t.literal(test, "loaded", false);
-        last(t, loaded, "pos", command_argument::BLOCK_POS, Vec::new());
-        let block = t.literal(test, "block", false);
-        let at = t.argument(block, "pos", command_argument::BLOCK_POS, Vec::new());
-        last(
-            t,
-            at,
-            "block",
-            command_argument::BLOCK_PREDICATE,
-            Vec::new(),
-        );
-    }
+/// Whether a message came from this player.
+pub(super) fn is_from(src: &Source, who: &Found) -> bool {
+    matches!(&src.reply, ReplyTo::Player { id, .. } if *id == who.id)
+        && src.who.is_some_and(|(id, _)| id == who.id)
 }

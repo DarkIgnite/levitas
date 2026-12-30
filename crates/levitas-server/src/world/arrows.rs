@@ -79,6 +79,18 @@ pub struct Arrow {
     pub(super) dealt: bool,
 }
 
+impl Arrow {
+    pub(super) fn type_name(&self) -> &'static str {
+        if self.trident.is_some() {
+            "minecraft:trident"
+        } else if self.spectral {
+            "minecraft:spectral_arrow"
+        } else {
+            "minecraft:arrow"
+        }
+    }
+}
+
 /// Who an arrow hits.
 pub(super) enum Hit {
     Block,
