@@ -125,12 +125,14 @@ pub(super) fn play(w: &mut World, id: i32, mob: &mut Mob, scan: bool) {
     let play = super::piglins::play(mob);
     play.rest = play.rest.saturating_sub(1);
     let rested = play.rest == 0;
+    let own = mob.pos;
+    let play = super::piglins::play(mob);
     if scan {
         let (mut free, mut nearest) = (None, None);
         let closer = |best: Option<(i32, f64)>, d: f64| best.is_none_or(|(_, b)| d < b);
         for (&hid, h) in w.mobs.iter().filter(|(_, m)| bears_piglins(m)) {
-            let d = horizontal_distance(h.pos, mob.pos);
-            if d > SIGHT || (h.pos[1] - mob.pos[1]).abs() > SIGHT / 2.0 {
+            let d = horizontal_distance(h.pos, own);
+            if d > SIGHT || (h.pos[1] - own[1]).abs() > SIGHT / 2.0 {
                 continue;
             }
             if closer(nearest, d) {
@@ -268,7 +270,10 @@ mod tests {
         // It is carried about, on the hoglin's back.
         run(&mut w, 20, |_| false);
         let (h, p) = (w.mobs[&hoglin].pos, w.mobs[&piglin].pos);
-        assert!(horizontal_distance(h, p) < 1.0 && p[1] > h[1], "{h:?} {p:?}");
+        assert!(
+            horizontal_distance(h, p) < 1.0 && p[1] > h[1],
+            "{h:?} {p:?}"
+        );
         assert!(run(&mut w, (RIDE.0 + RIDE.1) as usize + 5, |w| {
             w.mobs[&piglin].vehicle.is_none()
         }));
@@ -294,9 +299,10 @@ mod tests {
                 .filter(|(&id, m)| jockeys::root(w, id, m.vehicle) == hoglin)
                 .count();
             assert!(riding <= STACK);
-            assert!(w.mobs.values().all(|m| {
-                m.jockey.as_ref().is_none_or(|j| j.passengers.len() <= 1)
-            }));
+            assert!(w
+                .mobs
+                .values()
+                .all(|m| { m.jockey.as_ref().is_none_or(|j| j.passengers.len() <= 1) }));
             most = most.max(riding);
             most == STACK
         });

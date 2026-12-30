@@ -502,6 +502,7 @@ fn keep_seats(w: &mut World, id: i32, mob: &mut Mob) {
             }
         }
     }
+    j.gallop = false;
     if j.passengers.is_empty() {
         return;
     }
@@ -536,11 +537,15 @@ fn keep_seats(w: &mut World, id: i32, mob: &mut Mob) {
         });
     // A rider with a spear also says when to turn away, and when to gallop (`spears.rs`).
     let goal = goal.map(|g| super::spears::steers(rider).unwrap_or(g));
-    j.gallop = goal.is_some() && super::spears::charging(rider);
+    let gallop = goal.is_some() && super::spears::charging(rider);
+    let yaw = rider.yaw;
+    if let Some(j) = mob.jockey.as_mut() {
+        j.gallop = gallop;
+    }
     let Some(goal) = goal else {
         return;
     };
-    mob.yaw = rider.yaw;
+    mob.yaw = yaw;
     if mob.kind.family() == MobKind::Spider {
         mob.target = Some(([goal[0], goal[2]], 20));
     } else {

@@ -2272,7 +2272,10 @@ impl World {
                 mob.unseen.saturating_add(1)
             };
             if self.despawns(&mob)
-                || (peaceful && (mob.kind.is_monster() || super::camels::wild_husk(&mob)))
+                || (peaceful
+                    && (mob.kind.is_monster()
+                        // Zombie horses do without a rider in peace.
+                        || (mob.kind != MobKind::ZombieHorse && super::camels::wild_husk(&mob))))
             {
                 self.stop_breaking(id, &mut mob);
                 self.send_to_viewers(&mob, items::remove_entity(id));

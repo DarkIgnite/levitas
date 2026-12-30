@@ -99,7 +99,7 @@ mod tests {
         assert!(!place(&w, pos));
         let mut horse = Mob::new(MobKind::ZombieHorse, [0.5, -60.0, 0.5], &mut w.rng);
         assert!(w.despawns(&horse), "no player anywhere near");
-        horse.horse.as_mut().unwrap().tamed = true;
+        horse.owner = Some(7);
         assert!(!w.despawns(&horse), "a tame one stays");
     }
 }

@@ -35,6 +35,10 @@ impl PrimedTnt {
     pub fn pos(&self) -> [f64; 3] {
         self.pos
     }
+
+    pub fn velocity(&self) -> [f64; 3] {
+        self.vel
+    }
 }
 
 /// The packets that show a primed TNT to a player.

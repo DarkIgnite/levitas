@@ -130,7 +130,7 @@ pub(super) fn wild_husk(mob: &Mob) -> bool {
         && !mob.persistent
         && mob.name.is_none()
         && mob.leash.is_none()
-        && mob.horse.as_ref().is_none_or(|h| !h.tamed)
+        && mob.owner.is_none()
 }
 
 /// The mounts that spawn as monsters, under a rider.
