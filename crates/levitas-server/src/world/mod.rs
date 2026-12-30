@@ -53,6 +53,8 @@ mod effects;
 mod enchanting_table;
 mod end_fight;
 mod end_portal;
+#[cfg(test)]
+mod end_tests;
 mod equipment;
 mod experience;
 mod explosion;

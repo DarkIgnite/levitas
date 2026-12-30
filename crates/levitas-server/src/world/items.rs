@@ -86,7 +86,10 @@ impl ItemEntity {
             .with("Pos", doubles(self.pos))
             .with("Motion", doubles(self.vel))
             .with("OnGround", self.on_ground)
-            .with("Age", self.age.clamp(i16::MIN.into(), i16::MAX.into()) as i16)
+            .with(
+                "Age",
+                self.age.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
+            )
             .with("PickupDelay", self.pickup_delay.min(i16::MAX as u32) as i16)
             .with("Item", self.stack.to_nbt())
     }

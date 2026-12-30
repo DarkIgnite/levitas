@@ -234,7 +234,9 @@ fn xyz(pos: BlockPos) -> Compound {
 }
 
 fn state_named(name: &str) -> u16 {
-    BlockInfo::by_name(name).expect("a known block").default_state
+    BlockInfo::by_name(name)
+        .expect("a known block")
+        .default_state
 }
 
 impl World {
@@ -375,9 +377,8 @@ impl World {
             return BlockPos::new(0, y, 0);
         }
         // An unopened one: its pillar is four high.
-        let bedrock = |w: &World, y: i32| {
-            w.loaded_block(BlockPos::new(0, y, 0)) == Some(block::BEDROCK)
-        };
+        let bedrock =
+            |w: &World, y: i32| w.loaded_block(BlockPos::new(0, y, 0)) == Some(block::BEDROCK);
         if let Some(top) = (MIN_Y..=MAX_Y).rev().find(|&y| bedrock(self, y)) {
             if (1..4).all(|i| bedrock(self, top - i)) {
                 return BlockPos::new(0, top - 3, 0);
@@ -779,8 +780,7 @@ impl World {
         let Some(f) = self.fight.as_mut() else {
             return;
         };
-        let (Some(podium), Some(spikes), Some(mut s)) =
-            (f.podium, f.spikes, f.summoning.take())
+        let (Some(podium), Some(spikes), Some(mut s)) = (f.podium, f.spikes, f.summoning.take())
         else {
             return;
         };

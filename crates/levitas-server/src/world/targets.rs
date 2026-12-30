@@ -51,7 +51,11 @@ fn inside(state: u16, pos: BlockPos, at: [f64; 3]) -> bool {
 impl World {
     /// The block a projectile that stopped at `at`, flying along `vel`, ran into, and
     /// where it met it.
-    pub(super) fn block_struck(&self, at: [f64; 3], vel: [f64; 3]) -> Option<(BlockPos, u16, [f64; 3])> {
+    pub(super) fn block_struck(
+        &self,
+        at: [f64; 3],
+        vel: [f64; 3],
+    ) -> Option<(BlockPos, u16, [f64; 3])> {
         let length = vel.iter().map(|v| v * v).sum::<f64>().sqrt();
         let along = if length > 1e-6 {
             vel.map(|v| v / length * LOOK_STEP)

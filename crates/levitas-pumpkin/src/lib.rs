@@ -197,7 +197,11 @@ impl PumpkinTerrain {
                     Some(PumpkinChunk::Proto(mut proto)) => out.push(Generated {
                         pos: (x, z),
                         chunk: self.translate(&proto),
-                        block_entities: proto.pending_block_entities.iter().map(compound).collect(),
+                        block_entities: proto
+                            .pending_block_entities
+                            .iter()
+                            .map(block_entity)
+                            .collect(),
                         entities: proto
                             .take_pending_structure_entities()
                             .iter()
@@ -483,6 +487,16 @@ impl WorldPortalExt for Portals {
         _chunk_z: i32,
     ) {
     }
+}
+
+/// A block entity of Pumpkin's. Banners in its structures (End cities) go by the name of
+/// their block.
+fn block_entity(c: &pumpkin_nbt::compound::NbtCompound) -> Compound {
+    let mut nbt = compound(c);
+    if nbt.str("id").is_some_and(|id| id.ends_with("_banner")) {
+        nbt.insert("id", "minecraft:banner");
+    }
+    nbt
 }
 
 /// A Pumpkin NBT compound in Levitas's form.

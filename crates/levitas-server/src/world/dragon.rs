@@ -1017,13 +1017,7 @@ impl World {
     }
 
     /// A firework rocket shot by a player bursts near the dragon, also a sitting one.
-    pub(super) fn dragon_in_burst(
-        &mut self,
-        at: [f64; 3],
-        range: f64,
-        full: f64,
-        by: Option<i32>,
-    ) {
+    pub(super) fn dragon_in_burst(&mut self, at: [f64; 3], range: f64, full: f64, by: Option<i32>) {
         let Some(by) = by.filter(|by| self.players.contains_key(by)) else {
             return;
         };

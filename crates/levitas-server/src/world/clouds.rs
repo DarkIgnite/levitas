@@ -429,7 +429,11 @@ mod tests {
         tail = tail.bytes(&((0xFFi32 << 24) | (cloud.color & 0xFF_FFFF)).to_be_bytes());
         let tail = tail.u8(0xFF).into_frame();
         assert!(d_pkt.ends_with(&tail[2..]), "entity effect colour");
-        let breath = data_packet(42, &AreaEffectCloud::new_dragon_breath([0.0; 3], 3.0, (3.0, 0.0), 60, 0)).into_frame();
+        let breath = data_packet(
+            42,
+            &AreaEffectCloud::new_dragon_breath([0.0; 3], 3.0, (3.0, 0.0), 60, 0),
+        )
+        .into_frame();
         let tail = Writer::packet(0)
             .varint(particle::DRAGON_BREATH)
             .f32(1.0)

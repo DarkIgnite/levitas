@@ -1458,10 +1458,16 @@ mod tests {
         w.mobs.insert(id, mob);
         tick_world(&mut w);
         assert!(!shown(&w));
-        assert!(w
+        let star = w
             .items
             .values()
-            .any(|i| ItemInfo::get(i.stack().item).unwrap().name == "minecraft:nether_star"));
+            .find(|i| ItemInfo::get(i.stack().item).unwrap().name == "minecraft:nether_star")
+            .expect("a star");
+        assert_eq!(
+            star.to_nbt().int("Age"),
+            Some(-6000),
+            "it lasts ten minutes"
+        );
     }
 
     #[test]

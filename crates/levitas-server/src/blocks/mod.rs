@@ -4,10 +4,10 @@
 //!
 //! Functions read neighbours through a `get` closure so they can be tested without a world.
 
+pub mod chorus;
 pub mod fire;
 pub mod fluid;
 pub mod piston;
-pub mod chorus;
 pub mod place;
 pub mod plants;
 pub mod portal;

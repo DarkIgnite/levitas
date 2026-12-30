@@ -24,7 +24,7 @@ const SERIALIZER_INT: i32 = 1;
 pub struct XpOrb {
     pos: [f64; 3],
     vel: [f64; 3],
-    value: i32,
+    pub(super) value: i32,
     age: u32,
     sent_pos: [f64; 3],
 }

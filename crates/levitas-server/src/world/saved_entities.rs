@@ -109,7 +109,8 @@ impl World {
             .collect();
         let knots = self.unload_knots(cx, cz);
         let crystals = self.unload_crystals((cx, cz));
-        let any = knots || crystals || !(arrows.is_empty() && orbs.is_empty() && falling.is_empty());
+        let any =
+            knots || crystals || !(arrows.is_empty() && orbs.is_empty() && falling.is_empty());
         for id in arrows {
             self.arrows.remove(&id);
             self.broadcast(items::remove_entity(id), None);

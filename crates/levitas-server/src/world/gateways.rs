@@ -27,7 +27,11 @@ const SPAWN_BEAM: i64 = 200;
 const TELEPORT_BEAM: u32 = 40;
 const BEAM_EVERY: i64 = 2400;
 /// Where gateways of the terrain lead: the arrival platform.
-const PLATFORM_EXIT: BlockPos = BlockPos { x: 100, y: 50, z: 0 };
+const PLATFORM_EXIT: BlockPos = BlockPos {
+    x: 100,
+    y: 50,
+    z: 0,
+};
 /// Gateways without data nearer than this to the middle are those of the dragon.
 const INNER: i32 = 200;
 
@@ -333,10 +337,7 @@ impl World {
                 && at[1] < min[1] + 1.0
         };
         let player = self.players.iter().find(|(_, p)| {
-            p.alive
-                && p.mode != SPECTATOR
-                && p.portal_cooldown == 0
-                && inside(p.pos, 0.6, 1.8)
+            p.alive && p.mode != SPECTATOR && p.portal_cooldown == 0 && inside(p.pos, 0.6, 1.8)
         });
         if let Some((&id, _)) = player {
             return Some(Traveller::Player(id));
@@ -426,7 +427,9 @@ impl World {
     /// Takes a trip as far as the chunks in memory allow. Returns whether it is over.
     fn go_on(&mut self, trip: &mut Trip) -> bool {
         // Where the line through the gateway is `out` blocks from the middle.
-        let far = f64::from(trip.from.x).hypot(f64::from(trip.from.z)).max(1.0);
+        let far = f64::from(trip.from.x)
+            .hypot(f64::from(trip.from.z))
+            .max(1.0);
         let along = |out: i32| {
             BlockPos::new(
                 (f64::from(trip.from.x) / far * f64::from(out)).floor() as i32,

@@ -64,9 +64,7 @@ impl World {
                 let dir = Dir::HORIZONTAL[self.rng.below(4) as usize];
                 let to = offset(pos, dir);
                 let open = self.loaded_block(to).is_some_and(is_air)
-                    && self
-                        .loaded_block(offset(to, Dir::Down))
-                        .is_some_and(is_air)
+                    && self.loaded_block(offset(to, Dir::Down)).is_some_and(is_air)
                     && Dir::HORIZONTAL
                         .into_iter()
                         .filter(|&d| d != dir.opposite())
@@ -89,13 +87,10 @@ impl World {
     /// Whether `pos` is air with air on every side but `but` and below.
     fn open_around(&self, pos: BlockPos, but: Option<Dir>) -> bool {
         self.loaded_block(pos).is_some_and(is_air)
-            && Dir::ALL
-                .into_iter()
-                .filter(|&d| Some(d) != but)
-                .all(|d| {
-                    let at = offset(pos, d);
-                    at.y > MAX_Y || self.loaded_block(at).is_some_and(is_air)
-                })
+            && Dir::ALL.into_iter().filter(|&d| Some(d) != but).all(|d| {
+                let at = offset(pos, d);
+                at.y > MAX_Y || self.loaded_block(at).is_some_and(is_air)
+            })
     }
 
     /// The flower at `pos` turns into a piece of the plant.
