@@ -969,6 +969,7 @@ impl World {
         for &id in &ids {
             self.close_container(id);
             self.take_mount_along(id);
+            self.take_pearls_along(id);
         }
         self.broadcast(message, None);
         self.save_all();

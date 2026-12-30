@@ -110,6 +110,8 @@ pub(super) struct Crossings {
     /// Players whose earlier login has to end first, and since when.
     logins: Vec<(u64, Login)>,
     stop: Option<Stop>,
+    /// Set while TNT explodes that came through a Nether portal: it leaves them alone.
+    pub(super) spares_portals: bool,
 }
 
 /// A player who logs in.
@@ -704,6 +706,9 @@ impl World {
             }
         }
         self.crossing.rest(id, t.cooldown);
+        if let Some(tnt) = self.tnt.get_mut(&id) {
+            tnt.spares_portals |= matches!(t.way, Way::Portal { .. });
+        }
         for mut rider in t.riders {
             let player = rider.id;
             if turn {

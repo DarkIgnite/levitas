@@ -193,6 +193,17 @@ async fn selectors_pick_entities_by_their_arguments() {
     assert!(said.contains("Killed 2 entities"), "{said}");
     assert_eq!(alive(s.realm.at(Dimension::Overworld)), 2);
     assert_eq!(alive(s.realm.at(NETHER)), 4);
+    // Mobs go by the name on their tag, or else by what they are.
+    let w = s.realm.at(NETHER);
+    let mut bob = Mob::new(MobKind::Cow, [2.5, 80.0, 9.5], &mut w.rng);
+    bob.name = crate::names::intern("Bob");
+    w.mobs.insert(next_entity_id(), bob);
+    let said = s.run("kill @e[name=Bob]").await;
+    assert!(said.contains("Killed Bob"), "{said}");
+    assert!(s
+        .run("execute as @e[name=Pig,limit=1] run say hi")
+        .await
+        .contains("[Pig] hi"));
     let said = s.run("kill @e[type=#undead]").await;
     assert!(said.contains("Killed 3 entities"), "{said}");
     assert_eq!(alive(s.realm.at(NETHER)), 3);

@@ -226,7 +226,9 @@ impl World {
         // portals, which only tools cannot break.
         destroyed.retain(|&pos| {
             let state = self.block(pos);
-            BlockInfo::of(state).hardness >= 0.0 || blocks::name(state) == "minecraft:nether_portal"
+            BlockInfo::of(state).hardness >= 0.0
+                || (blocks::name(state) == "minecraft:nether_portal"
+                    && !self.crossing.spares_portals)
         });
         destroyed
     }

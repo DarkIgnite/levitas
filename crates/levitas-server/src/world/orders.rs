@@ -600,7 +600,7 @@ impl World {
             let name = match self.players.get(&id) {
                 Some(p) => p.profile.name.clone(),
                 None => match self.mobs.get(&id) {
-                    Some(m) => m.kind.display().to_owned(),
+                    Some(m) => m.called().to_owned(),
                     None => "entity".to_owned(),
                 },
             };
@@ -1298,7 +1298,7 @@ impl World {
                 for &id in &chosen.here {
                     let name = match (self.players.get(&id), self.mobs.get(&id)) {
                         (Some(p), _) => p.profile.name.clone(),
-                        (_, Some(m)) => m.kind.display().to_owned(),
+                        (_, Some(m)) => m.called().to_owned(),
                         _ => "Entity".to_owned(),
                     };
                     let mut s = src.clone();

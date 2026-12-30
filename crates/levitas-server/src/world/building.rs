@@ -318,6 +318,7 @@ impl World {
         if !self.chunks.contains_key(&pos.chunk()) {
             return;
         }
+        self.sponge_reacts(pos, state);
         let can_fall = if blocks::is_gravity_block(state) {
             pos.y > MIN_Y && blocks::can_fall_through(self.block(offset(pos, Dir::Down)))
         } else if blocks::is_stalactite(state) {

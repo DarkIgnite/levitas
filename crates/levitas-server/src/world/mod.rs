@@ -118,6 +118,7 @@ mod respawning;
 mod riding_input;
 mod rockets;
 mod saved_entities;
+mod saved_flights;
 mod selectors;
 #[cfg(test)]
 mod sensing_tests;
@@ -130,6 +131,7 @@ mod sniffers;
 mod spawners;
 mod spears;
 mod spiders;
+mod sponges;
 mod stats;
 mod storage;
 mod stores;
@@ -1509,12 +1511,14 @@ impl World {
             )),
         );
         self.mount_comes_along(id);
+        self.pearls_come_along(id);
         self.announce_except(system_chat(&format!("{name} joined the game")), id);
         info!(name, "joined the world ({} online)", self.players.len());
     }
 
     fn leave(&mut self, id: i32) {
         self.take_mount_along(id);
+        self.take_pearls_along(id);
         self.get_off(id);
         self.wake_up(id);
         self.close_container(id);

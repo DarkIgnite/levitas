@@ -14,8 +14,9 @@ const SLEEP_FROM: i64 = 12_542;
 const SLEEP_UNTIL: i64 = 23_459;
 /// Ticks every player must have slept before the night is skipped.
 const SLEEP_TICKS: u32 = 100;
-/// How often the time is sent to players (the client advances it in between).
+/// How often the other dimensions are told the time (they count along in between).
 const TIME_SHARE_TICKS: u64 = 1200;
+/// How often the time is sent to players (the client advances it in between).
 const TIME_SYNC_TICKS: u64 = 20;
 
 const GAME_EVENT_START_RAINING: u8 = 1;

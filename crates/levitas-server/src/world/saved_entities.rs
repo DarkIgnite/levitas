@@ -65,6 +65,7 @@ impl World {
                 .map(falling::FallingBlock::to_nbt),
         );
         out.extend(self.saved_knots(cx, cz));
+        out.extend(self.saved_flights((cx, cz)));
         out
     }
 
@@ -80,6 +81,7 @@ impl World {
                     .map(falling::FallingBlock::chunk),
             )
             .chain(self.knot_chunks())
+            .chain(self.flight_chunks())
             .collect()
     }
 
@@ -103,7 +105,7 @@ impl World {
             .filter(|(_, f)| f.chunk() == (cx, cz))
             .map(|(&id, _)| id)
             .collect();
-        let knots = self.unload_knots(cx, cz);
+        let knots = self.unload_flights((cx, cz)) | self.unload_knots(cx, cz);
         let any = knots || !(arrows.is_empty() && orbs.is_empty() && falling.is_empty());
         for id in arrows {
             self.arrows.remove(&id);
@@ -155,7 +157,7 @@ impl World {
             self.falling_blocks.insert(next_entity_id(), f);
             return true;
         }
-        false
+        self.load_flight(nbt, owner)
     }
 }
 

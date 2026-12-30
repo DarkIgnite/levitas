@@ -36,12 +36,72 @@ impl Thrown {
         self.thrower = id;
     }
 
+    pub(super) fn is_pearl(&self) -> bool {
+        self.kind == ThrownKind::EnderPearl
+    }
+
+    pub(super) fn thrower(&self) -> i32 {
+        self.thrower
+    }
+
+    /// Its saved form; `owner` is the UUID of whoever threw it.
+    pub(super) fn to_nbt(&self, owner: Option<u128>) -> levitas_nbt::Compound {
+        let mut nbt = levitas_nbt::Compound::new()
+            .with("id", self.kind.name())
+            .with("Pos", super::saved_entities::doubles(self.pos))
+            .with("Motion", super::saved_entities::doubles(self.vel))
+            .with("Item", self.stack.to_nbt());
+        if let Some(owner) = owner {
+            nbt.insert("Owner", super::saved_entities::uuid_ints(owner));
+        }
+        nbt
+    }
+
+    pub(super) fn from_nbt(nbt: &levitas_nbt::Compound, thrower: i32) -> Option<Thrown> {
+        let id = nbt.str("id")?;
+        let kind = ThrownKind::ALL.into_iter().find(|k| k.name() == id)?;
+        let mut stack = nbt.compound("Item").map_or(Stack::EMPTY, Stack::from_nbt);
+        if stack.is_empty() {
+            // The item is left out where it says nothing more than the entity does.
+            stack = Stack::new(ItemInfo::id_of(id)?, 1);
+        }
+        Some(Thrown {
+            kind,
+            pos: super::saved_entities::triple_of(nbt, "Pos")?,
+            vel: super::saved_entities::triple_of(nbt, "Motion").unwrap_or_default(),
+            thrower,
+            age: 0,
+            stack,
+        })
+    }
+
     pub(super) fn pos(&self) -> [f64; 3] {
         self.pos
     }
 }
 
 impl ThrownKind {
+    const ALL: [ThrownKind; 6] = [
+        ThrownKind::EnderPearl,
+        ThrownKind::Snowball,
+        ThrownKind::Egg,
+        ThrownKind::SplashPotion,
+        ThrownKind::LingeringPotion,
+        ThrownKind::ExperienceBottle,
+    ];
+
+    /// The entity's name, which is the item's too.
+    fn name(self) -> &'static str {
+        match self {
+            ThrownKind::EnderPearl => "minecraft:ender_pearl",
+            ThrownKind::Snowball => "minecraft:snowball",
+            ThrownKind::Egg => "minecraft:egg",
+            ThrownKind::SplashPotion => "minecraft:splash_potion",
+            ThrownKind::LingeringPotion => "minecraft:lingering_potion",
+            ThrownKind::ExperienceBottle => "minecraft:experience_bottle",
+        }
+    }
+
     pub fn of_item(name: &str) -> Option<ThrownKind> {
         match name {
             "minecraft:ender_pearl" => Some(ThrownKind::EnderPearl),

@@ -857,3 +857,93 @@ async fn running_worlds_pass_a_player_on_and_stop_in_the_middle() {
     world.send(Event::Shutdown { done }).await.unwrap();
     stopped.await.unwrap();
 }
+
+#[tokio::test]
+async fn tnt_that_came_through_a_portal_spares_portals() {
+    let mut realm = Realm::new(temp_dir(), 64);
+    let w = realm.at(Dimension::Overworld);
+    portal(w, 2);
+    // Lit on the spot it takes the portal with it, but for the frame.
+    w.prime_tnt(BlockPos::new(3, -59, 3), 1);
+    w.tick_tnt();
+    assert!(is_air(w.block(BlockPos::new(3, -59, 2))));
+    assert!(w.try_light_portal(BlockPos::new(3, -59, 2)));
+    w.prime_tnt(BlockPos::new(3, -59, 2), 2);
+    w.tick_crossings();
+    realm.deliver().await;
+    let nether = realm.at(Dimension::Nether);
+    let at = nether.tnt.values().next().expect("it came through").pos;
+    let block = super::block_index::cell_of(at);
+    assert!(nether.gate_at(block).is_some());
+    for _ in 0..2 {
+        nether.tick_tnt();
+    }
+    assert!(nether.tnt.is_empty(), "it went off");
+    assert!(nether.gate_at(block).is_some());
+    assert!(!nether.crossing.spares_portals);
+}
+
+#[tokio::test]
+async fn what_flies_as_the_server_stops_flies_on_later() {
+    let dir = temp_dir();
+    let mut realm = Realm::new(dir.clone(), 64);
+    let (anna, _rx, _) = realm.player(Dimension::Overworld, "Anna", [8.5, -60.0, 8.5]);
+    let w = realm.at(Dimension::Overworld);
+    w.chunk(0, 0);
+    w.prime_tnt(BlockPos::new(3, -20, 2), 60);
+    for (kind, item, at) in [
+        (thrown::ThrownKind::Snowball, "minecraft:snowball", 4.5),
+        (thrown::ThrownKind::EnderPearl, "minecraft:ender_pearl", 6.5),
+    ] {
+        w.throw_from_block(kind, stack(item, 1), [at, 20.0, at], [0.0, 0.5, 0.0]);
+    }
+    for t in w.thrown.values_mut().filter(|t| t.is_pearl()) {
+        t.thrown_by(anna);
+    }
+    assert!(w.hand_over(
+        anna,
+        Dimension::Nether,
+        Some([0.5, 71.0, 0.5]),
+        Via::Command
+    ));
+    realm.deliver().await;
+    // Hers in the Nether goes with her; the one she left behind is not found any more.
+    let nether = realm.at(Dimension::Nether);
+    nether.throw_from_block(
+        thrown::ThrownKind::EnderPearl,
+        stack("minecraft:ender_pearl", 1),
+        [2.5, 100.0, 2.5],
+        [0.0, 0.5, 0.0],
+    );
+    for t in nether.thrown.values_mut() {
+        t.thrown_by(anna);
+    }
+    realm.stop().await;
+
+    let mut realm = Realm::new(dir, 64);
+    let w = realm.at(Dimension::Overworld);
+    w.chunk(0, 0);
+    assert_eq!(w.tnt.len(), 1);
+    let tnt = w.tnt.values().next().unwrap().to_nbt();
+    assert_eq!(tnt.int("fuse"), Some(60));
+    assert_eq!(w.thrown.len(), 1, "the snowball");
+    assert!(realm.at(Dimension::Nether).thrown.is_empty());
+    let (tx, _rx) = mpsc::channel(4096);
+    let id = next_entity_id();
+    let route = watch::channel(realm.links[&Dimension::Overworld].clone()).0;
+    realm.at(Dimension::Overworld).handle(Event::Join {
+        id,
+        profile: profile("Anna"),
+        out: tx,
+        route,
+        settings: (0, 0),
+    });
+    realm.deliver().await;
+    let nether = realm.at(Dimension::Nether);
+    let pearl = nether.thrown.values().next().expect("her pearl is back");
+    assert!(pearl.is_pearl() && pearl.thrower() == id);
+    assert_eq!(pearl.pos, [2.5, 100.0, 2.5]);
+    assert_eq!(pearl.vel, [0.0, 0.5, 0.0]);
+    let extra = &nether.players[&id].saved_extra;
+    assert!(!extra.iter().any(|(key, _)| key == "ender_pearls"));
+}

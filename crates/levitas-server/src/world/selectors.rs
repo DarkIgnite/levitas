@@ -392,6 +392,13 @@ pub(super) fn split_words(line: &str) -> Vec<String> {
     words
 }
 
+impl mobs::Mob {
+    /// Its own name, or what its kind is called.
+    pub(super) fn called(&self) -> &str {
+        self.name.unwrap_or(self.kind.display())
+    }
+}
+
 impl World {
     /// Finds who a selector picks.
     pub(super) fn choose(&mut self, src: &Source, s: &Selector) -> Result<Chosen, String> {
@@ -516,11 +523,11 @@ impl World {
         if !entities {
             return out;
         }
-        let mut look = |id: i32, kind: &str, uuid: u128, pos: [f64; 3], yaw: f32| {
+        let mut look = |id: i32, kind: &str, name: &str, uuid: u128, pos: [f64; 3], yaw: f32| {
             let c = Candidate {
                 id,
                 uuid,
-                name: "",
+                name,
                 kind,
                 pos,
                 yaw,
@@ -533,32 +540,32 @@ impl World {
         };
         for (&id, m) in &self.mobs {
             if m.alive() {
-                look(id, m.kind.name(), m.uuid, m.pos, m.yaw);
+                look(id, m.kind.name(), m.called(), m.uuid, m.pos, m.yaw);
             }
         }
         for (&id, i) in &self.items {
-            look(id, "minecraft:item", id as u128, i.pos, 0.0);
+            look(id, "minecraft:item", "", id as u128, i.pos, 0.0);
         }
         for (&id, b) in &self.boats {
-            look(id, b.kind, b.uuid, b.pos, 0.0);
+            look(id, b.kind, "", b.uuid, b.pos, 0.0);
         }
         for (&id, c) in &self.carts {
-            look(id, c.kind.name(), c.uuid, c.pos, c.yaw);
+            look(id, c.kind.name(), "", c.uuid, c.pos, c.yaw);
         }
         for (&id, s) in &self.armor_stands {
-            look(id, "minecraft:armor_stand", s.uuid, s.pos, s.yaw);
+            look(id, "minecraft:armor_stand", "", s.uuid, s.pos, s.yaw);
         }
         for (&id, o) in &self.orbs {
-            look(id, "minecraft:experience_orb", id as u128, o.pos, 0.0);
+            look(id, "minecraft:experience_orb", "", id as u128, o.pos, 0.0);
         }
         for (&id, a) in &self.arrows {
-            look(id, "minecraft:arrow", id as u128, a.pos, 0.0);
+            look(id, "minecraft:arrow", "", id as u128, a.pos, 0.0);
         }
         for (&id, t) in &self.tnt {
-            look(id, "minecraft:tnt", id as u128, t.pos, 0.0);
+            look(id, "minecraft:tnt", "", id as u128, t.pos, 0.0);
         }
         for (&id, f) in &self.falling_blocks {
-            look(id, "minecraft:falling_block", id as u128, f.pos, 0.0);
+            look(id, "minecraft:falling_block", "", id as u128, f.pos, 0.0);
         }
         out
     }

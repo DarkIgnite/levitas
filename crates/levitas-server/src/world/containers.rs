@@ -1621,6 +1621,15 @@ impl World {
                     if f.cook >= f.cook_total {
                         f.cook = 0;
                         f.items[FURNACE_INPUT].count -= 1;
+                        // A wet sponge fills a bucket waiting where the fuel goes.
+                        if input.is_named("minecraft:wet_sponge")
+                            && f.items[FURNACE_FUEL].is_named("minecraft:bucket")
+                        {
+                            if let Some(full) = ItemInfo::id_of("minecraft:water_bucket") {
+                                f.items[FURNACE_FUEL] = Stack::new(full, 1);
+                                changed.push(FURNACE_FUEL);
+                            }
+                        }
                         if f.items[FURNACE_INPUT].count <= 0 {
                             f.items[FURNACE_INPUT] = Stack::EMPTY;
                         }
