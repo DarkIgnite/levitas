@@ -287,7 +287,8 @@ fn the_dragon_goes_through_its_phases() {
                 d.pos
             );
         }
-        if seen.len() == 9 {
+        // Its breath may be the last to be seen, and hurts only a moment later.
+        if seen.len() == 9 && lost {
             break;
         }
     }
@@ -950,4 +951,83 @@ async fn a_first_visit_ends_beyond_a_gateway() {
         w.tick();
     }
     assert!(!w.chunks.contains_key(&(0, 0)));
+}
+
+#[test]
+fn commands_find_the_dragon_and_its_crystals() {
+    let mut w = end_in(&temp_dir());
+    arena(&mut w);
+    let player = join(&mut w, [0.5, 61.0, 20.5]);
+    let p = w.players.get_mut(&player).unwrap();
+    p.op = true;
+    for _ in 0..200 {
+        w.tick_dragon_fight();
+        if w.fight.as_ref().is_some_and(|f| f.dragon.is_some()) {
+            break;
+        }
+    }
+    let crystal = w.spawn_crystal([3.5, 61.0, 3.5], false);
+    w.command(
+        player,
+        "kill @e[type=minecraft:end_crystal,distance=..30,limit=1,sort=nearest]",
+    );
+    assert!(!w.crystals.contains_key(&crystal));
+    assert_ne!(dragon(&w).phase, Phase::Dying);
+    w.command(player, "kill @e[type=ender_dragon]");
+    assert_eq!(dragon(&w).phase, Phase::Dying);
+    // It dies at the portal like any other, and the way out opens.
+    for _ in 0..2000 {
+        w.tick_dragon_fight();
+        if killed(&w) {
+            break;
+        }
+    }
+    assert!(killed(&w));
+}
+
+#[test]
+fn end_portals_are_drawn_as_well_as_walked_through() {
+    let mut w = end_in(&temp_dir());
+    arena(&mut w);
+    let (portal, head) = (BlockPos::new(1, 61, 1), BlockPos::new(3, 61, 1));
+    w.set_block(portal, state("minecraft:end_portal"));
+    w.set_block(head, state("minecraft:dragon_head"));
+    let shown = w.portals_shown((0, 0));
+    let kind = |pos| shown.iter().find(|s| s.0 == pos).map(|s| s.1);
+    use levitas_registry::block_entity_type::{END_PORTAL, SKULL};
+    assert_eq!(kind(portal), Some(END_PORTAL));
+    assert_eq!(kind(head), Some(SKULL));
+    use super::block_index::Watch;
+    assert_eq!(w.block_index.all(Watch::EndPortal), [portal]);
+}
+
+#[test]
+fn a_pearl_finds_its_thrower_after_they_logged_in_again() {
+    let mut w = end_in(&temp_dir());
+    arena(&mut w);
+    let gate = gateway_spot(0);
+    w.open_gateway(gate);
+    let inside = [
+        gate.x as f64 + 0.5,
+        f64::from(gate.y) + 0.5,
+        gate.z as f64 + 0.5,
+    ];
+    // Thrown by the same player under the entity ID of an earlier visit.
+    let player = join(&mut w, [0.5, 61.0, 0.5]);
+    let pearl = Stack::new(item("minecraft:ender_pearl"), 1);
+    w.throw_from_block(
+        super::thrown::ThrownKind::EnderPearl,
+        pearl,
+        [inside[0] - 1.0, inside[1], inside[2]],
+        [1.0, 0.0, 0.0],
+    );
+    for t in w.thrown.values_mut() {
+        t.thrown_by(1, 1);
+    }
+    for _ in 0..5 {
+        w.tick_thrown();
+        w.tick_gateways();
+    }
+    let at = w.players[&player].pos;
+    assert!((740.0..1320.0).contains(&at[0].hypot(at[2])), "{at:?}");
 }

@@ -18,14 +18,45 @@ const DATA_FUSE: u8 = 8;
 const SERIALIZER_INT: i32 = 1;
 
 pub struct PrimedTnt {
-    pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) pos: [f64; 3],
+    pub(super) vel: [f64; 3],
     fuse: u32,
     sent_pos: [f64; 3],
     age: u32,
+    /// Whether it came through a Nether portal, after which it breaks none.
+    pub(super) spares_portals: bool,
 }
 
 impl PrimedTnt {
+    pub(super) fn to_nbt(&self) -> levitas_nbt::Compound {
+        let state = BlockInfo::by_name("minecraft:tnt").map_or(block::AIR, |b| b.default_state);
+        levitas_nbt::Compound::new()
+            .with("id", "minecraft:tnt")
+            .with("Pos", super::saved_entities::doubles(self.pos))
+            .with("Motion", super::saved_entities::doubles(self.vel))
+            .with("fuse", self.fuse as i16)
+            .with("block_state", levitas_world::anvil::state_nbt(state))
+    }
+
+    pub(super) fn from_nbt(nbt: &levitas_nbt::Compound) -> Option<PrimedTnt> {
+        if nbt.str("id")? != "minecraft:tnt" {
+            return None;
+        }
+        let pos = super::saved_entities::triple_of(nbt, "Pos")?;
+        // `Fuse` before 1.20.3.
+        let fuse = nbt.int("fuse").or_else(|| nbt.int("Fuse"));
+        Some(PrimedTnt {
+            pos,
+            vel: super::saved_entities::triple_of(nbt, "Motion").unwrap_or_default(),
+            fuse: fuse
+                .unwrap_or(i64::from(FUSE))
+                .clamp(1, i64::from(i16::MAX)) as u32,
+            sent_pos: pos,
+            age: 0,
+            spares_portals: false,
+        })
+    }
+
     /// Adds speed, as an explosion's push does.
     pub fn push(&mut self, by: [f64; 3]) {
         for (v, p) in self.vel.iter_mut().zip(by) {
@@ -88,6 +119,7 @@ impl World {
             fuse,
             sent_pos: at,
             age: 0,
+            spares_portals: false,
         };
         let id = next_entity_id();
         for packet in spawn_packets(id, &tnt) {
@@ -144,7 +176,9 @@ impl World {
                 self.broadcast(items::remove_entity(id), None);
                 if tnt.fuse == 0 {
                     let centre = [tnt.pos[0], tnt.pos[1] + HEIGHT / 16.0, tnt.pos[2]];
+                    self.crossing.spares_portals = tnt.spares_portals;
                     self.explode(centre, POWER, "TNT");
+                    self.crossing.spares_portals = false;
                 }
                 continue;
             }

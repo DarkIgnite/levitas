@@ -371,8 +371,6 @@ their server.
   - Beacon and conduit effects are not marked ambient (grey HUD border instead of blue).
   - Armor stands can be placed inside other entities.
   - A cartography result thrown with Q keeps the old map ID (the material is used up).
-  - Lodestone compasses keep pointing at a broken lodestone.
-  - Maps held in the Nether draw the bedrock roof instead of static.
   - Jumps count towards fly_one_cm and fall_one_cm (unclear what vanilla does; check before changing).
   - `Stack` has grown to 208 bytes (components for books, banners, fireworks, explorer maps and
     kept unknown ones). Handles could be `Option<NonZeroU32>` and the rarer fields moved into one
@@ -401,6 +399,20 @@ their server.
   - Test worlds are named by process ID, which Windows reuses: clear the folder first, or a test may open an old world.
   - Open: `minecraft:container` is not sent to clients. Check its layout against a real 26.3 server first; a
     wrong one disconnects clients. Our own numbers: 20,000 steps and 10,000 block events per tick.
+
+- Dimensions (2026-12-30, Phase 9 done):
+  - Anything that leaves a dimension goes through `world/crossing.rs`. A new kind of entity needs a case there, in
+    `selectors.rs`/`orders.rs` (`@e`, `/kill`, `/tp`), and in `saved_entities.rs`.
+  - Worlds never wait for each other: send an `Event`, and answer with another. At a stop each world tells the others
+    that it sends nothing more, and saves after hearing that from all of them (or after 200 ticks).
+  - A thrown thing's `owner` is a UUID, as its thrower may log in again under another entity ID.
+  - `block_index.rs` gives a block one `Watch` only. End portals are both walked through and drawn with a block
+    entity: `portals_shown` handles that. Adding a kind means raising `KINDS`.
+  - The dragon and end crystals are not in `World::mobs`; they are in `World::fight` and `World::crystals`.
+  - Tests with several dimensions: `Realm` in `crossing_tests.rs`. The End's tests are slow (up to minutes when busy).
+  - Open: `PumpkinTerrain::structure_near` never finds End cities. The saved keys `ender_pearls` and
+    `ender_pearl_dimension` in player data are from memory; check them against a real 26.3 world. Dragon speeds,
+    heights and part sizes are our own.
 
 ## 9. Testing pattern
 

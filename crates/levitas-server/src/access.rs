@@ -89,6 +89,12 @@ fn matches(e: &Entry, name: &str, uuid: u128) -> bool {
     e.name.eq_ignore_ascii_case(name) || (uuid != 0 && e.uuid == uuid)
 }
 
+/// Whether there are any operators at all.
+pub fn has_ops() -> bool {
+    let l = lists().read().expect("access lists");
+    !l.ops.is_empty()
+}
+
 pub fn is_op(name: &str, uuid: u128) -> bool {
     let l = lists().read().expect("access lists");
     !l.loaded || l.ops.iter().any(|e| matches(e, name, uuid))

@@ -67,6 +67,7 @@ impl World {
         out.extend(self.saved_knots(cx, cz));
         out.extend(self.saved_crystals((cx, cz)));
         out.extend(self.saved_dragon((cx, cz)));
+        out.extend(self.saved_flights((cx, cz)));
         out
     }
 
@@ -84,6 +85,7 @@ impl World {
             .chain(self.knot_chunks())
             .chain(self.crystals.values().map(crystals::Crystal::chunk))
             .chain(self.dragon_chunk())
+            .chain(self.flight_chunks())
             .collect()
     }
 
@@ -107,7 +109,7 @@ impl World {
             .filter(|(_, f)| f.chunk() == (cx, cz))
             .map(|(&id, _)| id)
             .collect();
-        let knots = self.unload_knots(cx, cz);
+        let knots = self.unload_flights((cx, cz)) | self.unload_knots(cx, cz);
         let crystals = self.unload_crystals((cx, cz));
         let any =
             knots || crystals || !(arrows.is_empty() && orbs.is_empty() && falling.is_empty());
@@ -161,7 +163,7 @@ impl World {
             self.falling_blocks.insert(next_entity_id(), f);
             return true;
         }
-        false
+        self.load_flight(nbt, owner)
     }
 }
 

@@ -29,8 +29,8 @@ const SMALL_FIRE_TICKS: i32 = 100;
 const LEVEL_EVENT_DRAGON_FIREBALL: i32 = 2006;
 
 pub struct Fireball {
-    pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) pos: [f64; 3],
+    pub(super) vel: [f64; 3],
     large: bool,
     /// Spat by the ender dragon.
     dragon: bool,
@@ -62,7 +62,7 @@ enum Hit {
     Mob(i32),
 }
 
-fn spawn_packet(id: i32, f: &Fireball) -> Writer {
+pub(super) fn spawn_packet(id: i32, f: &Fireball) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)
         .uuid(id as u128)

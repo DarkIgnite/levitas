@@ -6,8 +6,10 @@
 //! So the entries live here, in one place, shared by the dimensions of a server (a
 //! [`TabList`] handle each), rather than in each dimension's players.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+use super::dimension::Dimension;
 use crate::auth::Property;
 
 #[derive(Clone)]
@@ -16,20 +18,52 @@ struct Entry {
     name: String,
     properties: Vec<Property>,
     mode: u8,
+    /// The entity they are, their experience level, and which dimension they are in or
+    /// on their way to; `None` until they are in one.
+    place: Option<(i32, Dimension)>,
+    level: i32,
     /// Logins with this UUID that have not left yet: a second login does not end the
     /// first one, and the entry stays until both are gone.
     sessions: u32,
 }
 
+/// A player online, as far as every dimension knows them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Present {
+    pub id: i32,
+    pub uuid: u128,
+    pub name: String,
+    pub mode: u8,
+    pub level: i32,
+    pub dimension: Dimension,
+}
+
 /// The server's player list; clones share it.
 #[derive(Clone, Default)]
-pub struct TabList(Arc<Mutex<Vec<Entry>>>);
+pub struct TabList(Arc<Mutex<Vec<Entry>>>, Arc<Mutex<HashSet<u128>>>);
 
 impl TabList {
     fn list(&self) -> std::sync::MutexGuard<'_, Vec<Entry>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Notes that a player is about to play, wherever they will: from reading their
+    /// saved data until it is saved again when they leave. `false` if they already do.
+    pub fn claim(&self, uuid: u128) -> bool {
+        self.1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(uuid)
+    }
+
+    /// The player left, and is saved.
+    pub fn release(&self, uuid: u128) {
+        self.1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&uuid);
     }
 
     /// Adds a player who logged in (or updates their entry).
@@ -39,12 +73,15 @@ impl TabList {
             .iter()
             .find(|e| e.uuid == uuid)
             .map_or(0, |e| e.sessions);
+        let place = list.iter().find(|e| e.uuid == uuid).and_then(|e| e.place);
         list.retain(|e| e.uuid != uuid);
         list.push(Entry {
             uuid,
             name: name.to_owned(),
             properties: properties.to_vec(),
             mode,
+            place,
+            level: 0,
             sessions: sessions + 1,
         });
     }
@@ -69,18 +106,50 @@ impl TabList {
         self.list().iter().any(|e| e.uuid == uuid)
     }
 
+    /// The player's entity is `id`, in `dimension` or about to be.
+    pub fn set_place(&self, uuid: u128, id: i32, dimension: Dimension) {
+        if let Some(e) = self.list().iter_mut().find(|e| e.uuid == uuid) {
+            e.place = Some((id, dimension));
+        }
+    }
+
+    /// The dimension the player who is entity `id` is in, or on their way to.
+    pub fn place_of(&self, id: i32) -> Option<Dimension> {
+        self.list()
+            .iter()
+            .filter_map(|e| e.place)
+            .find(|&(other, _)| other == id)
+            .map(|(_, dimension)| dimension)
+    }
+
+    pub fn set_level(&self, uuid: u128, level: i32) {
+        if let Some(e) = self.list().iter_mut().find(|e| e.uuid == uuid) {
+            e.level = level;
+        }
+    }
+
+    /// Everyone online, in the order they came.
+    pub fn present(&self) -> Vec<Present> {
+        self.list()
+            .iter()
+            .filter_map(|e| {
+                let (id, dimension) = e.place?;
+                Some(Present {
+                    id,
+                    uuid: e.uuid,
+                    name: e.name.clone(),
+                    mode: e.mode,
+                    level: e.level,
+                    dimension,
+                })
+            })
+            .collect()
+    }
+
     pub fn set_mode(&self, uuid: u128, mode: u8) {
         if let Some(e) = self.list().iter_mut().find(|e| e.uuid == uuid) {
             e.mode = mode;
         }
-    }
-
-    /// The proper name of an online player, from any spelling of it.
-    pub fn name_of(&self, name: &str) -> Option<String> {
-        self.list()
-            .iter()
-            .find(|e| e.name.eq_ignore_ascii_case(name))
-            .map(|e| e.name.clone())
     }
 
     /// A tab list update adding these players (`only`: just that one; otherwise everyone).
@@ -109,16 +178,24 @@ impl TabList {
 mod tests {
     use super::*;
 
+    impl TabList {
+        fn named(&self, name: &str) -> Option<String> {
+            let list = self.list();
+            let e = list.iter().find(|e| e.name.eq_ignore_ascii_case(name))?;
+            Some(e.name.clone())
+        }
+    }
+
     #[test]
     fn the_list_follows_logins_modes_and_leaving() {
         let tabs = TabList::default();
         let (a, b) = (0xA11CE, 0xB0B);
         tabs.add(a, "TabAlice", &[], 0);
         tabs.add(b, "TabBob", &[], 1);
-        assert!(tabs.name_of("tabalice").is_some());
-        assert_eq!(tabs.name_of("tabbob").as_deref(), Some("TabBob"));
+        assert!(tabs.has(a));
+        assert_eq!(tabs.named("tabbob").as_deref(), Some("TabBob"));
         // Another server's list is its own.
-        assert!(TabList::default().name_of("tabalice").is_none());
+        assert!(TabList::default().named("tabalice").is_none());
         tabs.set_mode(b, 0);
         // Only the asked-for player, in the layout of a tab list update.
         let frame = tabs.packet(Some(b)).into_frame();
@@ -132,9 +209,9 @@ mod tests {
         // A second login of Alice: her entry stays until both have left.
         tabs.add(a, "TabAlice", &[], 0);
         assert!(!tabs.remove(a));
-        assert!(tabs.name_of("TabAlice").is_some());
+        assert!(tabs.named("TabAlice").is_some());
         assert!(tabs.remove(a));
         assert!(tabs.remove(b));
-        assert!(tabs.name_of("TabAlice").is_none());
+        assert!(tabs.named("TabAlice").is_none());
     }
 }

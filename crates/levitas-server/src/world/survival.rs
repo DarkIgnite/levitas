@@ -89,6 +89,8 @@ pub enum Damage {
     Lightning,
     /// A warden's sonic boom.
     SonicBoom,
+    /// Too far out of the world border.
+    OutsideBorder,
     /// Hit by a wither skull from what is named.
     WitherSkull(&'static str),
 }
@@ -98,6 +100,7 @@ impl Damage {
         match self {
             Damage::Fall => "minecraft:fall",
             Damage::Void => "minecraft:out_of_world",
+            Damage::OutsideBorder => "minecraft:outside_border",
             Damage::Starve => "minecraft:starve",
             Damage::Kill => "minecraft:generic_kill",
             Damage::FallingAnvil => "minecraft:falling_anvil",
@@ -142,6 +145,7 @@ impl Damage {
         match self {
             Damage::Fall => format!("{name} hit the ground too hard"),
             Damage::Void => format!("{name} fell out of the world"),
+            Damage::OutsideBorder => format!("{name} left the confines of this world"),
             Damage::Starve => format!("{name} starved to death"),
             Damage::Kill => format!("{name} was killed"),
             Damage::FallingAnvil => format!("{name} was squashed by a falling anvil"),
@@ -496,6 +500,11 @@ impl World {
         if !keep {
             self.drop_xp_on_death(id);
         }
+        if crate::rules::bool("ender_pearls_vanish_on_death") {
+            let owner = self.players[&id].profile.uuid;
+            self.pearls_vanish(owner);
+            self.post_all(|_| super::Event::PearlsVanish { owner });
+        }
         self.close_container(id);
         self.lower_shield(id);
         self.stop_spyglass(id);
@@ -601,18 +610,21 @@ impl World {
         if self.players.get(&id).is_none_or(|p| p.alive) {
             return;
         }
-        // Players respawn in the overworld, wherever they died.
-        if self.dimension != super::dimension::Dimension::Overworld
-            && self.hand_over(
-                id,
-                super::dimension::Dimension::Overworld,
-                None,
-                super::travel::Via::Respawn,
-            )
+        // By their bed or respawn anchor, in whichever dimension that is...
+        let home = self.respawn_dimension(id);
+        if home != self.dimension && self.hand_over(id, home, None, super::travel::Via::Respawn) {
+            return;
+        }
+        let spot = self.respawn_spot(id, true);
+        // ... or at the overworld's spawn.
+        let overworld = super::dimension::Dimension::Overworld;
+        if spot.is_none()
+            && self.dimension != overworld
+            && self.hand_over(id, overworld, None, super::travel::Via::Respawn)
         {
             return;
         }
-        let spawn = self.respawn_point(id);
+        let (spawn, yaw) = spot.map_or((self.spawn, 0.0), |s| (s.pos, s.yaw));
         let p = self.players.get_mut(&id).expect("player exists");
         p.alive = true;
         p.health = MAX_HEALTH;
@@ -626,7 +638,7 @@ impl World {
         p.swimming = false;
         p.pos = spawn;
         p.sent_pos = spawn;
-        p.yaw = 0.0;
+        p.yaw = yaw;
         p.pitch = 0.0;
         p.moved = false;
         p.center = (
@@ -653,7 +665,7 @@ impl World {
                 .f32(0.0),
         );
         self.update_view(id);
-        self.send(id, position_packet(spawn, 0.0, 0.0));
+        self.send(id, position_packet(spawn, yaw, 0.0));
         self.send_status(id);
         self.send_time_and_weather(id);
         self.send_entities_to(id);

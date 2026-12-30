@@ -195,12 +195,10 @@ impl World {
                 (pos, END_GATEWAY, Some(nbt))
             }));
         }
-        if let Some(here) = self.block_index.in_chunk(Watch::Drawn, chunk) {
-            let portal = BlockInfo::by_name("minecraft:end_portal").map(|b| b.default_state);
-            shown.extend(here.iter().map(|&pos| {
-                let is_portal = self.loaded_block(pos) == portal;
-                (pos, if is_portal { END_PORTAL } else { SKULL }, None)
-            }));
+        for (kind, drawn_as) in [(Watch::EndPortal, END_PORTAL), (Watch::Drawn, SKULL)] {
+            if let Some(here) = self.block_index.in_chunk(kind, chunk) {
+                shown.extend(here.iter().map(|&pos| (pos, drawn_as, None)));
+            }
         }
         shown
     }

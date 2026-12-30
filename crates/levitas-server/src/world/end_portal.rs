@@ -283,7 +283,8 @@ impl World {
         let entering: Vec<i32> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive && p.portal_cooldown == 0)
+            // What they ride takes them along (`crossing.rs`).
+            .filter(|(_, p)| p.alive && p.portal_cooldown == 0 && p.riding.is_none())
             .filter(|(_, p)| {
                 let feet = BlockPos::new(
                     p.pos[0].floor() as i32,

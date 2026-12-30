@@ -1,9 +1,9 @@
 //! Where the blocks that watch their surroundings are: pressure plates, tripwires and
 //! buttons (which entities touch), sculk sensors and shriekers (which hear vibrations),
-//! daylight detectors, hoppers and End gateways, and those clients only draw with a
-//! block entity: End portals and heads. Kept by chunk as blocks change and chunks come
-//! and go, so nothing has to look through blocks for them each tick, and a world without
-//! any spends nothing.
+//! daylight detectors, hoppers, portals and End gateways, and heads, which clients only
+//! draw with a block entity. Kept by chunk as blocks change and chunks come and go, so
+//! nothing has to look through blocks for them each tick, and a world without any
+//! spends nothing.
 
 use std::sync::OnceLock;
 
@@ -28,11 +28,15 @@ pub(super) enum Watch {
     Hopper = 5,
     /// Who goes through: End gateways (`gateways.rs`).
     Gateway = 6,
-    /// Nothing, but clients need a block entity to draw them: End portals and heads.
+    /// Nothing, but clients need a block entity to draw them: heads.
     Drawn = 7,
+    /// Entities touching it, which it takes to another dimension.
+    NetherPortal = 8,
+    /// The same; clients need a block entity to draw it, too.
+    EndPortal = 9,
 }
 
-const KINDS: usize = 7;
+const KINDS: usize = 9;
 
 type Places = HashMap<(i32, i32), HashSet<BlockPos>>;
 
@@ -72,8 +76,12 @@ fn table() -> &'static [u8] {
                     Watch::Hopper as u8
                 } else if name == "minecraft:end_gateway" {
                     Watch::Gateway as u8
-                } else if name == "minecraft:end_portal" || is_head(name) {
+                } else if is_head(name) {
                     Watch::Drawn as u8
+                } else if name == "minecraft:nether_portal" {
+                    Watch::NetherPortal as u8
+                } else if name == "minecraft:end_portal" {
+                    Watch::EndPortal as u8
                 } else {
                     0
                 }
@@ -104,6 +112,11 @@ impl BlockIndex {
     /// Those in one chunk.
     pub(super) fn in_chunk(&self, kind: Watch, chunk: (i32, i32)) -> Option<&HashSet<BlockPos>> {
         self.of(kind).get(&chunk)
+    }
+
+    /// The loaded chunks with any of them.
+    pub(super) fn chunks_with(&self, kind: Watch) -> Vec<(i32, i32)> {
+        self.of(kind).keys().copied().collect()
     }
 
     /// All of them, in any order.
@@ -205,6 +218,44 @@ impl BlockIndex {
         for places in &mut self.places {
             places.remove(&chunk);
         }
+    }
+}
+
+impl World {
+    /// A watching block among the cells the box from `min` to `max` reaches into that
+    /// also passes `test`. A look-up per chunk where there are none.
+    pub(super) fn watched_in(
+        &self,
+        kind: Watch,
+        min: [f64; 3],
+        max: [f64; 3],
+        test: impl Fn(BlockPos, u16) -> bool,
+    ) -> Option<BlockPos> {
+        if self.block_index.is_empty(kind) {
+            return None;
+        }
+        let lo = min.map(|v| v.floor() as i32);
+        let hi = max.map(|v| (v - 1e-7).floor() as i32);
+        for cx in lo[0] >> 4..=hi[0] >> 4 {
+            for cz in lo[2] >> 4..=hi[2] >> 4 {
+                let Some(here) = self.block_index.in_chunk(kind, (cx, cz)) else {
+                    continue;
+                };
+                for x in lo[0].max(cx * 16)..=hi[0].min(cx * 16 + 15) {
+                    for z in lo[2].max(cz * 16)..=hi[2].min(cz * 16 + 15) {
+                        for y in lo[1]..=hi[1] {
+                            let pos = BlockPos::new(x, y, z);
+                            if here.contains(&pos)
+                                && self.loaded_block(pos).is_some_and(|s| test(pos, s))
+                            {
+                                return Some(pos);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 }
 

@@ -145,7 +145,7 @@ pub struct Dragon {
     vel: [f64; 3],
     /// Where it flies, in degrees as other entities have it. Its model looks the other
     /// way, so clients get this turned by half.
-    heading: f64,
+    pub(super) heading: f64,
     pub(super) health: f32,
     pub(super) phase: Phase,
     /// Ticks in this phase.

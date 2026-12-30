@@ -336,21 +336,28 @@ impl World {
         }
     }
 
-    /// The chunk the mob or boat `id` is in.
+    /// The chunk the mob, boat or minecart `id` is in.
     pub(super) fn chunk_with(&self, id: i32) -> Option<(i32, i32)> {
         match self.mobs.get(&id) {
             Some(m) => Some(m.chunk()),
-            None => self.boats.get(&id).map(Boat::chunk),
+            None => self
+                .boats
+                .get(&id)
+                .map(Boat::chunk)
+                .or_else(|| self.carts.get(&id).map(Cart::chunk)),
         }
     }
 
-    /// Takes the mob or boat `id` out of the world, those it carries included, as its
+    /// Takes the mob, boat or minecart `id` out of the world, those it carries included, as its
     /// chunk unloading would. Returns its chunk and saved form.
     pub(super) fn take_saved(&mut self, id: i32) -> Option<((i32, i32), Compound)> {
         let chunk = self.chunk_with(id)?;
-        let nbt = match self.boats.get(&id) {
-            Some(boat) => boat_nbt(self, boat),
-            None => super::jockeys::to_nbt(self, self.mobs.get(&id)?),
+        let nbt = if let Some(boat) = self.boats.get(&id) {
+            boat_nbt(self, boat)
+        } else if let Some(cart) = self.carts.get(&id) {
+            cart_nbt(self, cart)
+        } else {
+            super::jockeys::to_nbt(self, self.mobs.get(&id)?)
         };
         self.take_away(id);
         Some((chunk, nbt))
@@ -361,9 +368,10 @@ impl World {
             self.take_away(rider);
         }
         self.forget_lead(id);
-        if self.boats.contains_key(&id) {
+        if self.boats.contains_key(&id) || self.carts.contains_key(&id) {
             self.close_cart_viewers(id);
             self.boats.remove(&id);
+            self.carts.remove(&id);
             self.broadcast(items::remove_entity(id), None);
             return;
         }
@@ -383,15 +391,19 @@ impl World {
         super::anger::load(self, id, nbt);
         self.track_leash(id);
         self.rejoin_raid(id);
+        self.crossing.read_rest(id, nbt);
         super::jockeys::load_passengers(self, id, nbt, chunk);
         Some(id)
     }
 
     /// Brings back a boat with those aboard. Returns whether `nbt` was one.
     pub(super) fn load_boat(&mut self, nbt: &Compound, chunk: (i32, i32)) -> bool {
-        let Some(mut boat) = Boat::from_nbt(nbt, &mut self.rng) else {
-            return false;
-        };
+        self.bring_boat(nbt, chunk).is_some()
+    }
+
+    /// Brings back a boat with those aboard, and returns its ID.
+    pub(super) fn bring_boat(&mut self, nbt: &Compound, chunk: (i32, i32)) -> Option<i32> {
+        let mut boat = Boat::from_nbt(nbt, &mut self.rng)?;
         let id = next_entity_id();
         boat.mobs = self.load_aboard(id, nbt, chunk);
         self.mob_chunks.insert(boat.chunk());
@@ -400,14 +412,18 @@ impl World {
         }
         self.boats.insert(id, boat);
         self.track_leash(id);
-        true
+        self.crossing.read_rest(id, nbt);
+        Some(id)
     }
 
     /// Brings back a minecart with its rider. Returns whether `nbt` was one.
     pub(super) fn load_cart(&mut self, nbt: &Compound, chunk: (i32, i32)) -> bool {
-        let Some(mut cart) = Cart::from_nbt(nbt, &mut self.rng) else {
-            return false;
-        };
+        self.bring_cart(nbt, chunk).is_some()
+    }
+
+    /// Brings back a minecart with its rider, and returns its ID.
+    pub(super) fn bring_cart(&mut self, nbt: &Compound, chunk: (i32, i32)) -> Option<i32> {
+        let mut cart = Cart::from_nbt(nbt, &mut self.rng)?;
         let id = next_entity_id();
         let mut aboard = self.load_aboard(id, nbt, chunk).into_iter();
         cart.mob = aboard.next();
@@ -422,7 +438,8 @@ impl World {
             self.broadcast(packet, None);
         }
         self.carts.insert(id, cart);
-        true
+        self.crossing.read_rest(id, nbt);
+        Some(id)
     }
 
     /// Those saved in the vehicle that becomes `id`. A boat in a minecart is set beside

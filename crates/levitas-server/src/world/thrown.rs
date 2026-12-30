@@ -9,7 +9,6 @@
 use levitas_registry::entity_type;
 
 use super::mobs::{Mob, MobKind};
-use super::survival::Damage;
 use super::*;
 
 const SPEED: f64 = 1.5;
@@ -18,7 +17,7 @@ const DRAG: f64 = 0.99;
 const SAMPLE: f64 = 0.25;
 const SAFE_FROM_THROWER: u32 = 5;
 const LIFETIME: u32 = 1200;
-const PEARL_DAMAGE: f32 = 5.0;
+pub(super) const PEARL_DAMAGE: f32 = 5.0;
 const PEARL_COOLDOWN: u64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,12 +31,86 @@ pub enum ThrownKind {
 }
 
 impl Thrown {
+    #[cfg(test)]
+    pub(super) fn thrown_by(&mut self, id: i32, uuid: u128) {
+        self.thrower = id;
+        self.owner = Some(uuid);
+    }
+
+    pub(super) fn is_pearl(&self) -> bool {
+        self.kind == ThrownKind::EnderPearl
+    }
+
+    #[cfg(test)]
+    pub(super) fn thrower(&self) -> i32 {
+        self.thrower
+    }
+
+    /// The player who threw it, by UUID: they may log out and in again meanwhile.
+    pub(super) fn owner(&self) -> Option<u128> {
+        self.owner
+    }
+
+    pub(super) fn to_nbt(&self) -> levitas_nbt::Compound {
+        let mut nbt = levitas_nbt::Compound::new()
+            .with("id", self.kind.name())
+            .with("Pos", super::saved_entities::doubles(self.pos))
+            .with("Motion", super::saved_entities::doubles(self.vel))
+            .with("Item", self.stack.to_nbt());
+        if let Some(owner) = self.owner {
+            nbt.insert("Owner", super::saved_entities::uuid_ints(owner));
+        }
+        nbt
+    }
+
+    pub(super) fn from_nbt(nbt: &levitas_nbt::Compound, thrower: i32) -> Option<Thrown> {
+        let id = nbt.str("id")?;
+        let kind = ThrownKind::ALL.into_iter().find(|k| k.name() == id)?;
+        let mut stack = nbt.compound("Item").map_or(Stack::EMPTY, Stack::from_nbt);
+        if stack.is_empty() {
+            // The item is left out where it says nothing more than the entity does.
+            stack = Stack::new(ItemInfo::id_of(id)?, 1);
+        }
+        Some(Thrown {
+            kind,
+            pos: super::saved_entities::triple_of(nbt, "Pos")?,
+            vel: super::saved_entities::triple_of(nbt, "Motion").unwrap_or_default(),
+            thrower,
+            owner: nbt
+                .int_array("Owner")
+                .and_then(super::saved_entities::uuid_of),
+            age: 0,
+            stack,
+        })
+    }
+
     pub(super) fn pos(&self) -> [f64; 3] {
         self.pos
     }
 }
 
 impl ThrownKind {
+    const ALL: [ThrownKind; 6] = [
+        ThrownKind::EnderPearl,
+        ThrownKind::Snowball,
+        ThrownKind::Egg,
+        ThrownKind::SplashPotion,
+        ThrownKind::LingeringPotion,
+        ThrownKind::ExperienceBottle,
+    ];
+
+    /// The entity's name, which is the item's too.
+    fn name(self) -> &'static str {
+        match self {
+            ThrownKind::EnderPearl => "minecraft:ender_pearl",
+            ThrownKind::Snowball => "minecraft:snowball",
+            ThrownKind::Egg => "minecraft:egg",
+            ThrownKind::SplashPotion => "minecraft:splash_potion",
+            ThrownKind::LingeringPotion => "minecraft:lingering_potion",
+            ThrownKind::ExperienceBottle => "minecraft:experience_bottle",
+        }
+    }
+
     pub fn of_item(name: &str) -> Option<ThrownKind> {
         match name {
             "minecraft:ender_pearl" => Some(ThrownKind::EnderPearl),
@@ -74,11 +147,15 @@ impl ThrownKind {
     }
 }
 
+/// How often a flying pearl renews its hold on the chunk it is in.
+const PEARL_TICKET_TICKS: u64 = 39;
+
 pub struct Thrown {
     kind: ThrownKind,
-    pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) pos: [f64; 3],
+    pub(super) vel: [f64; 3],
     thrower: i32,
+    owner: Option<u128>,
     age: u32,
     /// The thrown item, shown in flight (a potion's bottle colour).
     stack: Stack,
@@ -93,7 +170,7 @@ enum Hit {
     Gateway,
 }
 
-fn spawn_packet(id: i32, t: &Thrown) -> Writer {
+pub(super) fn spawn_packet(id: i32, t: &Thrown) -> Writer {
     Writer::packet(clientbound::ADD_ENTITY)
         .varint(id)
         .uuid(id as u128)
@@ -109,7 +186,7 @@ fn spawn_packet(id: i32, t: &Thrown) -> Writer {
 }
 
 /// The thrown item, which the client draws (data index 8, an item stack).
-fn item_data(id: i32, t: &Thrown) -> Writer {
+pub(super) fn item_data(id: i32, t: &Thrown) -> Writer {
     const DATA_ITEM: u8 = 8;
     const SERIALIZER_ITEM_STACK: i32 = 7;
     let packet = Writer::packet(clientbound::SET_ENTITY_DATA)
@@ -120,6 +197,20 @@ fn item_data(id: i32, t: &Thrown) -> Writer {
 }
 
 impl World {
+    /// The ender pearls the player `owner` has in flight here are gone.
+    pub(super) fn pearls_vanish(&mut self, owner: u128) {
+        let gone: Vec<i32> = self
+            .thrown
+            .iter()
+            .filter(|(_, t)| t.owner == Some(owner) && t.kind == ThrownKind::EnderPearl)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in gone {
+            self.thrown.remove(&id);
+            self.broadcast(items::remove_entity(id), None);
+        }
+    }
+
     /// Throws what player `id` holds in `hand`, if it is something thrown. Returns
     /// whether it was.
     pub(super) fn throw_held(&mut self, id: i32, hand: i32) -> bool {
@@ -140,11 +231,13 @@ impl World {
         }
         let (eye, look, _) = p.eye_ray();
         let survival = p.survival();
+        let owner = Some(p.profile.uuid);
         let thrown = Thrown {
             kind,
             pos: eye,
             vel: look.map(|v| v * SPEED),
             thrower: id,
+            owner,
             age: 0,
             stack: stack.with_count(1),
         };
@@ -188,6 +281,7 @@ impl World {
             pos,
             vel,
             thrower: 0,
+            owner: None,
             age: 0,
             stack,
         };
@@ -208,6 +302,7 @@ impl World {
             pos,
             vel,
             thrower,
+            owner: None,
             age: 0,
             stack: Stack::new(item, 1),
         };
@@ -234,6 +329,7 @@ impl World {
             pos,
             vel,
             thrower,
+            owner: None,
             age: 0,
             stack,
         };
@@ -259,6 +355,10 @@ impl World {
             let Some(mut t) = self.thrown.remove(&id) else {
                 continue;
             };
+            if t.kind == ThrownKind::EnderPearl && !self.pearl_may_fly(&t) {
+                self.thrown.insert(id, t);
+                continue;
+            }
             t.age += 1;
             if t.age > LIFETIME || t.pos[1] < f64::from(MIN_Y - 64) {
                 self.broadcast(items::remove_entity(id), None);
@@ -281,6 +381,23 @@ impl World {
                 }
             }
         }
+    }
+
+    /// Ender pearls keep the chunks they fly into loaded. Whether the next one is there.
+    /// One left behind by a player who is not in the game hangs still until they are.
+    fn pearl_may_fly(&mut self, t: &Thrown) -> bool {
+        if let Some(owner) = t.owner {
+            if self.player_with(owner).is_none() && !self.tab.has(owner) {
+                return false;
+            }
+        }
+        let next = [0, 1, 2].map(|i| t.pos[i] + t.vel[i]);
+        let (cx, cz) = super::block_index::cell_of(next).chunk();
+        if self.chunks.contains_key(&(cx, cz)) && !self.tick.is_multiple_of(PEARL_TICKET_TICKS) {
+            return true;
+        }
+        self.crossing.hold((cx, cz), self.tick);
+        self.ensure_chunk(cx, cz)
     }
 
     fn thrown_flight(&mut self, t: &mut Thrown) -> Option<Hit> {
@@ -313,8 +430,12 @@ impl World {
                 t.pos = next;
                 return Some(Hit::Mob(id));
             }
-            if t.kind == ThrownKind::EnderPearl && self.pearl_in_gateway(next, t.thrower) {
-                return Some(Hit::Gateway);
+            if t.kind == ThrownKind::EnderPearl {
+                // They may have logged in again since.
+                let thrower = t.owner.and_then(|o| self.player_with(o));
+                if self.pearl_in_gateway(next, thrower.unwrap_or(t.thrower)) {
+                    return Some(Hit::Gateway);
+                }
             }
             if self.shoot_crystal(next, t.thrower)
                 || self.dragon_at(next)
@@ -329,7 +450,10 @@ impl World {
     }
 
     fn thrown_hits(&mut self, t: &Thrown, hit: Hit) {
-        let thrower = self.players.contains_key(&t.thrower).then_some(t.thrower);
+        let thrower = match t.owner {
+            Some(owner) => self.player_with(owner),
+            None => self.players.contains_key(&t.thrower).then_some(t.thrower),
+        };
         let horizontal = t.vel[0].hypot(t.vel[2]).max(1e-9);
         let away = [t.vel[0] / horizontal, t.vel[2] / horizontal];
         match (t.kind, hit) {
@@ -396,18 +520,18 @@ impl World {
                 self.spawn_xp(t.pos, amount as i32);
             }
             ThrownKind::EnderPearl => {
-                let Some(id) = thrower.filter(|id| self.players[id].alive) else {
-                    return;
-                };
-                self.play_sound_at("minecraft:entity.player.teleport", t.pos, 1.0, 1.0, None);
-                self.teleport(id, t.pos);
-                self.damage(id, PEARL_DAMAGE, Damage::Fall);
-                // One pearl in twenty brings an endermite along.
-                if self.rng.below(20) == 0
-                    && crate::rules::difficulty() != crate::rules::Difficulty::Peaceful
-                {
-                    let mite = Mob::new(MobKind::Endermite, t.pos, &mut self.rng);
-                    self.mobs.insert(next_entity_id(), mite);
+                match thrower {
+                    Some(id) if self.players[&id].alive => {
+                        self.teleport(id, t.pos);
+                        self.pearl_took(id);
+                    }
+                    Some(_) => {}
+                    // It finds them in another dimension too.
+                    None => {
+                        if let Some(owner) = t.owner {
+                            self.pearl_elsewhere(owner, t.pos);
+                        }
+                    }
                 }
             }
             ThrownKind::Egg if self.rng.below(8) == 0 => {

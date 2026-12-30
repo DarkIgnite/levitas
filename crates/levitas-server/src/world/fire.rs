@@ -32,14 +32,18 @@ impl World {
             self.set_block_updating(pos, with(clicked, "lit", "true"));
         } else {
             let target = offset(pos, face);
-            let Some(fire) = fire_for(target, &mut |q| self.block(q)) else {
-                return false;
-            };
-            self.light_fire(target, fire);
+            // Even where fire could not burn, it lights a portal.
+            if !self.try_light_portal(target) {
+                let Some(fire) = fire_for(target, &mut |q| self.block(q)) else {
+                    return false;
+                };
+                self.light_fire(target, fire);
+            }
+            let placed = self.block(target);
             self.block_event_heard(
                 super::vibrations::Event::BlockPlace,
                 target,
-                super::vibrations::Cause::player(id).with_block(fire),
+                super::vibrations::Cause::player(id).with_block(placed),
             );
         }
         self.play_sound("minecraft:item.flintandsteel.use", pos, None);

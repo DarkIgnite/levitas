@@ -31,6 +31,13 @@ const DIRECTIONS: [(i32, i32, i32); 6] = [
 /// redstone lamps, candles) give off light only while lit.
 pub fn emission(state: u16) -> u8 {
     let info = BlockInfo::of(state);
+    if info.name == "minecraft:respawn_anchor" {
+        // 3 with the first charge, 4 more with each other one.
+        let charges: Option<u8> = info.property(state, "charges").and_then(|c| c.parse().ok());
+        return charges
+            .filter(|&c| c > 0)
+            .map_or(0, |c| (4 * c - 1).min(15));
+    }
     match info.property(state, "lit") {
         Some("false") => 0,
         Some("true") => match info.name {

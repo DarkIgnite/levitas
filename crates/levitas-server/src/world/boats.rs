@@ -32,8 +32,8 @@ const GRAVITY: f64 = 0.04;
 
 pub struct Boat {
     /// The entity and item name (`minecraft:oak_boat`, `minecraft:bamboo_raft`, ...).
-    kind: &'static str,
-    uuid: u128,
+    pub(super) kind: &'static str,
+    pub(super) uuid: u128,
     pub pos: [f64; 3],
     yaw: f32,
     fall: f64,

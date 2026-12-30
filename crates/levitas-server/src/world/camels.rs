@@ -199,6 +199,11 @@ fn rider(mob: &Mob) -> Option<i32> {
     mob.horse.as_ref().and_then(|h| h.rider)
 }
 
+/// Puts a player who came through a portal on the camel `id` back behind its rider.
+pub(super) fn sit_behind(w: &mut World, player: i32, id: i32) {
+    w.take_back_seat(player, id, "");
+}
+
 pub(super) fn spawned(w: &mut World, mob: &mut Mob, _biome: &str) {
     let mut c = Camel::new();
     c.pose_timer = Some(roll(&mut w.rng, STAND_TICKS));

@@ -495,6 +495,10 @@ impl World {
                     return true;
                 };
                 let state = self.block(pos);
+                if self.is_off_limits(id, pos) {
+                    self.send(id, block_update(pos, state));
+                    return true;
+                }
                 let Some(fluid) = fluid_at(state).filter(|f| f.source) else {
                     return true;
                 };
@@ -528,6 +532,12 @@ impl World {
                 let Some((hit, face)) = self.ray_cast(eye, look, reach, false) else {
                     return true;
                 };
+                if self.is_off_limits(id, hit) {
+                    let pos = offset(hit, face);
+                    let state = self.block(pos);
+                    self.send(id, block_update(pos, state));
+                    return true;
+                }
                 // In the Nether water boils away as it is poured.
                 if fluid == Fluid::Water && self.dimension.ultrawarm() {
                     let pos = offset(hit, face);
@@ -547,7 +557,11 @@ impl World {
                         offset(hit, face)
                     };
                     let there = self.block(pos);
-                    if !(can_hold_fluid(there) || fluid_at(there).is_some_and(|f| !f.source)) {
+                    if !(can_hold_fluid(there)
+                        || fluid_at(there).is_some_and(|f| !f.source)
+                        // Poured into a Nether portal it takes its place.
+                        || blocks::name(there) == "minecraft:nether_portal")
+                    {
                         return true;
                     }
                     if !is_air(there) && fluid_at(there).is_none() {

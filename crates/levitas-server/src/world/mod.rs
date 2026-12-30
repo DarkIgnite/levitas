@@ -19,6 +19,7 @@ mod bees;
 mod block_index;
 mod block_ticks;
 mod boats;
+mod border;
 mod breeding;
 mod breezes;
 mod brewing;
@@ -42,6 +43,9 @@ mod copper_golems;
 mod crafter;
 mod creakings;
 mod critters;
+mod crossing;
+#[cfg(test)]
+mod crossing_tests;
 mod crystals;
 mod devices;
 pub mod dimension;
@@ -97,6 +101,9 @@ mod monsters;
 mod natural_spawning;
 mod nature;
 mod ocelots;
+mod orders;
+#[cfg(test)]
+mod orders_tests;
 mod pandas;
 mod parrots;
 mod pathfinding;
@@ -107,15 +114,19 @@ mod plates;
 mod player_looks;
 mod player_spears;
 mod portal;
+mod portal_index;
 mod rabbits;
 mod raids;
 mod ranged;
 mod redstone;
 #[cfg(test)]
 mod redstone_machines;
+mod respawning;
 mod riding_input;
 mod rockets;
 mod saved_entities;
+mod saved_flights;
+mod selectors;
 #[cfg(test)]
 mod sensing_tests;
 mod shelves;
@@ -127,6 +138,7 @@ mod sniffers;
 mod spawners;
 mod spears;
 mod spiders;
+mod sponges;
 mod stats;
 mod storage;
 mod stores;
@@ -259,6 +271,42 @@ pub enum Event {
     },
     /// A player handed over from another dimension.
     Arrive(Box<travel::Arrival>),
+    /// An entity from another dimension.
+    Cross(Box<crossing::Traveller>),
+    /// The ender pearl of a player landed at `pos` in `to`, another dimension.
+    Pearl {
+        owner: u128,
+        to: Dimension,
+        pos: [f64; 3],
+    },
+    /// Whoever threw these ender pearls died.
+    PearlsVanish {
+        owner: u128,
+    },
+    /// Something a command does to players or entities here, and what came of it in
+    /// another dimension.
+    Errand(Box<orders::Errand>),
+    Answer {
+        ticket: u64,
+        tally: orders::Tally,
+        more: usize,
+    },
+    /// A command takes someone to a player here.
+    Fetch(Box<orders::Fetch>),
+    /// A command goes on here.
+    Relay(Box<orders::Relay>),
+    /// Everything is to be saved now.
+    Save,
+    /// What time it is in the overworld.
+    Time {
+        day_time: i64,
+    },
+    /// The dimension `from` sends nobody any more, the server being about to stop.
+    /// `done` is answered once this one has saved.
+    Stopping {
+        from: Dimension,
+        done: Option<oneshot::Sender<()>>,
+    },
     /// A message for every player here, sent from another dimension.
     Announce {
         frame: Frame,
@@ -567,6 +615,14 @@ struct Player {
     respawn: Option<BlockPos>,
     /// Whether `respawn` was set by /spawnpoint (and needs no bed).
     respawn_forced: bool,
+    /// The dimension `respawn` is in, and the way a player faces there.
+    respawn_in: Dimension,
+    respawn_yaw: f32,
+    /// The dimension the player is in (or on the way to).
+    in_dimension: Dimension,
+    /// Until which tick their first move after coming into this dimension has to be near
+    /// where they are; none once they made it.
+    arrived: Option<u64>,
     /// The saved player file as it was read: keys Levitas does not manage (the ender
     /// chest, the recipe book, abilities, ...) are written back unchanged.
     saved_extra: levitas_nbt::Compound,
@@ -691,6 +747,10 @@ impl Player {
             sleep_ticks: 0,
             respawn: None,
             respawn_forced: false,
+            respawn_in: Dimension::Overworld,
+            respawn_yaw: 0.0,
+            in_dimension: Dimension::Overworld,
+            arrived: None,
             saved_extra: levitas_nbt::Compound::new(),
             sent_attributes: None,
             attack_reset: 0,
@@ -790,13 +850,19 @@ struct World {
     dimension: Dimension,
     /// The other dimensions' world tasks.
     links: HashMap<Dimension, mpsc::Sender<Event>>,
-    /// One forwarder per other dimension, so server-wide messages (the tab list's
-    /// adds and removes among them) arrive there in the order they were sent.
-    forwarders: HashMap<Dimension, mpsc::UnboundedSender<Frame>>,
+    /// One forwarder per other dimension, so what is sent there (travellers, and
+    /// server-wide messages, the tab list's adds and removes among them) arrives in the
+    /// order it was sent.
+    forwarders: HashMap<Dimension, mpsc::UnboundedSender<Event>>,
     /// The player list of the whole server, shared with the other dimensions.
     tab: tablist::TabList,
-    /// Nether portals in this dimension, for travellers to come out of.
-    portals: Vec<portal::KnownPortal>,
+    /// Nether portals in the chunks not in memory, for travellers to come out of.
+    portals: portal_index::Portals,
+    /// Who and what is on the way between this dimension and the others.
+    crossing: crossing::Crossings,
+    border: border::Border,
+    /// Commands other dimensions have a part in.
+    orders: orders::Orders,
     /// The world folder: level.dat, data/, dimensions/ and players/.
     dir: PathBuf,
     storage: RegionStorage,
@@ -972,7 +1038,10 @@ impl World {
             links: HashMap::new(),
             forwarders: HashMap::new(),
             tab: tablist::TabList::default(),
-            portals: Self::load_portals(&folder),
+            portals: portal_index::Portals::load(&folder),
+            border: border::Border::load(&folder),
+            crossing: Default::default(),
+            orders: Default::default(),
             storage: RegionStorage::new(folder.join("region")),
             entity_storage: RegionStorage::new(folder.join("entities")),
             mobs: HashMap::new(),
@@ -1091,17 +1160,33 @@ impl World {
                 out,
                 route,
                 settings,
-            } => self.join(id, profile, out, route, settings),
-            Event::Arrive(arrival) => self.arrive(*arrival),
-            Event::Announce { frame } => {
-                for p in self.players.values_mut() {
-                    p.deliver(&frame);
-                }
-            }
+            } => self.log_in(crossing::Login {
+                id,
+                profile,
+                out,
+                route,
+                settings,
+            }),
+            Event::Arrive(arrival) => self.player_comes(arrival),
+            Event::Cross(traveller) => self.entity_comes(traveller),
+            Event::PearlsVanish { owner } => self.pearls_vanish(owner),
+            Event::Pearl { owner, to, pos } => self.pearl_calls(owner, to, pos),
+            Event::Errand(errand) => self.errand_comes(errand),
+            Event::Answer {
+                ticket,
+                tally,
+                more,
+            } => self.answered(ticket, tally, more),
+            Event::Fetch(fetch) => self.fetch_comes(fetch),
+            Event::Relay(relay) => self.relayed(relay),
+            Event::Save => self.save_all(),
+            Event::Time { day_time } => self.clock_set(day_time),
+            Event::Stopping { from, done } => self.stopped_sending(from, done),
+            Event::Announce { frame } => self.announce_here(&frame),
             Event::Direct { name, frame } => {
-                for p in self
-                    .players
-                    .values_mut()
+                let here = self.players.values_mut();
+                for p in here
+                    .chain(self.crossing.waiting_players())
                     .filter(|p| p.profile.name.eq_ignore_ascii_case(&name))
                 {
                     p.deliver(&frame);
@@ -1309,21 +1394,27 @@ impl World {
             Event::Shutdown { done } => {
                 // The overworld, where shutdown starts, has the other dimensions save
                 // too; `done` waits for all of them.
-                let mut others = Vec::new();
-                let links = if self.dimension == Dimension::Overworld {
-                    self.links.values().cloned().collect()
-                } else {
-                    Vec::new()
-                };
-                for link in links {
-                    let (tx, rx) = oneshot::channel();
-                    if link.try_send(Event::Shutdown { done: tx }).is_ok() {
-                        others.push(rx);
+                let (mine, saved) = oneshot::channel();
+                let mut all = vec![saved];
+                self.begin_stopping(Some(mine));
+                if self.dimension == Dimension::Overworld {
+                    for to in Dimension::ALL {
+                        if self.links.contains_key(&to) {
+                            let (tx, rx) = oneshot::channel();
+                            all.push(rx);
+                            let from = self.dimension;
+                            self.post(
+                                to,
+                                Event::Stopping {
+                                    from,
+                                    done: Some(tx),
+                                },
+                            );
+                        }
                     }
                 }
-                self.shutdown();
                 tokio::spawn(async move {
-                    for rx in others {
+                    for rx in all {
                         let _ = rx.await;
                     }
                     let _ = done.send(());
@@ -1414,6 +1505,8 @@ impl World {
             p.mode,
         );
         let uuid = p.profile.uuid;
+        self.tab.set_level(uuid, p.xp_level);
+        self.tab.set_place(uuid, id, self.dimension);
         self.send(id, self.tab.packet(None));
         self.announce_except(self.tab.packet(Some(uuid)), id);
         for packet in spawn_player(id, &self.players[&id]) {
@@ -1438,11 +1531,15 @@ impl World {
                 "Welcome to Levitas, {name}! Survival world. Try /gamemode creative, /give, /kill."
             )),
         );
+        self.mount_comes_along(id);
+        self.pearls_come_along(id);
         self.announce_except(system_chat(&format!("{name} joined the game")), id);
         info!(name, "joined the world ({} online)", self.players.len());
     }
 
     fn leave(&mut self, id: i32) {
+        self.take_mount_along(id);
+        self.take_pearls_along(id);
         self.get_off(id);
         self.wake_up(id);
         self.close_container(id);
@@ -1459,6 +1556,7 @@ impl World {
         let Some(player) = self.players.remove(&id) else {
             return;
         };
+        self.tab.release(player.profile.uuid);
         wardens::forget_tracker(self, player.profile.uuid);
         ONLINE.fetch_sub(1, Ordering::Relaxed);
         self.broadcast(
@@ -1553,6 +1651,10 @@ impl World {
         if !p.alive {
             return;
         }
+        if p.arrived.is_some() && pos.is_some_and(|pos| self.stale_move(id, pos)) {
+            return;
+        }
+        let p = self.players.get_mut(&id).expect("checked above");
         if let Some((yaw, pitch)) = rot {
             p.yaw = yaw;
             p.pitch = pitch;
@@ -1718,6 +1820,10 @@ impl World {
         let tool = p.inventory.held(p.held).item;
         let started = p.digging;
         match status {
+            DIG_START | DIG_FINISH if alive && self.is_off_limits(id, pos) => {
+                let state = self.block(pos);
+                self.send(id, block_update(pos, state));
+            }
             DIG_START | DIG_FINISH if alive => {
                 let state = self.block(pos);
                 if status == DIG_START
@@ -2052,6 +2158,8 @@ impl World {
         self.tick_block_events();
         if self.dimension.has_sky() {
             self.tick_time();
+        } else if crate::rules::bool("advance_time") {
+            self.day_time += 1;
         }
         self.tick_weather_effects();
         self.tick_touched_blocks();
@@ -2085,6 +2193,9 @@ impl World {
         self.tick_survival();
         self.tick_hazards();
         self.tick_potent_sulfur();
+        self.tick_crossings();
+        self.tick_orders();
+        self.tick_border();
         self.tick_portals();
         self.tick_end_portals();
         self.tick_dragon_fight();

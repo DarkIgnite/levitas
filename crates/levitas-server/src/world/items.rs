@@ -27,8 +27,8 @@ const SERIALIZER_ITEM_STACK: i32 = 7;
 
 pub struct ItemEntity {
     stack: Stack,
-    pos: [f64; 3],
-    vel: [f64; 3],
+    pub(super) pos: [f64; 3],
+    pub(super) vel: [f64; 3],
     on_ground: bool,
     /// Negative for those that stay longer.
     age: i32,
@@ -166,7 +166,13 @@ impl World {
         }
     }
 
-    fn spawn_item(&mut self, stack: Stack, pos: [f64; 3], vel: [f64; 3], pickup_delay: u32) -> i32 {
+    pub(super) fn spawn_item(
+        &mut self,
+        stack: Stack,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        pickup_delay: u32,
+    ) -> i32 {
         if stack.is_empty() {
             return 0;
         }

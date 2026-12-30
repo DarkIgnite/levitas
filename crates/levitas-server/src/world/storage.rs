@@ -556,12 +556,13 @@ impl Player {
             .with("Inventory", inventory)
             .with("equipment", equipment);
         let mut nbt = match self.respawn {
-            Some(bed) => nbt.with(
+            Some(at) => nbt.with(
                 "respawn",
                 Compound::new()
-                    .with("pos", vec![bed.x, bed.y, bed.z])
-                    .with("dimension", "minecraft:overworld")
-                    .with("angle", 0.0f32)
+                    .with("pos", vec![at.x, at.y, at.z])
+                    .with("dimension", self.respawn_in.name())
+                    .with("yaw", self.respawn_yaw)
+                    .with("pitch", 0.0f32)
                     .with("forced", self.respawn_forced),
             ),
             None => nbt,
@@ -641,15 +642,16 @@ impl Player {
         }
         self.air = nbt.int("Air").unwrap_or(300).clamp(0, 300) as i32;
         self.fire_ticks = nbt.int("Fire").unwrap_or(0).max(0) as i32;
-        self.respawn_forced = nbt
-            .compound("respawn")
-            .is_some_and(|r| r.int("forced").unwrap_or(0) != 0);
-        self.respawn = nbt
-            .compound("respawn")
-            .filter(|r| {
-                r.str("dimension")
-                    .is_none_or(|d| d == "minecraft:overworld")
-            })
+        let respawn = nbt.compound("respawn");
+        self.respawn_forced = respawn.is_some_and(|r| r.int("forced").unwrap_or(0) != 0);
+        self.respawn_in = respawn
+            .and_then(|r| r.str("dimension"))
+            .and_then(super::dimension::Dimension::from_name)
+            .unwrap_or(super::dimension::Dimension::Overworld);
+        self.respawn_yaw = respawn
+            .and_then(|r| r.float("yaw").or_else(|| r.float("angle")))
+            .unwrap_or(0.0) as f32;
+        self.respawn = respawn
             .and_then(|r| r.int_array("pos"))
             .and_then(|pos| match pos {
                 &[x, y, z] => Some(BlockPos::new(x, y, z)),
@@ -701,7 +703,7 @@ impl Player {
 }
 
 impl World {
-    fn player_path(&self, uuid: u128) -> PathBuf {
+    pub(super) fn player_path(&self, uuid: u128) -> PathBuf {
         self.dir
             .join("players")
             .join("data")
@@ -915,6 +917,7 @@ impl World {
             self.save_player(id);
         }
         self.save_portals();
+        self.save_border();
         self.save_fight();
         self.save_raids();
         if self.dimension != super::dimension::Dimension::Overworld {
@@ -951,7 +954,7 @@ impl World {
             .chunks
             .keys()
             .copied()
-            .filter(|c| !seen.contains(c))
+            .filter(|c| !seen.contains(c) && !self.crossing.holds(*c))
             .collect();
         for (x, z) in unseen {
             self.unload_mobs(x, z);
@@ -960,6 +963,7 @@ impl World {
             }
             self.chunks.remove(&(x, z));
             self.block_entities.retain(|pos, _| pos.chunk() != (x, z));
+            self.portals_leave((x, z));
             super::block_index::chunk_unloaded(self, (x, z));
             self.kept.remove(&(x, z));
             self.unreadable.remove(&(x, z));
@@ -977,6 +981,8 @@ impl World {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for &id in &ids {
             self.close_container(id);
+            self.take_mount_along(id);
+            self.take_pearls_along(id);
         }
         self.broadcast(message, None);
         self.save_all();

@@ -966,6 +966,17 @@ impl World {
         }
     }
 
+    /// The mob or vehicle `id` goes to another dimension: raiders among it and those it
+    /// carries are no part of their raid any more (Raid, "Too far").
+    pub(super) fn desert_raids(&mut self, id: i32) {
+        for rider in self.carried_by(id) {
+            self.desert_raids(rider);
+        }
+        if let Some(raid) = self.mobs.get_mut(&id).and_then(|m| m.raid_id.take()) {
+            self.raider_killed(raid, id);
+        }
+    }
+
     /// A raider's chunk is unloading: it is away, not dead, until the chunk loads again.
     pub(super) fn raider_unloaded(&mut self, id: i32) {
         let Some((raid, uuid)) = self.mobs.get(&id).and_then(|m| Some((m.raid_id?, m.uuid))) else {

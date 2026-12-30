@@ -467,7 +467,7 @@ fn is_lava(w: &World, x: i32, y: i32, z: i32) -> bool {
 pub(super) fn may_spawn(w: &mut World, kind: MobKind, pos: BlockPos, biome: &str) -> bool {
     let up = |dy: i32| BlockPos::new(pos.x, pos.y + dy, pos.z);
     let at = middle(pos);
-    if !w.mob_fits(kind, at) {
+    if !w.border.contains(pos.x, pos.z) || !w.mob_fits(kind, at) {
         return false;
     }
     let sea = w.dimension.sea_level();

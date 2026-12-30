@@ -39,10 +39,10 @@ const SERIALIZER_FLOAT: i32 = 3;
 const SERIALIZER_BOOLEAN: i32 = 8;
 
 pub struct Cart {
-    uuid: u128,
+    pub(super) uuid: u128,
     pub pos: [f64; 3],
     pub(super) vel: [f64; 3],
-    yaw: f32,
+    pub(super) yaw: f32,
     pub rider: Option<i32>,
     /// A mob riding it.
     pub mob: Option<i32>,

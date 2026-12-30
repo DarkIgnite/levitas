@@ -402,52 +402,6 @@ impl World {
             _ => {}
         }
     }
-
-    /// The `/effect` command, on the player who runs it.
-    pub(super) fn effect_command(&mut self, id: i32, args: &[&str]) -> String {
-        const USAGE: &str =
-            "Usage: /effect give <effect> [seconds] [amplifier] or /effect clear [effect]";
-        match args {
-            ["give", effect, rest @ ..] => {
-                let Some(effect_id) = effect_id(effect) else {
-                    return format!("Unknown effect: {effect}");
-                };
-                let duration = match rest.first() {
-                    Some(&"infinite") => INFINITE,
-                    Some(s) => match s.parse::<i32>() {
-                        Ok(seconds) if seconds > 0 => seconds.saturating_mul(20),
-                        _ => return USAGE.to_owned(),
-                    },
-                    None => 30 * 20,
-                };
-                let amplifier = rest.get(1).and_then(|a| a.parse::<u8>().ok()).unwrap_or(0);
-                self.add_effect(
-                    id,
-                    Effect {
-                        id: effect_id,
-                        duration,
-                        amplifier,
-                    },
-                );
-                format!(
-                    "Applied effect {}",
-                    effect_name(effect_id).unwrap_or(effect)
-                )
-            }
-            ["clear"] => format!("Removed {} effects", self.clear_effects(id)),
-            ["clear", effect] => match effect_id(effect) {
-                Some(effect_id) if self.remove_effect(id, effect_id) => {
-                    format!(
-                        "Removed effect {}",
-                        effect_name(effect_id).unwrap_or(effect)
-                    )
-                }
-                Some(_) => "You do not have that effect".to_owned(),
-                None => format!("Unknown effect: {effect}"),
-            },
-            _ => USAGE.to_owned(),
-        }
-    }
 }
 
 /// Effects in the vanilla playerdata form (`active_effects`).

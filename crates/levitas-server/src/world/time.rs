@@ -14,10 +14,11 @@ const SLEEP_FROM: i64 = 12_542;
 const SLEEP_UNTIL: i64 = 23_459;
 /// Ticks every player must have slept before the night is skipped.
 const SLEEP_TICKS: u32 = 100;
+/// How often the other dimensions are told the time (they count along in between).
+const TIME_SHARE_TICKS: u64 = 1200;
 /// How often the time is sent to players (the client advances it in between).
 const TIME_SYNC_TICKS: u64 = 20;
 
-const GAME_EVENT_NO_RESPAWN_BLOCK: u8 = 0;
 const GAME_EVENT_START_RAINING: u8 = 1;
 const GAME_EVENT_STOP_RAINING: u8 = 2;
 const GAME_EVENT_RAIN_LEVEL: u8 = 7;
@@ -91,6 +92,7 @@ impl World {
     /// Time and weather for a player who just joined or respawned.
     pub(super) fn send_time_and_weather(&mut self, id: i32) {
         self.send(id, self.time_packet());
+        self.send_border(id);
         if self.dimension.has_sky() && self.weather.is_raining() {
             self.send(id, game_event(GAME_EVENT_START_RAINING, 0.0));
             self.send(
@@ -114,6 +116,9 @@ impl World {
         self.tick_sleep();
         if self.tick.is_multiple_of(TIME_SYNC_TICKS) {
             self.broadcast(self.time_packet(), None);
+        }
+        if self.tick.is_multiple_of(TIME_SHARE_TICKS) {
+            self.share_time();
         }
     }
 
@@ -249,9 +254,13 @@ impl World {
         }
         if !straw {
             let p = self.players.get_mut(&id).expect("player exists");
-            let new_spawn = p.respawn != Some(head);
+            let new_spawn =
+                p.respawn != Some(head) || p.respawn_forced || p.respawn_in != self.dimension;
             p.respawn = Some(head);
+            p.respawn_in = self.dimension;
             p.respawn_forced = false;
+            // Which side of the bed they get up on depends on where they looked.
+            p.respawn_yaw = p.yaw;
             if new_spawn {
                 self.send(id, action_bar("Respawn point set"));
             }
@@ -399,6 +408,7 @@ impl World {
         w.raining = false;
         w.thundering = false;
         self.broadcast(self.time_packet(), None);
+        self.share_time();
         let sleepers: Vec<i32> = self
             .players
             .iter()
@@ -409,40 +419,13 @@ impl World {
             self.wake_up(id);
         }
     }
-
-    /// Where a player respawns: on their bed if it is still there, otherwise at the
-    /// world spawn (and they are told their bed is missing).
-    pub(super) fn respawn_point(&mut self, id: i32) -> [f64; 3] {
-        let Some(bed) = self.players.get(&id).and_then(|p| p.respawn) else {
-            return self.spawn;
-        };
-        if self.players[&id].respawn_forced {
-            return [
-                f64::from(bed.x) + 0.5,
-                f64::from(bed.y),
-                f64::from(bed.z) + 0.5,
-            ];
-        }
-        if blocks::is_bed(self.block(bed)) {
-            return [
-                f64::from(bed.x) + 0.5,
-                f64::from(bed.y) + BED_HEIGHT,
-                f64::from(bed.z) + 0.5,
-            ];
-        }
-        if let Some(p) = self.players.get_mut(&id) {
-            p.respawn = None;
-        }
-        self.send(id, game_event(GAME_EVENT_NO_RESPAWN_BLOCK, 0.0));
-        self.spawn
-    }
 }
 
-fn game_event(event: u8, value: f32) -> Writer {
+pub(super) fn game_event(event: u8, value: f32) -> Writer {
     Writer::packet(clientbound::GAME_EVENT).u8(event).f32(value)
 }
 
-fn action_bar(text: &str) -> Writer {
+pub(super) fn action_bar(text: &str) -> Writer {
     Writer::packet(clientbound::SYSTEM_CHAT)
         .text(text)
         .bool(true)

@@ -38,6 +38,11 @@ impl World {
             return self.ack(id, sequence);
         };
 
+        if self.is_off_limits(id, pos) {
+            self.resync_around(id, offset(pos, face));
+            return self.ack(id, sequence);
+        }
+
         // Using a container or a door works unless sneaking with something in hand.
         let clicked = self.block(pos);
         let may_use = hand == 0 && !(sneaking && !stack.is_empty());
@@ -64,7 +69,8 @@ impl World {
                 || self.use_jukebox(id, slot, pos, clicked)
                 || self.use_lectern(id, slot, pos, clicked)
                 || self.use_cauldron(id, slot, pos, clicked)
-                || self.use_flower_pot(id, slot, pos, clicked))
+                || self.use_flower_pot(id, slot, pos, clicked)
+                || self.use_respawn_anchor(id, slot, pos, clicked))
         {
             return self.ack(id, sequence);
         }
@@ -314,6 +320,7 @@ impl World {
         if !self.chunks.contains_key(&pos.chunk()) {
             return;
         }
+        self.sponge_reacts(pos, state);
         let can_fall = if blocks::is_gravity_block(state) {
             pos.y > MIN_Y && blocks::can_fall_through(self.block(offset(pos, Dir::Down)))
         } else if blocks::is_stalactite(state) {
