@@ -1001,7 +1001,7 @@ fn tick_skulls(w: &mut World, state: &mut State) {
 
 /// Moves a skull along its velocity, stopping at the first block or entity. Withers
 /// are flown through.
-fn skull_flight(w: &World, s: &mut Skull) -> Option<Hit> {
+fn skull_flight(w: &mut World, s: &mut Skull) -> Option<Hit> {
     let speed = (s.vel[0] * s.vel[0] + s.vel[1] * s.vel[1] + s.vel[2] * s.vel[2]).sqrt();
     let steps = (speed / SAMPLE).ceil().max(1.0) as usize;
     let step = s.vel.map(|v| v / steps as f64);
@@ -1047,7 +1047,7 @@ fn skull_flight(w: &World, s: &mut Skull) -> Option<Hit> {
             s.pos = next;
             return Some(bodies.swap_remove(i).0);
         }
-        if w.point_in_block(next) {
+        if w.shoot_knot(next) || w.point_in_block(next) {
             return Some(Hit::Block);
         }
         s.pos = next;

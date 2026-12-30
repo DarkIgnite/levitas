@@ -176,7 +176,7 @@ impl World {
                     r.vel[1] += 0.04;
                 }
                 let next = [0, 1, 2].map(|i| r.pos[i] + r.vel[i]);
-                if self.point_in_block(next) {
+                if (r.angled && self.shoot_knot(next)) || self.point_in_block(next) {
                     burst = true;
                 } else {
                     r.pos = next;

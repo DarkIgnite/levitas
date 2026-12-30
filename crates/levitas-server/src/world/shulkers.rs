@@ -482,9 +482,10 @@ impl World {
                 next[1].floor() as i32,
                 next[2].floor() as i32,
             );
-            if self
-                .loaded_block(cell)
-                .is_none_or(|s| !collision_boxes(s).is_empty())
+            if self.shoot_knot(next)
+                || self
+                    .loaded_block(cell)
+                    .is_none_or(|s| !collision_boxes(s).is_empty())
             {
                 self.play_sound_at("minecraft:entity.shulker_bullet.hit", b.pos, 1.0, 1.0, None);
                 self.broadcast(items::remove_entity(id), None);

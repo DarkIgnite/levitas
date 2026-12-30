@@ -1984,11 +1984,25 @@ mod tests {
         w.use_lead_on_mob(alice, a, slot);
         let fence_state = w.block(post);
         w.use_fence(alice, post, fence_state);
-        // An egg thrown at the post, from the other side of it.
-        assert!(!w.shoot_knot([2.5, -58.0, 2.5]), "above it");
-        assert!(w.mobs[&a].leash.is_some());
-        let at = [2.5, -59.4, 2.5 - 0.25];
-        assert!(w.shoot_knot(at));
+        let shoot = |w: &mut World, y: f64| {
+            let shot = super::super::arrows::Shot {
+                from: [2.5, y, 6.5],
+                dir: [0.0, 0.0, -1.0],
+                speed: 2.0,
+                inaccuracy: 0.0,
+                critical: false,
+                base_damage: 2.0,
+                pickup: true,
+                ..Default::default()
+            };
+            w.shoot_arrow(alice, true, shot);
+            for _ in 0..4 {
+                w.tick_arrows();
+            }
+        };
+        shoot(&mut w, -57.0);
+        assert!(w.mobs[&a].leash.is_some(), "above it");
+        shoot(&mut w, -59.4);
         assert!(w.mobs[&a].leash.is_none());
         assert!(state(&w).unwrap().knots.is_empty());
         assert_eq!(leads_on_ground(&w), 1);
