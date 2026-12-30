@@ -210,4 +210,27 @@ mod tests {
         w.set_block_updating(pos, sponges().1);
         assert_eq!(w.block(pos), sponges().0);
     }
+
+    #[test]
+    fn drying_a_sponge_fills_the_bucket_under_it() {
+        let mut w = world(Dimension::Overworld);
+        let at = BlockPos::new(1, -60, 1);
+        let furnace = BlockInfo::by_name("minecraft:furnace").unwrap();
+        w.set_block(at, furnace.default_state);
+        let mut entity = containers::BlockEntity::for_block(furnace.default_state).unwrap();
+        let item = |name: &str| Stack::new(ItemInfo::id_of(name).unwrap(), 1);
+        entity.stacks_mut()[0] = item("minecraft:wet_sponge");
+        // It lights with the last of its fuel; the bucket comes after.
+        entity.stacks_mut()[1] = item("minecraft:coal");
+        w.block_entities.insert(at, entity);
+        w.tick_furnaces();
+        w.block_entities.get_mut(&at).unwrap().stacks_mut()[1] = item("minecraft:bucket");
+        for _ in 0..200 {
+            w.tick_furnaces();
+        }
+        let items = w.block_entities[&at].stacks();
+        assert!(items[0].is_empty());
+        assert!(items[1].is_named("minecraft:water_bucket"));
+        assert!(items[2].is_named("minecraft:sponge"));
+    }
 }

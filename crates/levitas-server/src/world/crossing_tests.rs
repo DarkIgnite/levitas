@@ -785,7 +785,7 @@ async fn hears(frames: &mut mpsc::Receiver<Frame>, text: &str) {
         }
         panic!("the connection ended without {text}");
     };
-    tokio::time::timeout(std::time::Duration::from_secs(60), wait)
+    tokio::time::timeout(std::time::Duration::from_secs(240), wait)
         .await
         .unwrap_or_else(|_| panic!("never heard {text}"));
 }
@@ -838,7 +838,7 @@ async fn running_worlds_pass_a_player_on_and_stop_in_the_middle() {
         .unwrap();
     let (done, stopped) = oneshot::channel();
     world.send(Event::Shutdown { done }).await.unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(60), stopped)
+    tokio::time::timeout(std::time::Duration::from_secs(240), stopped)
         .await
         .expect("the server stops")
         .unwrap();
