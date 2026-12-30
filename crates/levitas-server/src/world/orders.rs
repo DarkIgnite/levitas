@@ -1215,7 +1215,7 @@ impl World {
         };
         let at = match rest.len() {
             0 => super::block_index::cell_of(src.pos),
-            3 | 4 | 5 => src.block(&rest[..3]).ok_or(USAGE)?,
+            3..=5 => src.block(&rest[..3]).ok_or(USAGE)?,
             _ => return Err(USAGE.to_owned()),
         };
         let yaw = match rest.get(3) {

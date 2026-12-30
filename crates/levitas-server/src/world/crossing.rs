@@ -48,6 +48,7 @@ const ROOT_VEHICLE: &str = "RootVehicle";
 const END_PORTAL_HEIGHT: f64 = 0.75;
 
 /// What travels: as it is where nothing refers to it, in its saved form otherwise.
+#[allow(clippy::large_enum_variant)] // travellers are boxed as a whole
 pub(super) enum Cargo {
     /// A mob, boat or minecart with all that sits on it.
     Saved(Compound),

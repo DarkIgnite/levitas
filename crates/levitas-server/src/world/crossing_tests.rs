@@ -732,7 +732,7 @@ async fn piglins_and_hoglins_turn_after_the_trip_to_the_overworld() {
         let (anna, _frames, _) = realm.player(Dimension::Overworld, "Anna", [12.5, -60.0, 12.5]);
         let w = realm.at(Dimension::Overworld);
         w.players.get_mut(&anna).unwrap().mode = GAME_MODE_CREATIVE;
-        w.chunk(0, 0);
+        w.update_view(anna);
         let w = realm.at(Dimension::Nether);
         w.chunk(0, 0);
         let mut mob = Mob::new(kind, [5.5, -60.0, 5.5], &mut w.rng);
@@ -773,4 +773,87 @@ async fn pearls_vanish_when_their_thrower_dies_elsewhere() {
         .damage(anna, f32::MAX, survival::Damage::Kill);
     realm.deliver().await;
     assert!(realm.at(Dimension::Nether).thrown.is_empty());
+}
+
+/// Reads what a player is sent until `text` is in it.
+async fn hears(frames: &mut mpsc::Receiver<Frame>, text: &str) {
+    let wait = async {
+        while let Some(f) = frames.recv().await {
+            if String::from_utf8_lossy(&f).contains(text) {
+                return;
+            }
+        }
+        panic!("the connection ended without {text}");
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(60), wait)
+        .await
+        .unwrap_or_else(|_| panic!("never heard {text}"));
+}
+
+/// The real thing: three world tasks, a player going from one to the next by command,
+/// and the server stopping right behind the last one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn running_worlds_pass_a_player_on_and_stop_in_the_middle() {
+    let dir = temp_dir();
+    let new = NewWorld {
+        kind: WorldKind::Flat,
+        seed: Some(0),
+    };
+    let join = |world: &mpsc::Sender<Event>| {
+        let (out, frames) = mpsc::channel(100_000);
+        let route = watch::channel(world.clone()).0;
+        let id = next_entity_id();
+        let event = Event::Join {
+            id,
+            profile: profile("Rana"),
+            out,
+            route: route.clone(),
+            settings: (0, 0),
+        };
+        (id, event, frames, route)
+    };
+    let command = |id: i32, line: &str| Event::Command {
+        id,
+        command: line.to_owned(),
+    };
+
+    let world = spawn(dir.clone(), new);
+    let (id, event, mut frames, route) = join(&world);
+    world.send(event).await.unwrap();
+    hears(&mut frames, "Welcome").await;
+    world.send(command(id, "give @s diamond 7")).await.unwrap();
+    hears(&mut frames, "Gave 7").await;
+    world
+        .send(command(id, "execute in the_end run tp @s 0.5 90 0.5"))
+        .await
+        .unwrap();
+    hears(&mut frames, "Teleported Rana").await;
+    // Their connection leads to the End by now; the server's answer comes from there.
+    let end = route.borrow().clone();
+    assert!(!end.same_channel(&world));
+    end.send(command(id, "give @a emerald 3")).await.unwrap();
+    hears(&mut frames, "Gave 3").await;
+    end.send(command(id, "execute in overworld run tp @s 4.5 80 4.5"))
+        .await
+        .unwrap();
+    let (done, stopped) = oneshot::channel();
+    world.send(Event::Shutdown { done }).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(60), stopped)
+        .await
+        .expect("the server stops")
+        .unwrap();
+
+    // Once more: everything they had is there, once, on whichever side they were.
+    let world = spawn(dir, new);
+    let (id, event, mut frames, route) = join(&world);
+    world.send(event).await.unwrap();
+    hears(&mut frames, "Welcome").await;
+    let here = route.borrow().clone();
+    here.send(command(id, "clear @s diamond 0")).await.unwrap();
+    hears(&mut frames, "Found 7").await;
+    here.send(command(id, "clear @s emerald 0")).await.unwrap();
+    hears(&mut frames, "Found 3").await;
+    let (done, stopped) = oneshot::channel();
+    world.send(Event::Shutdown { done }).await.unwrap();
+    stopped.await.unwrap();
 }
