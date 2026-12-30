@@ -207,6 +207,20 @@ fn shape_of(state: u16) -> &'static str {
 }
 
 impl Cart {
+    /// The way it goes, or went last: one step east or west, or south or north.
+    pub(super) fn heading(&self) -> [i32; 2] {
+        let yaw = f64::from(self.yaw).to_radians();
+        let mut d = [yaw.cos(), yaw.sin()];
+        if self.vel[0].hypot(self.vel[2]) > 0.01 {
+            d = [self.vel[0], self.vel[2]];
+        }
+        if d[0].abs() >= d[1].abs() {
+            [if d[0] < 0.0 { -1 } else { 1 }, 0]
+        } else {
+            [0, if d[1] < 0.0 { -1 } else { 1 }]
+        }
+    }
+
     fn new(pos: [f64; 3], rng: &mut Rng) -> Self {
         Cart {
             uuid: (u128::from(rng.next_u64()) << 64) | u128::from(rng.next_u64()),
@@ -318,6 +332,9 @@ impl Cart {
                 .map(|t| (t.to_owned(), nbt.int("LootTableSeed").unwrap_or(0)));
         }
         cart.vel = read("Motion").unwrap_or([0.0; 3]);
+        if let Some(&Tag::Float(yaw)) = nbt.list("Rotation").and_then(|r| r.first()) {
+            cart.yaw = yaw;
+        }
         if let Some(&[a, b, c, d]) = nbt.int_array("UUID") {
             cart.uuid = (u128::from(a as u32) << 96)
                 | (u128::from(b as u32) << 64)
@@ -541,6 +558,9 @@ impl World {
             self.close_cart_viewers(target);
             if let Some(mut cart) = self.carts.remove(&target) {
                 self.broadcast(items::remove_entity(target), None);
+                if let Some(m) = cart.mob.take() {
+                    self.eject(m, cart.pos, cart.heading());
+                }
                 // Its contents spill out (loot not yet rolled is rolled first).
                 self.roll_cart_loot(&mut cart);
                 for &s in cart.chest.iter().flat_map(|c| c.iter()) {
@@ -768,7 +788,7 @@ impl World {
             CartKind::Ride if activated => {
                 if let Some(m) = cart.mob.take() {
                     self.broadcast(passengers(id, None), None);
-                    self.put_beside(m, cart.pos, 1.0);
+                    self.eject(m, cart.pos, cart.heading());
                 }
                 if let Some(rider) = cart.rider.take() {
                     self.players.get_mut(&rider).map(|p| p.riding.take());

@@ -540,6 +540,13 @@ impl World {
             .collect()
     }
 
+    /// For a viewer just shown the mob `id`: the leads it holds. What is on them may have
+    /// been in view all along, tied to a holder their client had forgotten.
+    pub(super) fn held_links(&self, id: i32) -> Vec<Writer> {
+        let held = self.held_by(id).into_iter();
+        held.map(|led| link(led, id)).collect()
+    }
+
     /// The mobs and boats just loaded whose saved holder is the mob or boat `holder`.
     fn waiting_for(&self, holder: i32) -> Vec<i32> {
         let by = match self.mobs.get(&holder) {
@@ -1221,12 +1228,24 @@ impl World {
         state_mut(self).ghast_holders = holding;
     }
 
+    /// Changes a lead to one whose holder is waited for. Clients stop drawing it to where
+    /// the holder last was; `leash_mob` shows it again.
     fn set_leash(&mut self, id: i32, leash: Leash) {
+        let shown = self.leash_of(id).and_then(Leash::holder).is_some();
         if let Some(m) = self.mobs.get_mut(&id) {
             m.leash = Some(leash);
             m.leash_pull = false;
+            if shown {
+                let viewers: Vec<i32> = m.viewers.iter().copied().collect();
+                for v in viewers {
+                    self.send(v, link(id, -1));
+                }
+            }
         } else if let Some(b) = self.boats.get_mut(&id) {
             b.leash = Some(leash);
+            if shown {
+                self.broadcast(link(id, -1), None);
+            }
         }
     }
 
@@ -2006,6 +2025,73 @@ mod tests {
         assert!(w.mobs[&a].leash.is_none());
         assert!(state(&w).unwrap().knots.is_empty());
         assert_eq!(leads_on_ground(&w), 1);
+    }
+
+    #[test]
+    fn snowballs_and_fireballs_untie_knots_too() {
+        for shot in ["snowball", "fireball"] {
+            let (mut w, alice) = world_with_player();
+            let post = BlockPos::new(2, -60, 2);
+            fence(&mut w, post);
+            let a = cow(&mut w, [2.5, -60.0, -1.5]);
+            let slot = hold(&mut w, alice, "minecraft:lead", 1);
+            assert!(w.use_lead_on_mob(alice, a, slot));
+            let fence_state = w.block(post);
+            assert!(w.use_fence(alice, post, fence_state));
+            let from = [2.5, -59.4, 5.5];
+            match shot {
+                "snowball" => w.throw_snowball(alice, from, [0.0, 0.0, -1.5]),
+                _ => w.shoot_fireball(alice, "Alice", from, [0.0, 0.0, -1.0], false),
+            }
+            for _ in 0..40 {
+                w.tick += 1;
+                w.tick_thrown();
+                w.tick_fireballs();
+            }
+            assert!(w.mobs[&a].leash.is_none(), "{shot}");
+            assert!(state(&w).unwrap().knots.is_empty(), "{shot}");
+            assert_eq!(leads_on_ground(&w), 1, "{shot}");
+        }
+    }
+
+    #[test]
+    fn clients_are_told_when_a_holder_goes_and_when_it_comes_into_view() {
+        let (mut w, alice) = world_with_player();
+        let (out, mut frames) = tokio::sync::mpsc::channel(100_000);
+        let bob = next_entity_id();
+        let profile = Profile {
+            name: "Bob".to_owned(),
+            uuid: 12,
+            properties: Vec::new(),
+        };
+        let mut p = Player::new(profile, out, [4.5, -60.0, 4.5]);
+        p.loaded.insert((0, 0));
+        w.players.insert(bob, p);
+        let holder = cow(&mut w, [2.5, -60.0, 0.5]);
+        let led = cow(&mut w, [3.5, -60.0, 0.5]);
+        let uuid = w.mobs[&holder].uuid;
+        w.leash_mob(led, Leash::Mob { id: holder, uuid });
+        let slot = hold(&mut w, alice, "minecraft:lead", 1);
+        assert!(w.use_lead_on_mob(alice, holder, slot));
+        let mut told = |packet: Writer| {
+            let want = packet.into_frame();
+            let mut n = 0;
+            while let Ok(f) = frames.try_recv() {
+                n += usize::from(f[..] == want[..]);
+            }
+            n
+        };
+        // The one led is in view already; its holder is new to Bob.
+        w.mobs.get_mut(&led).unwrap().viewers.insert(bob);
+        for _ in 0..4 {
+            w.tick += 1;
+            w.tick_mobs();
+        }
+        assert!(w.mobs[&holder].viewers.contains(&bob));
+        assert_eq!(told(link(led, holder)), 1);
+        // Alice goes to another dimension: no lead is drawn to where she was.
+        w.holder_leaves(alice, false);
+        assert_eq!(told(link(holder, -1)), 1);
     }
 
     #[test]

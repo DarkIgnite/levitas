@@ -6,9 +6,11 @@
 //!   too big for its boat gets out, hoglins aside. A minecart takes nearly any mob it
 //!   runs into, and those that walk into one on rails.
 //! - A mob cannot get out by itself. Putting a lead on it takes it out (`leads.rs`), and
-//!   so does a powered activator rail; it is put down beside the vehicle, and is not
-//!   picked up again for three seconds (vanilla waits a while too; the wiki gives no
-//!   figure).
+//!   so does a powered activator rail. A minecart puts it down on one of the eight blocks
+//!   around, in the wiki's order, where there is floor and room (as it does when it is
+//!   broken); a boat beside itself, on land if it can. It is not picked up again for
+//!   three seconds (vanilla waits a while too; the wiki gives no figure).
+//! - Mobs in boats and minecarts do not despawn, but for endermites in minecarts.
 //! - Those aboard are saved inside the vehicle, as vanilla's `Passengers`, and sit in it
 //!   again once it is loaded.
 
@@ -95,6 +97,14 @@ fn carrier(w: &World, mob: &Mob) -> Option<i32> {
 /// Whether the mob is saved with the boat or minecart it sits in, not on its own.
 pub(super) fn carried(w: &World, mob: &Mob) -> bool {
     carrier(w, mob).is_some()
+}
+
+/// Whether a mob does not despawn because of the boat or minecart it is in (an endermite
+/// in a minecart still does).
+pub(super) fn kept_aboard(w: &World, mob: &Mob) -> bool {
+    mob.vehicle.is_some_and(|v| {
+        w.boats.contains_key(&v) || (w.carts.contains_key(&v) && mob.kind != MobKind::Endermite)
+    })
 }
 
 /// The chunk the mob's boat or minecart is in, if it sits in one.
@@ -203,9 +213,9 @@ impl World {
             self.put_beside(mob, at, BOAT_WIDTH);
         } else if let Some(cart) = self.carts.get_mut(&v) {
             cart.mob = None;
-            let at = cart.pos;
+            let (at, heading) = (cart.pos, cart.heading());
             self.broadcast(super::minecarts::passengers(v, None), None);
-            self.put_beside(mob, at, CART_WIDTH);
+            self.eject(mob, at, heading);
         } else {
             // Its mount lets go of it on its own turn (`jockeys::tick`).
             let m = self.mobs.get_mut(&mob).expect("has a vehicle");
@@ -216,8 +226,61 @@ impl World {
         }
     }
 
-    /// Puts `mob` down next to the vehicle of `width` at `at` it was in, and keeps it out
-    /// for a while.
+    /// A minecart at `at` going towards `heading` puts `mob` off, onto one of the eight
+    /// blocks around it (Minecart, "Usage"): level with it, else one up, else one down;
+    /// on top of the minecart if none will do.
+    pub(super) fn eject(&mut self, mob: i32, at: [f64; 3], heading: [i32; 2]) {
+        /// Blocks to the right and ahead, in the order they are tried.
+        const AROUND: [[i32; 2]; 8] = [
+            [1, 0],
+            [-1, 0],
+            [1, -1],
+            [-1, -1],
+            [1, 1],
+            [-1, 1],
+            [0, -1],
+            [0, 1],
+        ];
+        let Some((w, h)) = self.mobs.get(&mob).map(Mob::size) else {
+            return;
+        };
+        let [ax, az] = heading;
+        let base = at.map(|v| (v + 0.01).floor() as i32);
+        let spot = [0, 1, -1].into_iter().find_map(|up| {
+            AROUND.into_iter().find_map(|[right, ahead]| {
+                let cell = BlockPos::new(
+                    base[0] - az * right + ax * ahead,
+                    base[1] + up,
+                    base[2] + ax * right + az * ahead,
+                );
+                let spot = [
+                    f64::from(cell.x) + 0.5,
+                    self.floor_in(cell)?,
+                    f64::from(cell.z) + 0.5,
+                ];
+                self.box_fits(w, h, spot).then_some(spot)
+            })
+        });
+        self.set_down(mob, spot.unwrap_or([at[0], at[1] + 0.6, at[2]]));
+    }
+
+    /// The height one stands at in `cell`: on something low in it (a slab, a carpet), or
+    /// on the block below. Nowhere, if a block fills it.
+    fn floor_in(&self, cell: BlockPos) -> Option<f64> {
+        let top = |pos: BlockPos| {
+            let boxes = levitas_registry::collision_boxes(self.loaded_state(pos)?);
+            boxes.iter().map(|b| f64::from(b[4])).reduce(f64::max)
+        };
+        let below = BlockPos::new(cell.x, cell.y - 1, cell.z);
+        let floor = f64::from(cell.y);
+        match top(cell) {
+            Some(t) => (t <= 0.5).then_some(floor + t),
+            None => top(below).map(|t| floor - 1.0 + t),
+        }
+    }
+
+    /// Puts `mob` down next to the boat of `width` at `at` it was in, on land if there is
+    /// any beside it, and keeps it out for a while.
     pub(super) fn put_beside(&mut self, mob: i32, at: [f64; 3], width: f64) {
         let Some(m) = self.mobs.get(&mob) else {
             return;
@@ -225,21 +288,30 @@ impl World {
         let (w, h) = m.size();
         let off = (width + w) / 2.0 + 0.1;
         let yaw = f64::from(m.yaw).to_radians();
-        // Where it faces first, then around; level with the vehicle, or a step up.
-        let beside = [0.0, 1.0].into_iter().find_map(|up| {
+        // Where it faces first, then around; level with the boat, or a step up.
+        let ways = [(true, 0.0), (true, 1.0), (false, 0.0), (false, 1.0)];
+        let beside = ways.into_iter().find_map(|(on_land, up)| {
             (0..8).map(f64::from).find_map(|i| {
                 let turn = yaw + i * std::f64::consts::FRAC_PI_4;
                 let (dx, dz) = (-turn.sin(), turn.cos());
                 // Clear of the vehicle's square side, not just of a circle.
                 let far = off / dx.abs().max(dz.abs());
                 let spot = [at[0] + dx * far, at[1] + up, at[2] + dz * far];
-                self.box_fits(w, h, spot).then_some(spot)
+                let land = || !self.box_fits(w, h, [spot[0], spot[1] - 0.9, spot[2]]);
+                (self.box_fits(w, h, spot) && (!on_land || land())).then_some(spot)
             })
         });
+        self.set_down(mob, beside.unwrap_or([at[0], at[1] + 0.6, at[2]]));
+    }
+
+    /// Moves `mob`, no longer in a vehicle, to `spot`, and keeps it out for a while.
+    fn set_down(&mut self, mob: i32, spot: [f64; 3]) {
         let until = self.tick + STAYS_OUT;
-        let m = self.mobs.get_mut(&mob).expect("checked above");
+        let Some(m) = self.mobs.get_mut(&mob) else {
+            return;
+        };
         m.vehicle = None;
-        m.pos = beside.unwrap_or([at[0], at[1] + 0.6, at[2]]);
+        m.pos = spot;
         m.fall_distance = 0.0;
         let now = self.tick;
         let out = self
@@ -337,7 +409,14 @@ impl World {
             return false;
         };
         let id = next_entity_id();
-        cart.mob = self.load_aboard(id, nbt, chunk).first().copied();
+        let mut aboard = self.load_aboard(id, nbt, chunk).into_iter();
+        cart.mob = aboard.next();
+        for more in aboard {
+            // Only one fits; commands may have put in others.
+            if let Some(m) = self.mobs.get_mut(&more) {
+                m.vehicle = None;
+            }
+        }
         self.mob_chunks.insert(cart.chunk());
         for packet in super::minecarts::spawn_packets(id, &cart) {
             self.broadcast(packet, None);
@@ -346,8 +425,9 @@ impl World {
         true
     }
 
-    /// Those saved in the vehicle that becomes `id`. What is not a mob Levitas knows is
-    /// kept as an entity of its own.
+    /// Those saved in the vehicle that becomes `id`. A boat in a minecart is set beside
+    /// them in the world, and what is not a mob Levitas knows is kept as an entity of its
+    /// own.
     fn load_aboard(&mut self, id: i32, nbt: &Compound, chunk: (i32, i32)) -> Vec<i32> {
         let mut mobs = Vec::new();
         for entity in nbt.list("Passengers").unwrap_or_default() {
@@ -359,7 +439,9 @@ impl World {
                     m.vehicle = Some(id);
                 }
                 mobs.push(mob);
-            } else if entity.str("id").and_then(MobKind::from_name).is_none() {
+            } else if !self.load_boat(entity, chunk)
+                && entity.str("id").and_then(MobKind::from_name).is_none()
+            {
                 self.kept_entities
                     .entry(chunk)
                     .or_default()
@@ -513,6 +595,98 @@ mod tests {
         assert!(w.mobs[&pig].vehicle.is_none() && w.mobs[&pig].leash.is_some());
         turn(&mut w);
         assert_eq!(w.carts[&id].mob, None);
+    }
+
+    /// A minecart at `at` that last went south, with a pig in it.
+    fn cart_with_pig(w: &mut World, at: [f64; 3]) -> (i32, i32) {
+        let pig = mob(w, MobKind::Pig, at);
+        let cart = Compound::new()
+            .with("id", "minecraft:minecart")
+            .with("Pos", at.map(Tag::Double).to_vec())
+            .with("Rotation", vec![Tag::Float(90.0), Tag::Float(0.0)]);
+        assert!(w.load_cart(&cart, (0, 0)));
+        let id = *w.carts.keys().max().unwrap();
+        w.mobs.get_mut(&pig).unwrap().vehicle = Some(id);
+        w.carts.get_mut(&id).unwrap().mob = Some(pig);
+        (id, pig)
+    }
+
+    #[test]
+    fn a_minecart_puts_its_rider_off_where_there_is_floor_and_room() {
+        let mut w = world_in(a_dir());
+        let stone = levitas_registry::block::STONE;
+        let at = [4.5, -60.0, 4.5];
+        let (_, pig) = cart_with_pig(&mut w, at);
+        // Going south, its right is west.
+        w.take_out_of_vehicle(pig);
+        assert_eq!(w.mobs[&pig].pos, [3.5, -60.0, 4.5]);
+        // Blocked there, it is the left; that dug away, behind to the right.
+        let (_, pig) = cart_with_pig(&mut w, at);
+        w.set_block(BlockPos::new(3, -60, 4), stone);
+        w.take_out_of_vehicle(pig);
+        assert_eq!(w.mobs[&pig].pos, [5.5, -60.0, 4.5]);
+        let (_, pig) = cart_with_pig(&mut w, at);
+        w.set_block(BlockPos::new(5, -61, 4), levitas_registry::block::AIR);
+        w.take_out_of_vehicle(pig);
+        assert_eq!(w.mobs[&pig].pos, [3.5, -60.0, 3.5]);
+        // Walled in all around: up onto the wall.
+        for x in 3..=5 {
+            for z in 3..=5 {
+                if (x, z) != (4, 4) {
+                    w.set_block(BlockPos::new(x, -60, z), stone);
+                }
+            }
+        }
+        let (_, pig) = cart_with_pig(&mut w, at);
+        w.take_out_of_vehicle(pig);
+        assert_eq!(w.mobs[&pig].pos, [3.5, -59.0, 4.5]);
+    }
+
+    #[test]
+    fn a_minecart_broken_puts_its_rider_down_beside_it() {
+        let mut w = world_in(a_dir());
+        let alice = alice(&mut w);
+        let (id, pig) = cart_with_pig(&mut w, [2.5, -60.0, 2.5]);
+        w.players.get_mut(&alice).unwrap().mode = GAME_MODE_CREATIVE;
+        assert!(w.hit_cart(alice, id));
+        assert!(w.carts.is_empty());
+        assert!(w.mobs[&pig].vehicle.is_none());
+        assert_eq!(w.mobs[&pig].pos, [1.5, -60.0, 2.5]);
+    }
+
+    #[test]
+    fn monsters_in_boats_and_minecarts_stay() {
+        let mut w = world_in(a_dir());
+        let id = boat(&mut w, "minecraft:oak_boat", [4.5, -60.0, 4.5]);
+        let (cart, _) = cart_with_pig(&mut w, [8.5, -60.0, 8.5]);
+        let alice = alice(&mut w);
+        w.players.get_mut(&alice).unwrap().pos = [300.5, -60.0, 0.5];
+        let mut zombie = Mob::new(MobKind::Zombie, [4.5, -60.0, 4.5], &mut w.rng);
+        assert!(w.despawns(&zombie), "no player within 128 blocks");
+        for v in [id, cart] {
+            zombie.vehicle = Some(v);
+            assert!(!w.despawns(&zombie));
+        }
+        let mut mite = Mob::new(MobKind::Endermite, [8.5, -60.0, 8.5], &mut w.rng);
+        mite.vehicle = Some(cart);
+        assert!(w.despawns(&mite));
+    }
+
+    #[test]
+    fn a_boat_saved_in_a_minecart_is_not_lost() {
+        let mut w = world_in(a_dir());
+        let id = boat(&mut w, "minecraft:oak_boat", [2.5, -60.0, 2.5]);
+        let (_, nbt) = w.take_saved(id).unwrap();
+        let cart = Compound::new()
+            .with("id", "minecraft:minecart")
+            .with("Pos", [2.5, -60.0, 2.5].map(Tag::Double).to_vec())
+            .with("Passengers", vec![Tag::Compound(nbt)]);
+        assert!(w.load_cart(&cart, (0, 0)));
+        assert_eq!((w.carts.len(), w.boats.len()), (1, 1));
+        assert!(w.kept_entities.is_empty());
+        w.unload_mobs(0, 0);
+        w.load_mobs(0, 0);
+        assert_eq!((w.carts.len(), w.boats.len()), (1, 1));
     }
 
     #[test]

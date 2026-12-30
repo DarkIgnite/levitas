@@ -455,6 +455,48 @@ mod tests {
     }
 
     #[test]
+    fn a_happy_ghast_carries_a_boat_and_a_horse_across_country() {
+        let (mut w, _) = world_with_player();
+        let ghast = next_entity_id();
+        let g = Mob::new(MobKind::HappyGhast, [-20.5, -54.0, 0.5], &mut w.rng);
+        let uuid = g.uuid;
+        w.mobs.insert(ghast, g);
+        let id = boat(&mut w, [-20.5, -60.0, 0.5]);
+        let pig = next_entity_id();
+        let mut p = Mob::new(MobKind::Pig, [-20.5, -60.0, 0.5], &mut w.rng);
+        p.vehicle = Some(id);
+        w.mobs.insert(pig, p);
+        w.boats.get_mut(&id).unwrap().mobs.push(pig);
+        let horse = next_entity_id();
+        let mut h = Mob::new(MobKind::Horse, [-18.5, -60.0, 0.5], &mut w.rng);
+        h.age = 0;
+        h.leash = Some(Leash::Mob { id: ghast, uuid });
+        w.mobs.insert(horse, h);
+        w.boats.get_mut(&id).unwrap().leash = Some(Leash::Mob { id: ghast, uuid });
+        w.track_leash(id);
+        w.track_leash(horse);
+        // Up ten blocks, then away at five blocks a second for fifty blocks.
+        for i in 0..300 {
+            let (up, on) = (
+                f64::from(i.min(100)) * 0.1,
+                f64::from((i - 100).max(0)) * 0.25,
+            );
+            let g = w.mobs.get_mut(&ghast).unwrap();
+            g.pos = [-20.5 + on, -54.0 + up, 0.5];
+            g.yaw = -90.0;
+            turn(&mut w);
+            assert!(w.boats[&id].leash.is_some(), "the boat's lead at {i}");
+            assert!(w.mobs[&horse].leash.is_some(), "the horse's lead at {i}");
+        }
+        assert!(w.boats[&id].pos[0] > 20.0, "{:?}", w.boats[&id].pos);
+        assert!(w.boats[&id].pos[1] > -55.0, "{:?}", w.boats[&id].pos);
+        assert!(w.mobs[&horse].pos[0] > 20.0, "{:?}", w.mobs[&horse].pos);
+        assert!(w.mobs[&horse].pos[1] > -55.0, "{:?}", w.mobs[&horse].pos);
+        assert_eq!(w.boats[&id].mobs, vec![pig]);
+        assert!((w.mobs[&pig].pos[0] - w.boats[&id].pos[0]).abs() < 1.0);
+    }
+
+    #[test]
     fn turning_goes_the_short_way() {
         assert_eq!(turned(175.0, -175.0), -175.0);
         assert_eq!(turned(0.0, 90.0), 10.0);

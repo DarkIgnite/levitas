@@ -3081,6 +3081,9 @@ impl World {
                 if let Some(packet) = super::jockeys::seated_packet(self, &mob) {
                     self.send(pid, packet);
                 }
+                for packet in self.held_links(id) {
+                    self.send(pid, packet);
+                }
             }
             for &pid in mob.viewers.difference(&watching) {
                 self.send(pid, items::remove_entity(id));

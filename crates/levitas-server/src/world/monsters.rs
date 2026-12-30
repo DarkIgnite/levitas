@@ -873,6 +873,7 @@ impl World {
         // Structure mobs (elder guardians, mansion illagers, witches in huts) and
         // shulkers stay put.
         // Wardens leave only by digging back down.
+        // Those in a boat or a minecart stay (`vehicles.rs`).
         // Water mobs and bats go like monsters, fish sooner; stray cats and wary
         // ocelots leave as monsters do.
         let limit = super::natural_spawning::despawn_distance(mob);
@@ -888,6 +889,7 @@ impl World {
             || mob.raid_id.is_some()
             || mob.converting.is_some()
             || mob.leash.is_some()
+            || super::vehicles::kept_aboard(self, mob)
         {
             return false;
         }
