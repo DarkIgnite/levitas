@@ -250,30 +250,33 @@ impl World {
         a != b && self.common_team(a, b, |t| !t.friendly_fire) == Some(true)
     }
 
-    /// Whether they are on the same side: mobs do not attack their own team.
-    pub(super) fn are_allies(&self, a: i32, b: i32) -> bool {
-        a != b && self.common_team(a, b, |_| ()).is_some()
-    }
-
-    /// Whether `a` and `b` push each other, as both their teams' collision rules say.
-    pub(super) fn may_push(&self, a: i32, b: i32) -> bool {
+    /// Whether someone is on the side of a mob: it does not attack its own team.
+    pub(super) fn is_ally(&self, mob: &super::mobs::Mob, other: i32) -> bool {
         if !self.glance.has_teams {
-            return true;
+            return false;
         }
-        let (Some(a), Some(b)) = (self.holder(a), self.holder(b)) else {
-            return true;
+        let Some(other) = self.holder(other) else {
+            return false;
         };
         let board = self.board.lock();
-        let (one, other) = (board.team(&a), board.team(&b));
-        let same = one.is_some() && one.map(|t| t.0) == other.map(|t| t.0);
-        let mut both = [one, other].into_iter().flatten();
-        let pushes = both.all(|(_, t)| match t.collision {
-            1 => false,
-            2 => !same,
-            3 => same,
-            _ => true,
-        });
-        pushes
+        board
+            .team_of
+            .get(&uuid_string(mob.uuid))
+            .is_some_and(|t| board.team_of.get(&other) == Some(t))
+    }
+
+    /// A mob leaves those of its team alone.
+    pub(super) fn spare_allies(&self, mob: &mut super::mobs::Mob) {
+        if !self.glance.has_teams {
+            return;
+        }
+        for who in [mob.hunting, mob.prey, mob.grudge].into_iter().flatten() {
+            if self.is_ally(mob, who) {
+                for foe in [&mut mob.hunting, &mut mob.prey, &mut mob.grudge] {
+                    *foe = foe.filter(|f| *f != who);
+                }
+            }
+        }
     }
 
     /// An entity's name as chat shows it: with its team's colours, and for players a click
@@ -313,7 +316,6 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::super::scoreboard::Shared;
-    use super::*;
 
     #[test]
     fn members_are_in_one_team_at_a_time() {

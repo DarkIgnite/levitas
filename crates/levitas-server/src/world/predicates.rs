@@ -664,7 +664,7 @@ mod tests {
 
     #[test]
     fn numbers_are_computed() {
-        let w = crate::world::command_tests::world("numbers");
+        let w = crate::world::command_tests::world();
         let n = |text: &str| number(&w, &serde_json::from_str(text).unwrap(), None, [0.0; 3], 0);
         assert_eq!(n("5"), Some(5.0));
         assert_eq!(
@@ -697,7 +697,7 @@ mod tests {
 
     #[test]
     fn what_is_not_known_never_holds() {
-        let w = crate::world::command_tests::world("predicates");
+        let w = crate::world::command_tests::world();
         let p = |text: &str| {
             holds(
                 &w,

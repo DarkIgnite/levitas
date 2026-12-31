@@ -175,7 +175,7 @@ impl Runner {
         if s.sprint.ticks > done {
             return Duration::ZERO;
         }
-        Duration::from_secs_f32(1.0 / s.rate.clamp(1.0, 10_000.0))
+        Duration::from_nanos((1e9 / f64::from(s.rate.clamp(1.0, 10_000.0))) as u64)
     }
 
     /// Counts the tick about to run against what was ordered.

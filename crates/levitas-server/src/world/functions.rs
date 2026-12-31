@@ -97,6 +97,12 @@ pub(super) fn no_stopwatch(id: &str) -> Fail {
     )
 }
 
+fn write(dir: &Path, name: &str, data: Compound) {
+    if let Err(e) = super::storage::save_data(dir, name, data) {
+        tracing::error!("could not save {name}: {e}");
+    }
+}
+
 impl Functions {
     fn lock(&self) -> MutexGuard<'_, Library> {
         self.library.lock().unwrap_or_else(PoisonError::into_inner)
@@ -186,7 +192,7 @@ impl Functions {
             .collect();
         let had = |name: &str| super::storage::saved_data(dir, name).is_some();
         if !events.is_empty() || had("scheduled_events") {
-            super::storage::save_data(
+            write(
                 dir,
                 "scheduled_events",
                 Compound::new().with("events", events),
@@ -197,7 +203,7 @@ impl Functions {
             for (id, w) in &l.stopwatches {
                 all.insert(id, (w.before + w.since.elapsed()).as_millis() as i64);
             }
-            super::storage::save_data(dir, "stopwatches", Compound::new().with("stopwatches", all));
+            write(dir, "stopwatches", Compound::new().with("stopwatches", all));
         }
     }
 

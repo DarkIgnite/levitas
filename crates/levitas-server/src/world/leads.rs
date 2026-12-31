@@ -898,7 +898,7 @@ impl World {
         hit.is_some()
     }
 
-    fn break_knot(&mut self, id: i32, drop: bool) {
+    pub(super) fn break_knot(&mut self, id: i32, drop: bool) {
         for mob in self.held_by(id) {
             self.unleash_mob(mob, drop, "minecraft:item.lead.untied");
         }
@@ -1094,7 +1094,7 @@ impl World {
             Leash::Player { id: pid, .. } => self
                 .players
                 .get(&pid)
-                .filter(|p| p.alive)
+                .filter(|p| p.takes_part())
                 .map(|p| ([p.pos[0], p.pos[1] + 1.0, p.pos[2]], feet_of(p.pos))),
             Leash::Knot { id: knot, pos } => state(self)
                 .and_then(|s| s.knots.get(&knot))

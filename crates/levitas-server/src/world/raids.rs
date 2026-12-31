@@ -274,7 +274,7 @@ impl World {
         let in_range_players: Vec<i32> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive && horizontal_distance(p.pos, center) <= RAID_RANGE)
+            .filter(|(_, p)| p.takes_part() && horizontal_distance(p.pos, center) <= RAID_RANGE)
             .map(|(&pid, _)| pid)
             .collect();
 
@@ -756,7 +756,7 @@ impl World {
                 .players
                 .iter()
                 .filter(|(_, p)| {
-                    p.alive
+                    p.takes_part()
                         && p.survival()
                         && horizontal_distance(p.pos, pos) <= 1.5
                         && (p.pos[1] - pos[1]).abs() <= 1.5

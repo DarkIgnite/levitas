@@ -131,10 +131,6 @@ impl Sequences {
         })
     }
 
-    pub fn names(&self) -> Vec<String> {
-        self.with(|all| all.sequences.keys().cloned().collect())
-    }
-
     pub fn load(&self, dir: &Path) {
         let Some(nbt) = super::storage::saved_data(dir, "random_sequences") else {
             return;

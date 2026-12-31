@@ -80,7 +80,7 @@ pub(super) fn player_leaves(w: &mut World, player: i32) {
     let Some(at) = w
         .players
         .get(&player)
-        .filter(|p| p.alive)
+        .filter(|p| p.takes_part())
         .map(|p| p.profile.uuid)
     else {
         return;
@@ -114,7 +114,7 @@ pub(super) fn tick(w: &mut World) {
         let range = sight(m.kind);
         let found = w.players.iter().find(|(_, p)| {
             p.profile.uuid == grudge.at
-                && p.alive
+                && p.takes_part()
                 && p.survival()
                 && (p.pos[0] - m.pos[0]).hypot(p.pos[2] - m.pos[2]) <= range
         });

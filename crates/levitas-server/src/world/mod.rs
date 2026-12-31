@@ -89,7 +89,7 @@ mod gamemodes;
 mod gateways;
 mod goats;
 mod golems;
-mod grammar;
+pub mod grammar;
 mod grudges;
 mod hanging;
 mod happy_ghasts;
@@ -633,6 +633,8 @@ struct Player {
     /// Whose eyes a spectator looks through.
     camera: Option<i32>,
     /// What the scoreboard last knew of them, and how much news of it they heard.
+    /// The statistics objectives count, as they were last tick.
+    counted: HashMap<(i32, i32), i32>,
     followed: Option<(u64, scoreboard::State)>,
     heard: u64,
     pos: [f64; 3],
@@ -782,6 +784,7 @@ impl Player {
             mode: gamemodes::default(),
             previous_mode: None,
             camera: None,
+            counted: HashMap::new(),
             followed: None,
             heard: 0,
             pos: spawn,

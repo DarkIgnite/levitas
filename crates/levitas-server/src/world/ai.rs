@@ -464,7 +464,10 @@ impl World {
                 (p[0] - c[0]).abs() < 0.9 && (p[2] - c[2]).abs() < 0.9 && (p[1] - c[1]).abs() < 2.0
             };
             let blocked = self.mobs.values().any(|m| in_doorway(m.pos))
-                || self.players.values().any(|p| p.alive && in_doorway(p.pos));
+                || self
+                    .players
+                    .values()
+                    .any(|p| p.takes_part() && in_doorway(p.pos));
             if blocked {
                 return true;
             }

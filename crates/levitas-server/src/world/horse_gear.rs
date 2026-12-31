@@ -358,7 +358,7 @@ pub(super) fn open_vehicle_inventory(w: &mut World, id: i32) {
     let Some(vehicle) = w
         .players
         .get(&id)
-        .filter(|p| p.alive)
+        .filter(|p| p.takes_part())
         .and_then(|p| p.riding)
     else {
         return;

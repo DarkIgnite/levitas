@@ -44,7 +44,7 @@ impl World {
         let ids: Vec<i32> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive)
+            .filter(|(_, p)| p.takes_part())
             .map(|(&id, _)| id)
             .collect();
         for id in ids {

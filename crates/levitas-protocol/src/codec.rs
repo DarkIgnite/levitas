@@ -322,6 +322,12 @@ impl Writer {
         self
     }
 
+    /// What was written after the packet's ID.
+    pub fn body(&self) -> &[u8] {
+        let id = self.buf.iter().take_while(|b| **b & 0x80 != 0).count() + 1;
+        &self.buf[id..]
+    }
+
     /// Prefixes the packet with its length, ready to send on an uncompressed connection.
     pub fn into_frame(self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.buf.len() + varint::MAX_LEN);

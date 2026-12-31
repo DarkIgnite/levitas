@@ -448,7 +448,7 @@ impl World {
         // A player's pickup box is their hitbox (0.6 x 1.8) grown by 1 x 0.5 x 1.
         let collector = self.players.iter_mut().find(|(_, p)| {
             let d = [0, 1, 2].map(|i| item.pos[i] - p.pos[i]);
-            p.alive && d[0].abs() <= 1.3 && d[2].abs() <= 1.3 && (-0.5..=2.3).contains(&d[1])
+            p.takes_part() && d[0].abs() <= 1.3 && d[2].abs() <= 1.3 && (-0.5..=2.3).contains(&d[1])
         });
         let Some((&player_id, p)) = collector else {
             return false;

@@ -211,7 +211,7 @@ impl World {
             .or_else(|| {
                 self.players
                     .iter()
-                    .find(|(&pid, p)| p.alive && Some(pid) != r.shooter && near(p.pos, 1.8))
+                    .find(|(&pid, p)| p.takes_part() && Some(pid) != r.shooter && near(p.pos, 1.8))
                     .map(|(&pid, _)| pid)
             })
     }
@@ -240,7 +240,7 @@ impl World {
         let players: Vec<(i32, f64)> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive)
+            .filter(|(_, p)| p.takes_part())
             .map(|(&pid, p)| (pid, dist(p.pos)))
             .filter(|&(_, d)| d <= BLAST_RANGE)
             .collect();

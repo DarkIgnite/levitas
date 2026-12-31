@@ -191,7 +191,7 @@ impl World {
             Target::Player(id) => self
                 .players
                 .get(&id)
-                .filter(|p| p.alive)
+                .filter(|p| p.takes_part())
                 .map(|p| (p.pos, PLAYER_HEIGHT)),
             Target::Mob(id) => self
                 .mobs

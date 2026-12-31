@@ -97,7 +97,11 @@ impl<'a> Args<'a> {
     }
 
     pub fn component(&self, name: &str) -> Parsed<Text> {
-        let tag = snbt::parse(self.text(name))?;
+        let text = self.text(name);
+        if !text.starts_with(['{', '[', '"', '\'']) {
+            return Ok(text.into());
+        }
+        let tag = snbt::parse(text)?;
         Text::from_tag(&tag).map_err(|e| {
             fail(
                 "argument.component.invalid",

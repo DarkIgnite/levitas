@@ -280,7 +280,7 @@ impl World {
     pub(super) fn tempting_player(&self, mob: &Mob) -> Option<[f64; 3]> {
         self.players
             .values()
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .filter(|p| {
                 [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
                     ItemInfo::get(p.inventory.slots[slot].item)

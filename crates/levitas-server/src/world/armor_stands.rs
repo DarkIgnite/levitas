@@ -308,7 +308,7 @@ impl World {
             || self
                 .players
                 .values()
-                .any(|p| p.alive && overlaps(p.pos, 0.6, 1.8))
+                .any(|p| p.takes_part() && overlaps(p.pos, 0.6, 1.8))
             || self.mobs.values().any(|m| {
                 let (w, h) = m.size();
                 m.alive() && overlaps(m.pos, w, h)

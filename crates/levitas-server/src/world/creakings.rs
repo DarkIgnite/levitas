@@ -502,7 +502,7 @@ impl World {
             if self
                 .players
                 .values()
-                .any(|p| p.alive && feet(p.pos) == block)
+                .any(|p| p.takes_part() && feet(p.pos) == block)
             {
                 c.same_block += 1;
                 if c.same_block > SAME_BLOCK_TICKS {
@@ -908,7 +908,7 @@ impl World {
         let player_in_way = self
             .players
             .values()
-            .any(|p| p.alive && boxes_overlap(p.pos, PLAYER_SIZE, spot, size));
+            .any(|p| p.takes_part() && boxes_overlap(p.pos, PLAYER_SIZE, spot, size));
         !mob_in_way && !player_in_way
     }
 

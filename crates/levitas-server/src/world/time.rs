@@ -518,7 +518,7 @@ impl World {
     fn tick_sleep(&mut self) {
         let mut anyone = false;
         let (mut players, mut rested) = (0, 0);
-        for p in self.players.values_mut().filter(|p| p.alive) {
+        for p in self.players.values_mut().filter(|p| p.takes_part()) {
             players += 1;
             if p.sleeping.is_some() {
                 anyone = true;

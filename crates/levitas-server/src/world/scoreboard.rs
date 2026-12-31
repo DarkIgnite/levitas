@@ -359,10 +359,6 @@ impl Board {
         self.slots.iter().flatten().any(|s| s == name)
     }
 
-    pub fn shown_in(&self, slot: usize) -> Option<&str> {
-        self.slots[slot].as_deref()
-    }
-
     /// Shows an objective in a slot, or nothing. Returns whether that is new.
     pub fn show(&mut self, slot: usize, name: Option<&str>) -> bool {
         if self.slots[slot].as_deref() == name {
@@ -749,29 +745,68 @@ impl super::World {
         });
     }
 
-    /// A statistic of a player went up.
-    pub(super) fn count_stat(&mut self, id: i32, kind: i32, what: i32, n: i32) {
-        self.board.look(&mut self.glance);
-        let Some(objectives) = self.glance.stats.get(&(kind, what)).cloned() else {
-            return;
-        };
-        let Some(name) = self.players.get(&id).map(|p| p.profile.name.clone()) else {
-            return;
-        };
-        self.board.with(|b| {
-            for o in objectives {
-                b.change_score(&name, &o, |s| s.value = s.value.saturating_add(n));
-            }
-        });
-    }
-
     /// Follows the state of the players, and tells everyone here what is new.
     pub(super) fn tick_board(&mut self) {
         self.board.look(&mut self.glance);
         if self.glance.follows {
             self.follow_players();
         }
+        if !self.glance.stats.is_empty() {
+            self.follow_stats();
+        }
         self.tell_news();
+    }
+
+    /// Counts what is new in the statistics objectives are about.
+    fn follow_stats(&mut self) {
+        let mut new: Vec<(String, (i32, i32), i32, i32)> = Vec::new();
+        for p in self.players.values_mut() {
+            for &(kind, what) in self.glance.stats.keys() {
+                let value = p.stats.get(kind, what);
+                // What was there before anybody asked does not count.
+                let before = p.counted.insert((kind, what), value).unwrap_or(value);
+                if value != before {
+                    new.push((p.profile.name.clone(), (kind, what), before, value));
+                }
+            }
+        }
+        if new.is_empty() {
+            return;
+        }
+        let stats = &self.glance.stats;
+        self.board.with(|b| {
+            for (name, stat, before, value) in new {
+                for o in &stats[&stat] {
+                    b.change_score(&name, o, |s| {
+                        s.value = if value > before {
+                            s.value.saturating_add(value - before)
+                        } else {
+                            value // it began anew
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /// Counts for the criteria `teamkill.<colour>` and `killedByTeam.<colour>`.
+    pub(super) fn count_team_kill(&mut self, killer: &str, victim: &str) {
+        self.board.look(&mut self.glance);
+        if !self.glance.has_teams {
+            return;
+        }
+        let color = |name: &str| {
+            let b = self.board.lock();
+            let color = b.team(name).and_then(|(_, t)| t.color)?;
+            Some(crate::text::COLORS[usize::from(color)])
+        };
+        let (theirs, ours) = (color(victim), color(killer));
+        if let Some(c) = theirs {
+            self.count_for(killer, &format!("teamkill.{c}"), 1);
+        }
+        if let Some(c) = ours {
+            self.count_for(victim, &format!("killedByTeam.{c}"), 1);
+        }
     }
 
     fn follow_players(&mut self) {
@@ -928,7 +963,7 @@ mod tests {
         again.load_nbt(&b.save_nbt());
         assert_eq!(again.save_nbt(), b.save_nbt());
         assert_eq!(again.score("Bob", "deaths"), b.score("Bob", "deaths"));
-        assert_eq!(again.shown_in(15), Some("deaths"));
+        assert_eq!(again.slots[15].as_deref(), Some("deaths"));
         assert_eq!(again.team("Bob").unwrap().0, "reds");
     }
 }

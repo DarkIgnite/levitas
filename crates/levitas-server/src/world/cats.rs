@@ -364,7 +364,7 @@ impl World {
         let fish_near = self
             .players
             .values()
-            .any(|p| p.alive && horizontal(p.pos, mob.pos) <= WATCH_RANGE && holds_fish(p));
+            .any(|p| p.takes_part() && horizontal(p.pos, mob.pos) <= WATCH_RANGE && holds_fish(p));
         let at = mob.pos;
         let owner_far = owner.is_none_or(|o| horizontal(o, at) > OWNER_FAR);
         let st = pet_mut(mob);

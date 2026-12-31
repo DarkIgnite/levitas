@@ -546,7 +546,7 @@ fn keep_seats(w: &mut World, id: i32, mob: &mut Mob) {
     let goal = rider
         .hunting
         .and_then(|p| w.players.get(&p))
-        .filter(|p| p.alive)
+        .filter(|p| p.takes_part())
         .map(|p| p.pos)
         .or_else(|| {
             rider

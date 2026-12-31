@@ -482,7 +482,11 @@ mod tests {
 
     fn run(w: &mut World, line: &str) -> String {
         let words: Vec<&str> = line.split(' ').collect();
-        w.run_line(&Source::console(), &words)
+        let console = Source {
+            dimension: w.dimension,
+            ..Source::console()
+        };
+        w.run_line(&console, &words)
     }
 
     #[tokio::test]

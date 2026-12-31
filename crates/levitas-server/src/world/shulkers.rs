@@ -345,7 +345,7 @@ impl World {
             || self
                 .players
                 .values()
-                .any(|p| p.alive && overlaps(p.pos, (0.6, 1.8)))
+                .any(|p| p.takes_part() && overlaps(p.pos, (0.6, 1.8)))
     }
 
     /// A shulker teleports to a random spot within 8 blocks it can attach to (five

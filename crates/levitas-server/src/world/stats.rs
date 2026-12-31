@@ -201,6 +201,18 @@ impl World {
     pub(super) fn stat(&mut self, id: i32, category: i32, stat: i32, amount: i32) {
         if let Some(p) = self.players.get_mut(&id) {
             p.stats.add(category, stat, amount);
+            let kill = match stat {
+                custom_stat::MOB_KILLS => "",
+                custom_stat::PLAYER_KILLS => "playerKillCount",
+                _ => return,
+            };
+            if category == stat_type::CUSTOM {
+                let name = p.profile.name.clone();
+                self.count_for(&name, "totalKillCount", amount);
+                if !kill.is_empty() {
+                    self.count_for(&name, kill, amount);
+                }
+            }
         }
     }
 

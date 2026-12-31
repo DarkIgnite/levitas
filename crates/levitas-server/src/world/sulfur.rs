@@ -108,7 +108,7 @@ impl World {
         let players: Vec<(i32, [f64; 3])> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive)
+            .filter(|(_, p)| p.takes_part())
             .map(|(&id, p)| (id, p.pos))
             .collect();
         for (id, pos) in players {

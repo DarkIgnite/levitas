@@ -64,6 +64,14 @@ async fn send(client: &mut TcpStream, packet: Writer) {
     client.write_all(&packet.into_frame()).await.unwrap();
 }
 
+/// The English of a message; chat has a byte after it.
+fn said(body: &[u8]) -> String {
+    let tag = levitas_nbt::from_network(body)
+        .or_else(|_| levitas_nbt::from_network(&body[..body.len() - 1]))
+        .unwrap();
+    crate::text::Text::from_tag(&tag).unwrap().plain()
+}
+
 /// Reads packets until one with `id` arrives, returning its body after the ID.
 async fn read_until(client: &mut TcpStream, id: i32) -> Vec<u8> {
     // A server that keeps sending other packets must not keep a failed test waiting.
@@ -296,7 +304,7 @@ async fn players_share_one_world() {
     .await;
     loop {
         let body = read_until(&mut bob, play::clientbound::SYSTEM_CHAT).await;
-        if String::from_utf8_lossy(&body).contains("<Alice> hello bob") {
+        if said(&body).contains("<Alice> hello bob") {
             break;
         }
     }
@@ -403,7 +411,7 @@ async fn give(client: &mut TcpStream, item: &str, count: i32) {
     command(client, &format!("give {item} {count}")).await;
     loop {
         let body = read_until(client, play::clientbound::SYSTEM_CHAT).await;
-        if String::from_utf8_lossy(&body).contains("Gave") {
+        if said(&body).contains("Gave") {
             return;
         }
     }
@@ -581,7 +589,7 @@ async fn sync(client: &mut TcpStream, name: &str) {
     let line = format!("<{name}> sync");
     loop {
         let body = read_until(client, play::clientbound::SYSTEM_CHAT).await;
-        if String::from_utf8_lossy(&body).contains(&line) {
+        if said(&body).contains(&line) {
             return;
         }
     }
@@ -1494,7 +1502,7 @@ async fn the_title_command_shows_a_title() {
     let mut alice = join(server().await, "Alice", 1).await;
     command(&mut alice, "title Alice title Hello there").await;
     let body = read_until(&mut alice, play::clientbound::SET_TITLE_TEXT).await;
-    assert!(String::from_utf8_lossy(&body).contains("Hello there"));
+    assert!(said(&body).contains("Hello there"));
 }
 
 #[tokio::test]
@@ -1618,26 +1626,42 @@ async fn joining_players_get_the_command_tree() {
             _ => {
                 let name = r.string(32767).unwrap().to_owned();
                 let parser = r.varint().unwrap();
-                if parser == levitas_registry::command_argument::BRIGADIER_INTEGER {
-                    let limits = r.u8().unwrap();
-                    for _ in 0..(limits & 1) + (limits >> 1 & 1) {
-                        r.i32().unwrap();
+                let parser = levitas_registry::command_argument::NAMES[parser as usize];
+                match parser.trim_start_matches("minecraft:") {
+                    number if number.starts_with("brigadier:") => {
+                        let size = match number {
+                            "brigadier:integer" | "brigadier:float" => 4,
+                            "brigadier:double" | "brigadier:long" => 8,
+                            "brigadier:string" => {
+                                r.varint().unwrap(); // word, quotable or greedy
+                                0
+                            }
+                            _ => 0,
+                        };
+                        if size > 0 {
+                            let limits = r.u8().unwrap();
+                            for _ in 0..(limits & 1) + (limits >> 1 & 1) {
+                                r.bytes(size).unwrap();
+                            }
+                        }
                     }
-                } else if parser == levitas_registry::command_argument::BRIGADIER_FLOAT {
-                    let limits = r.u8().unwrap();
-                    for _ in 0..(limits & 1) + (limits >> 1 & 1) {
-                        r.f32().unwrap();
+                    "time" => {
+                        r.i32().unwrap(); // the least
                     }
-                } else if parser == levitas_registry::command_argument::RESOURCE {
-                    r.string(32767).unwrap(); // the registry
-                } else if parser == levitas_registry::command_argument::BRIGADIER_STRING {
-                    r.varint().unwrap(); // word, quotable or greedy
-                } else if parser == levitas_registry::command_argument::BRIGADIER_DOUBLE {
-                    assert_eq!(r.u8().unwrap(), 0); // no limits
-                } else if parser == levitas_registry::command_argument::TIME {
-                    r.i32().unwrap(); // the least
-                } else if parser == levitas_registry::command_argument::ENTITY {
-                    r.u8().unwrap(); // one only, players only
+                    "entity" | "score_holder" => {
+                        r.u8().unwrap(); // one only, players only
+                    }
+                    "resource"
+                    | "resource_key"
+                    | "resource_or_tag"
+                    | "resource_or_tag_key"
+                    | "resource_selector" => {
+                        r.string(32767).unwrap(); // the registry
+                    }
+                    _ => {}
+                }
+                if flags & 0x10 != 0 {
+                    r.string(32767).unwrap(); // whom to ask for suggestions
                 }
                 name
             }
@@ -1646,55 +1670,17 @@ async fn joining_players_get_the_command_tree() {
     }
     assert_eq!(r.varint().unwrap(), 0, "root index");
     assert_eq!(r.remaining(), 0);
-    let mut top: Vec<&str> = root_children.iter().map(|&c| names[c].as_str()).collect();
-    top.sort_unstable();
-    assert_eq!(
-        top,
-        [
-            "advancement",
-            "ban",
-            "clear",
-            "clone",
-            "deop",
-            "difficulty",
-            "effect",
-            "enchant",
-            "execute",
-            "experience",
-            "fill",
-            "gamemode",
-            "gamerule",
-            "give",
-            "gm",
-            "help",
-            "kick",
-            "kill",
-            "list",
-            "me",
-            "msg",
-            "op",
-            "pardon",
-            "playsound",
-            "save-all",
-            "say",
-            "seed",
-            "setblock",
-            "setworldspawn",
-            "spawnpoint",
-            "summon",
-            "teleport",
-            "tell",
-            "tellraw",
-            "time",
-            "title",
-            "tp",
-            "w",
-            "weather",
-            "whitelist",
-            "worldborder",
-            "xp"
-        ]
-    );
+    let top: Vec<&str> = root_children.iter().map(|&c| names[c].as_str()).collect();
+    let tree = &crate::world::grammar::TREE;
+    let all: Vec<&str> = tree.nodes[0]
+        .children
+        .iter()
+        .map(|&c| tree.nodes[c].name.as_str())
+        .collect();
+    assert_eq!(top, all);
+    for name in ["give", "gm", "tp", "scoreboard", "execute", "stop", "w"] {
+        assert!(top.contains(&name), "{name}");
+    }
 }
 
 /// The players a tab list update names, by UUID.
@@ -1773,7 +1759,7 @@ async fn whispers_reach_players_in_other_dimensions() {
     tokio::time::timeout(timeout, async {
         loop {
             let body = read_until(&mut bob, play::clientbound::SYSTEM_CHAT).await;
-            if String::from_utf8_lossy(&body).contains("psst from the overworld") {
+            if said(&body).contains("psst from the overworld") {
                 break;
             }
         }

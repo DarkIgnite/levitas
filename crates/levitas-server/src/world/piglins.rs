@@ -659,7 +659,7 @@ impl World {
         let toward = self
             .players
             .values()
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .map(|p| p.pos)
             .min_by(|a, b| {
                 let d = |q: &[f64; 3]| (q[0] - mob.pos[0]).hypot(q[2] - mob.pos[2]);
@@ -1149,7 +1149,7 @@ impl World {
         let from = self
             .players
             .values()
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .map(|p| p.pos)
             .min_by(|a, b| {
                 horizontal_distance(*a, mob.pos).total_cmp(&horizontal_distance(*b, mob.pos))

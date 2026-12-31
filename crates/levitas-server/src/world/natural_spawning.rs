@@ -194,7 +194,7 @@ impl Counts {
         let near: Vec<(i32, i32)> = w
             .players
             .values()
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .map(|p| BlockPos::new(p.pos[0].floor() as i32, 0, p.pos[2].floor() as i32).chunk())
             .collect();
         let chunks = match near.len() {
@@ -210,7 +210,7 @@ impl Counts {
             players: w
                 .players
                 .values()
-                .filter(|p| p.alive)
+                .filter(|p| p.takes_part())
                 .map(|p| (p.pos, [0; 6]))
                 .collect(),
             total: [0; 6],
@@ -267,7 +267,7 @@ pub(super) fn tick(w: &mut World) {
     let centres: Vec<(i32, i32)> = w
         .players
         .values()
-        .filter(|p| p.alive)
+        .filter(|p| p.takes_part())
         .map(|p| p.center)
         .collect();
     let span = REACH_CHUNKS as u32 * 2 + 1;
@@ -291,7 +291,7 @@ fn creature_round(w: &mut World, counts: &mut Counts) {
     let near: HashSet<(i32, i32)> = w
         .players
         .values()
-        .filter(|p| p.alive)
+        .filter(|p| p.takes_part())
         .flat_map(|p| around(p.center))
         .filter(|c| w.chunks.contains_key(c))
         .collect();
@@ -367,7 +367,7 @@ fn right_distance(w: &World, kind: MobKind, pos: BlockPos) -> bool {
     let nearest = w
         .players
         .values()
-        .filter(|p| p.alive)
+        .filter(|p| p.takes_part())
         .map(|p| {
             (0..3)
                 .map(|i| (p.pos[i] - at[i]).powi(2))

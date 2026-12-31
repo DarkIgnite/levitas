@@ -124,7 +124,7 @@ impl World {
         let hit_players: Vec<(i32, f64, [f64; 3])> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive)
+            .filter(|(_, p)| p.takes_part())
             .filter_map(|(&id, p)| impact(p.pos).map(|(s, push)| (id, s, push)))
             .collect();
         for (id, strength, push) in hit_players {

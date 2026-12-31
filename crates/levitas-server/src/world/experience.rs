@@ -208,7 +208,7 @@ impl World {
             let nearest = self
                 .players
                 .iter()
-                .filter(|(_, p)| p.alive)
+                .filter(|(_, p)| p.takes_part())
                 .map(|(&pid, p)| {
                     let target = [p.pos[0], p.pos[1] + 0.8, p.pos[2]];
                     let d = [0, 1, 2].map(|i| target[i] - orb.pos[i]);

@@ -121,7 +121,7 @@ impl World {
             .filter_map(|(pos, s)| {
                 let centre = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
                 let near = self.players.values().any(|p| {
-                    p.alive
+                    p.takes_part()
                         && (0..3)
                             .map(|i| (p.pos[i] - centre[i]).powi(2))
                             .sum::<f64>()

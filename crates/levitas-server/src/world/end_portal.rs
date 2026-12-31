@@ -290,7 +290,7 @@ impl World {
             .players
             .iter()
             // What they ride takes them along (`crossing.rs`).
-            .filter(|(_, p)| p.alive && p.portal_cooldown == 0 && p.riding.is_none())
+            .filter(|(_, p)| p.takes_part() && p.portal_cooldown == 0 && p.riding.is_none())
             .filter(|(_, p)| {
                 let feet = BlockPos::new(
                     p.pos[0].floor() as i32,

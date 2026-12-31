@@ -44,12 +44,7 @@ async fn stage() -> Stage {
 impl Stage {
     /// Everything player `n` was told in chat since the last time.
     fn heard(&mut self, n: usize) -> String {
-        let mut out = String::new();
-        while let Ok(f) = self.frames[n].try_recv() {
-            out.push_str(&String::from_utf8_lossy(&f));
-            out.push('\n');
-        }
-        out
+        super::command_tests::told(&mut self.frames[n])
     }
 
     /// Anna runs a command. Returns what she hears.

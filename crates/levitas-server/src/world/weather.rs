@@ -243,7 +243,7 @@ impl World {
         let mut living: Vec<[f64; 3]> = self
             .players
             .values()
-            .filter(|p| p.alive && near(p.pos))
+            .filter(|p| p.takes_part() && near(p.pos))
             .map(|p| p.pos)
             .chain(
                 self.mobs
@@ -403,7 +403,7 @@ impl World {
         let players: Vec<i32> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive && inside(p.pos))
+            .filter(|(_, p)| p.takes_part() && inside(p.pos))
             .map(|(&id, _)| id)
             .collect();
         for id in players {

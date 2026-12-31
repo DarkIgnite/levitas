@@ -455,7 +455,7 @@ impl World {
         if crate::rules::difficulty() != Difficulty::Peaceful {
             for (&pid, p) in &self.players {
                 let body = [p.pos[0], p.pos[1] + PLAYER_SIZE.1 / 2.0, p.pos[2]];
-                if p.alive
+                if p.takes_part()
                     && !matches!(p.mode, GAME_MODE_CREATIVE | GAME_MODE_SPECTATOR)
                     && in_range(p.pos)
                     && self.line_of_sight(eyes, body)
@@ -483,7 +483,7 @@ impl World {
             Victim::Player(pid) => self
                 .players
                 .get(&pid)
-                .filter(|p| p.alive)
+                .filter(|p| p.takes_part())
                 .map(|p| (p.pos, PLAYER_SIZE)),
             Victim::Mob(mid) => self
                 .mobs
@@ -496,7 +496,7 @@ impl World {
     /// Whether a player close by holds wheat, which calls a goat off its ram.
     fn tempted(&self, at: [f64; 3]) -> bool {
         self.players.values().any(|p| {
-            p.alive
+            p.takes_part()
                 && distance(p.pos, at) <= TEMPT_RANGE
                 && ItemInfo::get(p.inventory.held(p.held).item)
                     .is_some_and(|i| levitas_registry::item_has_tag(i.name, "minecraft:goat_food"))

@@ -880,7 +880,7 @@ impl World {
         // Begging while a player close by holds a bone or its food.
         let tamed = mob.owner.is_some();
         let begging = self.players.values().any(|p| {
-            p.alive
+            p.takes_part()
                 && distance(p.pos, mob.pos) <= BEG_RANGE
                 && (p.pos[1] - mob.pos[1]).abs() <= BEG_RANGE
                 && [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
@@ -1013,7 +1013,7 @@ impl World {
         let players: Vec<[f64; 3]> = self
             .players
             .values()
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .map(|p| p.pos)
             .collect();
         for at in players {

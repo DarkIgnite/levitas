@@ -95,6 +95,11 @@ impl Player {
     pub(super) fn is_spectator(&self) -> bool {
         self.mode == SPECTATOR
     }
+
+    /// Whether the world has to do with them: they are alive and no spectator.
+    pub(super) fn takes_part(&self) -> bool {
+        self.alive && !self.is_spectator()
+    }
 }
 
 impl World {

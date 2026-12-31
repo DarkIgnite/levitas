@@ -77,8 +77,7 @@ impl Particle {
             _ => Compound::new(),
         };
         let w = options(&name, &nbt).map_err(|key| bad(&format!("No key {key}")))?;
-        // The writer begins with the packet's ID, one byte here.
-        let options = w.into_frame()[1..].to_vec();
+        let options = w.body().to_vec();
         Ok(Particle {
             name,
             kind,

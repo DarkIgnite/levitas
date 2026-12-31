@@ -476,11 +476,6 @@ impl Selector {
         self.base == Base::Oneself
     }
 
-    /// Whether it is a name or UUID, not a selector.
-    pub(super) fn is_named(&self) -> bool {
-        self.base == Base::Named
-    }
-
     /// Whether it says where to look, and so means the command's dimension only.
     fn is_local(&self) -> bool {
         self.distance.is_some()
@@ -680,13 +675,6 @@ pub(super) fn entity_has_tag(kind: &str, tag: &str) -> bool {
     };
     levitas_registry::TagRegistry::get("minecraft:entity_type")
         .is_some_and(|t| t.members(tag).binary_search(&(id as i64)).is_ok())
-}
-
-impl mobs::Mob {
-    /// Its own name, or what its kind is called.
-    pub(super) fn called(&self) -> &str {
-        self.name.unwrap_or(self.kind.display())
-    }
 }
 
 impl World {

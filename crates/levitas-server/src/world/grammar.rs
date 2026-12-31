@@ -22,15 +22,20 @@ use crate::data_paths::Path;
 use crate::snbt::{full_id, Cursor, Fail, Parsed};
 use crate::text::{Text, COLORS};
 
-/// Commands left out of the tree: debugging tools and those of a single player world.
-const LEFT_OUT: [&str; 7] = [
+/// Commands left out of the tree: debugging tools, those of a single player world, and
+/// those of things Levitas does not have (dialogs, post effects, the locator bar).
+const LEFT_OUT: [&str; 11] = [
     "debug",
+    "dialog",
+    "fetchprofile",
     "jfr",
     "perf",
+    "posteffect",
     "publish",
     "stop",
     "test",
     "unpublish",
+    "waypoint",
 ];
 
 /// Short forms beside vanilla's, tried when vanilla's do not fit. `<x:y>` is the argument
@@ -58,6 +63,7 @@ const EXTRAS: &[&str] = &[
     "spawnpoint <pos>",
     "spawnpoint <pos> <rotation>",
     "stop",
+    "time query daytime",
 ];
 
 /// Places of the tree looked at for one line at most.
@@ -382,15 +388,12 @@ impl Tree {
                         all
                     }
                 };
-                let fitting: Vec<String> =
-                    texts.into_iter().filter(|t| fits_typed(t, typed)).collect();
-                if at > start && !fitting.is_empty() {
+                // What reads the most of the line is what was meant.
+                if at > start {
                     out.clear();
-                }
-                if !fitting.is_empty() {
                     start = at;
-                    out.extend(fitting);
                 }
+                out.extend(texts.into_iter().filter(|t| fits_typed(t, typed)));
             }
         }
         out.sort();
@@ -1303,6 +1306,11 @@ fn read_other(parser: &str, c: &mut Cursor) -> Parsed<()> {
         "nbt_path" => Path::read(c).map(drop),
         "nbt_compound_tag" => c.compound().map(drop),
         "nbt_tag" => c.tag().map(drop),
+        // Plain words will do too, to the end of the line, where vanilla wants quotes.
+        "component" if c.peek().is_some_and(|f| !"{[\"'".contains(f)) => {
+            c.at = c.text.len();
+            Ok(())
+        }
         "component" | "style" => {
             let tag = c.tag()?;
             let bad = |e: String| {
@@ -1607,7 +1615,10 @@ mod tests {
                 "time set",
                 "Unknown or incomplete command, see below for error @8",
             ),
-            ("give @a stoneX", "Unknown item 'minecraft:stone' @8"),
+            (
+                "give @a stoneX",
+                "Expected whitespace to end one argument, but found trailing data @13",
+            ),
             ("give @a nope", "Unknown item 'minecraft:nope' @8"),
             (
                 "give @a stone 0",
@@ -1708,7 +1719,7 @@ mod tests {
             let _ = TREE.parse(&line, 4);
             let _ = TREE.complete(&line, 4, &|_, _| Vec::new());
         }
-        let long = "execute as @s ".repeat(2_300) + "run seed";
+        let long = format!("execute {}run seed", "as @s ".repeat(2_300));
         assert_eq!(TREE.parse(&long, 4).unwrap().parts.len(), 2_302);
         let _ = TREE.parse(&"return run ".repeat(2_900), 4);
         let _ = TREE.complete(&"execute if block ~ ~ ~ ".repeat(1_400), 4, &|_, _| {

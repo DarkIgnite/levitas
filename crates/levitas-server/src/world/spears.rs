@@ -393,7 +393,7 @@ fn watch_players(w: &World, mob: &Mob, c: &mut Charge) {
         let Some(p) = w
             .players
             .get(pid)
-            .filter(|p| p.alive && horizontal_distance(p.pos, mob.pos) <= LOOK_RANGE)
+            .filter(|p| p.takes_part() && horizontal_distance(p.pos, mob.pos) <= LOOK_RANGE)
         else {
             return false;
         };
@@ -409,7 +409,7 @@ fn watch_players(w: &World, mob: &Mob, c: &mut Charge) {
         true
     });
     for (&pid, p) in &w.players {
-        if p.alive
+        if p.takes_part()
             && p.mode != SPECTATOR
             && horizontal_distance(p.pos, mob.pos) <= LOOK_RANGE
             && !c.players.iter().any(|&(known, ..)| known == pid)

@@ -170,7 +170,7 @@ impl World {
                     let near_players: Vec<i32> = self
                         .players
                         .iter()
-                        .filter(|(_, p)| p.alive)
+                        .filter(|(_, p)| p.takes_part())
                         .filter_map(|(&id, p)| {
                             let dx = p.pos[0] - center[0];
                             let dy = p.pos[1] - center[1];

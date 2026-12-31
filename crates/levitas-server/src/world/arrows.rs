@@ -491,7 +491,7 @@ impl World {
             s
         });
         let taker = self.players.iter().find(|(_, p)| {
-            p.alive
+            p.takes_part()
                 && (p.pos[0] - arrow.pos[0]).abs() < 1.0
                 && (p.pos[2] - arrow.pos[2]).abs() < 1.0
                 && (p.pos[1] + 0.9 - arrow.pos[1]).abs() < 1.5

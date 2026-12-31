@@ -319,10 +319,6 @@ pub fn int(name: &str) -> i32 {
     }
 }
 
-pub fn names() -> impl Iterator<Item = &'static str> {
-    DEFAULTS.iter().map(|&(n, _)| n)
-}
-
 /// The rule's value as text, or `None` if there is no such rule.
 pub fn get_text(name: &str) -> Option<String> {
     index(name).map(|_| value(name).text())

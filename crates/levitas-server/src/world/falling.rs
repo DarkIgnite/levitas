@@ -69,7 +69,7 @@ impl World {
             .players
             .iter()
             .filter(|(_, p)| {
-                p.alive
+                p.takes_part()
                     && p.survival()
                     && (p.pos[0] - (f64::from(pos.x) + 0.5)).abs() < 0.8
                     && (p.pos[2] - (f64::from(pos.z) + 0.5)).abs() < 0.8

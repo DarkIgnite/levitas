@@ -391,7 +391,7 @@ fn sync_riders(w: &mut World, id: i32, mob: &mut Mob) {
         if !left.contains(r)
             && w.players
                 .get(&r)
-                .is_some_and(|p| p.alive && p.riding.is_none())
+                .is_some_and(|p| p.takes_part() && p.riding.is_none())
         {
             w.teleport(r, top);
         }
@@ -546,7 +546,7 @@ fn fly_towards(w: &World, mob: &mut Mob, goal: [f64; 3], speed: f64, stop: f64) 
 fn tempting_player(w: &World, mob: &Mob, harnessed: bool) -> Option<[f64; 3]> {
     w.players
         .values()
-        .filter(|p| p.alive)
+        .filter(|p| p.takes_part())
         .filter(|p| {
             [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
                 ItemInfo::get(p.inventory.slots[slot].item).is_some_and(|i| {
@@ -594,7 +594,7 @@ fn follow_friend(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         Followed::Player(p) => w
             .players
             .get(&p)
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .map(|p| hover_at(mob, p.pos)),
         Followed::Mob(m) => w.mobs.get(&m).filter(|m| m.alive()).map(|m| m.pos),
     };
@@ -621,7 +621,7 @@ fn pick_friend(w: &World, id: i32, mob: &Mob) -> Option<Followed> {
     let player = w
         .players
         .iter()
-        .filter(|(_, p)| p.alive && near(p.pos) <= FOLLOW_RANGE)
+        .filter(|(_, p)| p.takes_part() && near(p.pos) <= FOLLOW_RANGE)
         .min_by(|a, b| near(a.1.pos).total_cmp(&near(b.1.pos)))
         .map(|(&pid, _)| Followed::Player(pid));
     if player.is_some() {

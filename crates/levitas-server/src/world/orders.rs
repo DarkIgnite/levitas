@@ -260,9 +260,21 @@ impl World {
                 || self.orbs.remove(&id).is_some()
                 || self.arrows.remove(&id).is_some()
                 || self.tnt.remove(&id).is_some()
-                || self.falling_blocks.remove(&id).is_some();
+                || self.falling_blocks.remove(&id).is_some()
+                || self.thrown.remove(&id).is_some()
+                || self.fireballs.remove(&id).is_some()
+                || self.bullets.remove(&id).is_some()
+                || self.bobbers.remove(&id).is_some()
+                || self.rockets.remove(&id).is_some()
+                || self.hanging.remove(&id).is_some()
+                || self.area_effect_clouds.remove(&id).is_some()
+                || self.evoker_fangs.remove(&id).is_some()
+                || self.eyes.remove(&id).is_some()
+                || self.stills.remove(&id).is_some();
             if gone {
                 self.broadcast(items::remove_entity(id), None);
+            } else if self.knots().iter().any(|k| k.0 == id) {
+                self.break_knot(id, false);
             }
         }
     }
@@ -308,7 +320,41 @@ impl World {
         } else if let Some(s) = self.armor_stands.get_mut(&id) {
             s.pos = pos;
         } else {
-            return false;
+            // Things in flight and things that lie about: clients are told at once.
+            let own = if let Some(e) = self.arrows.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.orbs.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.thrown.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.fireballs.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.tnt.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.falling_blocks.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.area_effect_clouds.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.rockets.get_mut(&id) {
+                &mut e.pos
+            } else if let Some(e) = self.stills.get_mut(&id) {
+                &mut e.pos
+            } else {
+                return false;
+            };
+            *own = pos;
+            let (yaw, pitch) = look.unwrap_or_default();
+            if let (Some(s), Some(_)) = (self.stills.get_mut(&id), look) {
+                s.turn(yaw, pitch);
+            }
+            // On a linear path.
+            let mut packet = Writer::packet(clientbound::ENTITY_POSITION_SYNC)
+                .varint(id)
+                .varint(0);
+            for v in pos {
+                packet = packet.f64(v);
+            }
+            self.broadcast(packet.f32(yaw).f32(pitch).bool(false), None);
         }
         true
     }

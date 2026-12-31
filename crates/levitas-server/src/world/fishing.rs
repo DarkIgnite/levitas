@@ -311,7 +311,7 @@ impl World {
             };
             b.age += 1;
             let owner_ok = self.players.get(&b.owner).is_some_and(|p| {
-                p.alive
+                p.takes_part()
                     && (0..3).map(|i| (p.pos[i] - b.pos[i]).powi(2)).sum::<f64>()
                         <= MAX_DISTANCE * MAX_DISTANCE
             }) && self.holds_rod(b.owner).is_some();

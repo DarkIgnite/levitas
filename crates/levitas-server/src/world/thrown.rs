@@ -420,10 +420,9 @@ impl World {
                     && next[1] >= pos[1] - 0.125
                     && next[1] <= pos[1] + height + 0.125
             };
-            let player = self
-                .players
-                .iter()
-                .find(|(&id, p)| p.alive && !(skip && id == t.thrower) && inside(p.pos, 0.6, 1.8));
+            let player = self.players.iter().find(|(&id, p)| {
+                p.takes_part() && !(skip && id == t.thrower) && inside(p.pos, 0.6, 1.8)
+            });
             if let Some((&id, _)) = player {
                 t.pos = next;
                 return Some(Hit::Player(id));

@@ -906,11 +906,6 @@ impl MobKind {
         self.row().4 & flag != 0
     }
 
-    /// Every mob kind.
-    pub fn all() -> impl Iterator<Item = MobKind> {
-        KINDS.iter().map(|r| r.0)
-    }
-
     /// Base stats from the data generator.
     pub fn stats(self) -> Option<&'static levitas_registry::MobStats> {
         levitas_registry::MobStats::of(self.name())
@@ -1998,13 +1993,6 @@ struct SpawnList {
     others: Vec<Vec<Spawner>>,
 }
 
-/// Mobs `/summon` knows, without the `minecraft:` prefix.
-pub fn summonable() -> Vec<&'static str> {
-    MobKind::all()
-        .map(|k| k.name().trim_start_matches("minecraft:"))
-        .collect()
-}
-
 fn spawners(list: &Value) -> Vec<Spawner> {
     list.as_array()
         .into_iter()
@@ -2331,6 +2319,7 @@ impl World {
             }
             let from = mob.pos;
             self.acting = Some(Acting::new(id, &mob));
+            self.spare_allies(&mut mob);
             self.think(&mut mob);
             if mob.kind == MobKind::Villager {
                 self.tick_villager(id, &mut mob);
@@ -2638,7 +2627,7 @@ impl World {
         let scared_of = (shy && !panicking)
             .then(|| {
                 self.players.values().find(|p| {
-                    p.alive
+                    p.takes_part()
                         && (p.pos[0] - mob.pos[0]).hypot(p.pos[2] - mob.pos[2]) < near
                         // Foxes do not flee from players they trust, or who sneak up.
                         && !(mob.kind == MobKind::Fox
@@ -2662,7 +2651,7 @@ impl World {
         let watched = self
             .players
             .values()
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .map(|p| p.pos)
             .find(|p| (p[0] - eyes[0]).hypot(p[2] - eyes[2]) < 6.0);
         mob.head_yaw = match watched {
@@ -4534,7 +4523,6 @@ mod path_tests {
             Some(MobKind::Rabbit)
         );
         assert_eq!(MobKind::Rabbit.max_health(), 3.0);
-        assert!(summonable().contains(&"rabbit"));
         assert!(super::super::breeding::is_food(
             MobKind::Rabbit,
             "minecraft:carrot"

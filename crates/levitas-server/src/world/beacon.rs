@@ -241,7 +241,7 @@ impl World {
                     let near_players: Vec<i32> = self
                         .players
                         .iter()
-                        .filter(|(_, p)| p.alive)
+                        .filter(|(_, p)| p.takes_part())
                         .filter_map(|(&id, p)| {
                             let dx = (p.pos[0] - (pos.x as f64 + 0.5)).abs();
                             let dz = (p.pos[2] - (pos.z as f64 + 0.5)).abs();

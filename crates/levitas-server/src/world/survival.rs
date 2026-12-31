@@ -278,6 +278,14 @@ impl World {
         if !rule.is_empty() && !crate::rules::bool(rule) {
             return false;
         }
+        // Players spare those of their team, if it says so.
+        let by = match kind {
+            Damage::Player(by) | Damage::Stab(by) => Some(by),
+            _ => source,
+        };
+        if by.is_some_and(|by| self.players.contains_key(&by) && self.spares(by, id)) {
+            return false;
+        }
         if let Some(attacker) = source.filter(|&s| self.known_mob(s).is_some()) {
             self.rally_wolves(id, attacker);
         }
@@ -515,6 +523,7 @@ impl World {
 
     fn die(&mut self, id: i32, kind: Damage, source: Option<i32>) {
         let now = self.tick;
+        let player_source = source.filter(|&s| s != id && self.players.contains_key(&s));
         self.get_off(id);
         self.wake_up(id);
         self.clear_effects(id);
@@ -544,8 +553,12 @@ impl World {
             0,
         );
         // Killed by a mob, or by another player: both sides count it.
+        let by_player = match kind {
+            Damage::Player(killer) | Damage::Stab(killer) => Some(killer),
+            _ => player_source,
+        };
         let killer_kind = match kind {
-            Damage::Player(_) | Damage::Stab(_) => Some(entity_type::PLAYER),
+            _ if by_player.is_some() => Some(entity_type::PLAYER),
             // Only a mob that hit them in the last five seconds killed them.
             _ => p
                 .hurt_by
@@ -556,7 +569,12 @@ impl World {
         if let Some(kind) = killer_kind {
             p.stats.add(levitas_registry::stat_type::KILLED_BY, kind, 1);
         }
-        if let Damage::Player(killer) | Damage::Stab(killer) = kind {
+        let name = p.profile.name.clone();
+        self.count_for(&name, "deathCount", 1);
+        if let Some(killer) = by_player {
+            if let Some(k) = self.players.get(&killer).map(|k| k.profile.name.clone()) {
+                self.count_team_kill(&k, &name);
+            }
             self.stat(
                 killer,
                 levitas_registry::stat_type::KILLED,
@@ -1202,7 +1220,7 @@ mod tests {
         let player = Player::new(profile, out, [12.7, 65.2, -34.8]);
         world.players.insert(id, player);
 
-        world.die(id, Damage::Kill);
+        world.die(id, Damage::Kill, None);
         let p = &world.players[&id];
         assert!(!p.alive);
         let (dim, pos) = p.last_death.expect("last death should be recorded");
@@ -1292,7 +1310,7 @@ mod curse_tests {
         assert!(!w.players[&id].inventory.slots[5].is_empty());
         // Dying drops the dirt but not the vanishing sword.
         let before = w.items.len();
-        w.die(id, Damage::Kill);
+        w.die(id, Damage::Kill, None);
         let sword = ItemInfo::id_of("minecraft:diamond_sword").unwrap();
         let dropped: Vec<i32> = w.items.values().map(|i| i.stack().item).collect();
         assert!(w.items.len() > before);
@@ -1336,11 +1354,16 @@ mod damage_kind_tests {
             assert!(types.id_of(kind.type_name()).is_some(), "{kind:?}");
         }
         assert_eq!(
-            Damage::SonicBoom.death_message("Alice"),
+            super::super::deaths::message(Damage::SonicBoom, "Alice".into(), None).plain(),
             "Alice was obliterated by a sonically-charged shriek"
         );
         assert_eq!(
-            Damage::WitherSkull("Wither").death_message("Alice"),
+            super::super::deaths::message(
+                Damage::WitherSkull("Wither"),
+                "Alice".into(),
+                Some("Wither".into())
+            )
+            .plain(),
             "Alice was shot by a skull from Wither"
         );
         // A sonic boom goes through armour, shields and enchantments; a skull is a

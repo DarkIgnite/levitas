@@ -70,12 +70,6 @@ pub(super) fn boat_kind(item: &str) -> Option<&'static str> {
     (kind.ends_with("_boat") || kind.ends_with("_raft")).then_some(kind)
 }
 
-impl Boat {
-    pub(super) fn set_yaw(&mut self, yaw: f32) {
-        self.yaw = yaw;
-    }
-}
-
 fn entity_type_of(kind: &str) -> i32 {
     entity_type::NAMES
         .iter()

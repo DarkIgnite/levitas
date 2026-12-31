@@ -787,9 +787,8 @@ mod tests {
         w.players.get_mut(&bob).unwrap().health = 1.0;
         jab(&mut w, alice);
         assert!(!w.players[&bob].alive);
-        let told = b"Bob was speared by Alice";
-        assert!(std::iter::from_fn(|| frames.try_recv().ok())
-            .any(|f| f.windows(told.len()).any(|part| part == told)));
+        let told = super::super::command_tests::told(&mut frames);
+        assert!(told.contains("Bob was speared by Alice"), "{told}");
     }
 
     #[test]

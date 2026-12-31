@@ -148,6 +148,7 @@ impl World {
                 .players
                 .iter()
                 .filter(|(&pid, p)| p.alive && p.survival() && !self.piglin_spares(mob, pid))
+                .filter(|(&pid, _)| !self.is_ally(mob, pid))
                 .map(|(&pid, p)| (pid, horizontal_distance(p.pos, mob.pos)))
                 .filter(|&(_, d)| d <= range)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -183,6 +184,7 @@ impl World {
                     .filter(|(_, m)| {
                         m.alive() && matches!(m.kind, MobKind::Villager | MobKind::IronGolem)
                     })
+                    .filter(|(&mid, _)| !self.is_ally(mob, mid))
                     .map(|(&mid, m)| (mid, horizontal_distance(m.pos, mob.pos)))
                     .filter(|&(_, d)| d <= range)
                     .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -709,7 +711,7 @@ impl World {
             .players
             .iter()
             .filter(|(_, p)| {
-                p.alive
+                p.takes_part()
                     && p.survival()
                     && (0..3).map(|i| (p.pos[i] - mob.pos[i]).powi(2)).sum::<f64>() <= 2500.0
                     && p.effect(fatigue)
@@ -1036,7 +1038,7 @@ impl World {
         let players: Vec<([f64; 3], (i32, i32))> = self
             .players
             .values()
-            .filter(|p| p.alive)
+            .filter(|p| p.takes_part())
             .map(|p| (p.pos, p.center))
             .collect();
         for (pos, center) in players {
