@@ -50,6 +50,15 @@ impl Dimension {
         }
     }
 
+    /// The lowest and the highest block there is.
+    pub fn min_y(self) -> i32 {
+        self.span().min_y()
+    }
+
+    pub fn top_y(self) -> i32 {
+        self.span().max_y()
+    }
+
     /// Whether the dimension has a sky (and so sky light, days and weather).
     pub fn has_sky(self) -> bool {
         self == Dimension::Overworld

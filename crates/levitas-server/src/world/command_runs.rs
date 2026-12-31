@@ -214,6 +214,18 @@ impl Cx {
         self.tell(src, text, false).await;
     }
 
+    /// Tells whoever runs the command something that is no feedback, like their own words:
+    /// the game rule does not hide it.
+    pub async fn talk(&self, src: &Source, text: Text) {
+        if src.silent {
+            return;
+        }
+        #[cfg(test)]
+        self.note(&text);
+        let reply = src.reply.clone();
+        self.here(move |w| w.tell(&reply, &text)).await;
+    }
+
     async fn tell(&self, src: &Source, text: Text, everyone: bool) {
         if src.silent {
             return;
@@ -225,7 +237,7 @@ impl Cx {
     }
 
     #[cfg(test)]
-    fn note(&self, text: &Text) {
+    pub fn note(&self, text: &Text) {
         let mut heard = lock(&self.heard);
         if !heard.is_empty() {
             heard.push('\n');
@@ -273,7 +285,11 @@ fn where_it_is(line: &str, at: usize) -> Text {
     }
     let mut parts = vec![Text::from(near)];
     if !rest.is_empty() {
-        parts.push(Text::from(rest).with("color", "red").with("underlined", true));
+        parts.push(
+            Text::from(rest)
+                .with("color", "red")
+                .with("underlined", true),
+        );
     }
     parts.push(
         Text::tr("command.context.here", "<--[HERE]", Vec::new())
@@ -310,12 +326,12 @@ impl World {
             slot: cx.slot.clone(),
             next: None,
         };
-        self.go_on(Box::new(run));
+        self.carry_on(Box::new(run));
         cx
     }
 
     /// Goes on with a command until it ends, waits, or leads into another dimension.
-    pub(super) fn go_on(&mut self, mut run: Box<Run>) {
+    pub(super) fn carry_on(&mut self, mut run: Box<Run>) {
         loop {
             match run.next.take() {
                 Some(Ask::Do(Some(to), job)) if to != self.dimension => {
@@ -365,8 +381,7 @@ impl World {
         .with("italic", true);
         if shown {
             for p in self.tab.present() {
-                let oneself =
-                    matches!(&src.reply, ReplyTo::Player { name, .. } if *name == p.name);
+                let oneself = matches!(&src.reply, ReplyTo::Player { name, .. } if *name == p.name);
                 if !oneself && admin::level_of(&p.name, p.uuid) >= 1 {
                     self.send_anywhere(&p.name, super::chat(&by));
                 }

@@ -999,7 +999,10 @@ async fn first_moves_count_from_where_the_player_is_by_then() {
     assert!(w.travel(anna, Dimension::Nether, [0.5, 80.0, 0.5]));
     realm.deliver().await;
     let nether = realm.at(Dimension::Nether);
-    assert!(nether.players[&anna].level == 4, "operators are looked up again");
+    assert!(
+        nether.players[&anna].level == 4,
+        "operators are looked up again"
+    );
     // A move from before the trip is dropped...
     nether.move_player(anna, Some([200.5, -60.0, 0.5]), None, true);
     assert_eq!(nether.players[&anna].pos, [0.5, 80.0, 0.5]);

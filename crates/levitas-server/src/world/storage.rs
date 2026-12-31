@@ -38,6 +38,11 @@ pub struct LevelData {
     pub spawn: [i32; 3],
     pub time: i64,
     pub day_time: i64,
+    pub clocks: super::time::Clocks,
+    /// Which data packs are on and off.
+    pub packs: Compound,
+    /// Which way one looks at the world spawn.
+    pub look: (f32, f32),
     pub weather: super::time::Weather,
     pub seed: i64,
     pub kind: WorldKind,
@@ -63,7 +68,9 @@ impl LevelData {
                         .or_else(|| data.compound("WorldGenSettings").cloned())
                         .unwrap_or_default();
                     let weather = saved_data(dir, "weather");
-                    let day_time = saved_data(dir, "world_clocks")
+                    let clocks = saved_data(dir, "world_clocks");
+                    let day_time = clocks
+                        .clone()
                         .and_then(|c| c.compound("minecraft:overworld")?.int("total_ticks"));
                     let int = |key: &str, default: i64| data.int(key).unwrap_or(default) as i32;
                     let spawn = match data.compound("spawn").and_then(|s| s.int_array("pos")) {
@@ -89,13 +96,23 @@ impl LevelData {
                         .map_or(0, |last| last as i32 + 1);
                     // Map IDs are shared by every dimension; none is given twice.
                     super::maps::reserve_ids(next_map_id);
+                    let day_time = day_time
+                        .or_else(|| data.int("DayTime"))
+                        .or_else(|| data.int("Time"))
+                        .unwrap_or(0);
                     return Some(LevelData {
                         spawn,
                         time: data.int("Time").unwrap_or(0),
-                        day_time: day_time
-                            .or_else(|| data.int("DayTime"))
-                            .or_else(|| data.int("Time"))
-                            .unwrap_or(0),
+                        day_time,
+                        look: {
+                            let of = |k: &str| {
+                                let at = data.compound("spawn").and_then(|s| s.float(k));
+                                at.unwrap_or(0.0) as f32
+                            };
+                            (of("yaw"), of("pitch"))
+                        },
+                        packs: data.compound("DataPacks").cloned().unwrap_or_default(),
+                        clocks: super::time::Clocks::load(clocks.as_ref(), day_time),
                         weather: {
                             // 26.3's names, else the ones 1.21.8 kept in level.dat.
                             let get = |new: &str, old: &str| match &weather {
@@ -239,7 +256,8 @@ impl LevelData {
                     .with("Snapshot", false),
             )
             .with("LevelName", "world")
-            .with("GameType", 0)
+            .with("GameType", i32::from(super::gamemodes::default()))
+            .with("DataPacks", self.packs.clone())
             .with(
                 "difficulty_settings",
                 Compound::new()
@@ -254,8 +272,8 @@ impl LevelData {
                 Compound::new()
                     .with("pos", self.spawn.to_vec())
                     .with("dimension", "minecraft:overworld")
-                    .with("yaw", 0.0f32)
-                    .with("pitch", 0.0f32),
+                    .with("yaw", self.look.0)
+                    .with("pitch", self.look.1),
             )
             .with("Time", self.time)
             .with("ServerBrands", vec![Tag::from("Levitas")])
@@ -285,15 +303,7 @@ impl LevelData {
                 .with("thunder_time", self.weather.thunder_time)
                 .with("clear_weather_time", self.weather.clear_time),
         )?;
-        // Both clocks run on the overworld's day.
-        let clock = || Tag::Compound(Compound::new().with("total_ticks", self.day_time));
-        save_data(
-            dir,
-            "world_clocks",
-            Compound::new()
-                .with("minecraft:overworld", clock())
-                .with("minecraft:the_end", clock()),
-        )?;
+        save_data(dir, "world_clocks", self.clocks.save(self.day_time))?;
         if self.next_map_id > 0 {
             save_data(
                 dir,
@@ -317,6 +327,13 @@ impl LevelData {
         }
         write_atomic(&path, &levitas_nbt::to_gzip("", &root))
     }
+}
+
+/// `DataPacks` of a world's `level.dat`.
+pub(super) fn data_packs(dir: &Path) -> Option<Compound> {
+    let bytes = fs::read(dir.join("level.dat")).ok()?;
+    let (_, root) = levitas_nbt::from_gzip(&bytes).ok()?;
+    root.compound("Data")?.compound("DataPacks").cloned()
 }
 
 /// The `data` compound of `data/minecraft/<name>.dat`, if the world has that file.
@@ -476,6 +493,12 @@ const EQUIPMENT: [(&str, usize); 5] = [
     ("offhand", OFFHAND),
 ];
 
+impl KeptChunkData {
+    pub(super) fn structures(&self) -> Option<&Tag> {
+        self.structures.as_ref()
+    }
+}
+
 /// Parts of a saved chunk Levitas does not handle: kept to be written back unchanged.
 #[derive(Default)]
 pub struct KeptChunkData {
@@ -601,10 +624,8 @@ impl Player {
     /// Applies saved data. A player saved while dead comes back alive at spawn.
     pub(super) fn load_nbt(&mut self, nbt: &Compound) {
         self.saved_extra = nbt.clone();
-        self.attributes = super::command_attributes::Tuned::read(
-            nbt,
-            super::command_attributes::base_of_player,
-        );
+        self.attributes =
+            super::command_attributes::Tuned::read(nbt, super::command_attributes::base_of_player);
         super::parrots::read_nbt(self, nbt);
         if let Some(mode) = nbt.int("playerGameType").filter(|m| (0..=3).contains(m)) {
             self.mode = mode as u8;
@@ -938,9 +959,13 @@ impl World {
         self.save_border();
         self.save_fight();
         self.save_raids();
+        self.save_forced();
         if self.dimension != super::dimension::Dimension::Overworld {
             return; // level.dat is the overworld's to write
         }
+        self.board.save(&self.dir);
+        self.functions.save(&self.dir);
+        self.sequences.save(&self.dir);
         let level = LevelData {
             spawn: [
                 self.spawn[0].floor() as i32,
@@ -949,6 +974,9 @@ impl World {
             ],
             time: self.tick as i64,
             day_time: self.day_time,
+            clocks: self.clocks,
+            packs: self.functions.packs_nbt(),
+            look: self.spawn_look,
             weather: self.weather.clone(),
             seed: self.seed,
             kind: self.kind,
@@ -967,6 +995,7 @@ impl World {
             .values()
             .flat_map(|p| p.loaded.iter().copied())
             .chain(self.fight_chunks())
+            .chain(self.forced.iter().copied())
             .collect();
         let unseen: Vec<(i32, i32)> = self
             .chunks
@@ -995,7 +1024,11 @@ impl World {
 
     /// Disconnects everyone and saves everything, before the server exits.
     pub(super) fn shutdown(&mut self) {
-        let message = Writer::packet(clientbound::DISCONNECT).text("Server closed");
+        let message = Writer::packet(clientbound::DISCONNECT).component(&crate::text::Text::tr(
+            "multiplayer.disconnect.server_shutdown",
+            "Server closed",
+            vec![],
+        ));
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for &id in &ids {
             self.close_container(id);
@@ -1229,6 +1262,9 @@ mod tests {
             spawn: [3, -60, -7],
             time: 12_345,
             day_time: 30_000,
+            clocks: super::super::time::Clocks::load(None, 30_000),
+            packs: Compound::new(),
+            look: (90.0, 0.0),
             weather: crate::world::time::Weather {
                 raining: true,
                 rain_time: 777,

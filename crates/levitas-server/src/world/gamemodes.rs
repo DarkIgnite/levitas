@@ -368,7 +368,9 @@ impl World {
             return false;
         };
         match p.mode {
-            GAME_MODE_ADVENTURE => self.is_named_by(&p.inventory.held(p.held), "minecraft:can_break", pos),
+            GAME_MODE_ADVENTURE => {
+                self.is_named_by(&p.inventory.held(p.held), "minecraft:can_break", pos)
+            }
             SPECTATOR => false,
             _ => true,
         }

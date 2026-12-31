@@ -71,12 +71,6 @@ impl Bullet {
     }
 }
 
-impl Bullet {
-    pub(super) fn pos(&self) -> [f64; 3] {
-        self.pos
-    }
-}
-
 /// What a shulker keeps of its own (`Mob::kin`): its colour.
 struct Shell {
     color: u8,

@@ -196,7 +196,8 @@ impl Board {
         let w = Writer::packet(clientbound::SET_PLAYER_TEAM)
             .string(team)
             .u8(method);
-        self.news.add(write_members(w, [&member.to_owned()].into_iter()));
+        self.news
+            .add(write_members(w, [&member.to_owned()].into_iter()));
         self.changed = true;
     }
 
@@ -265,12 +266,14 @@ impl World {
         let board = self.board.lock();
         let (one, other) = (board.team(&a), board.team(&b));
         let same = one.is_some() && one.map(|t| t.0) == other.map(|t| t.0);
-        [one, other].into_iter().flatten().all(|(_, t)| match t.collision {
+        let mut both = [one, other].into_iter().flatten();
+        let pushes = both.all(|(_, t)| match t.collision {
             1 => false,
             2 => !same,
             3 => same,
             _ => true,
-        })
+        });
+        pushes
     }
 
     /// An entity's name as chat shows it: with its team's colours, and for players a click

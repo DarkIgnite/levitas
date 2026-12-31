@@ -54,7 +54,13 @@ fn index_in(len: usize, i: i32) -> Option<usize> {
 impl Path {
     pub fn read(c: &mut Cursor) -> Parsed<Path> {
         let start = c.at;
-        let bad = |c: &Cursor| c.fail("arguments.nbtpath.node.invalid", "Invalid NBT path element", Vec::new());
+        let bad = |c: &Cursor| {
+            c.fail(
+                "arguments.nbtpath.node.invalid",
+                "Invalid NBT path element",
+                Vec::new(),
+            )
+        };
         let mut steps = Vec::new();
         while let Some(next) = c.peek().filter(|&n| n != ' ') {
             if steps.len() >= MAX_STEPS {
@@ -106,7 +112,11 @@ impl Path {
         if c.is_done() {
             Ok(path)
         } else {
-            Err(c.fail("arguments.nbtpath.node.invalid", "Invalid NBT path element", Vec::new()))
+            Err(c.fail(
+                "arguments.nbtpath.node.invalid",
+                "Invalid NBT path element",
+                Vec::new(),
+            ))
         }
     }
 
@@ -221,9 +231,7 @@ impl Step {
                     .filter(|t| matches(wanted, t))
                     .cloned(),
             ),
-            Step::All => out.extend(
-                (0..len_of(tag).unwrap_or(0)).filter_map(|i| element(tag, i)),
-            ),
+            Step::All => out.extend((0..len_of(tag).unwrap_or(0)).filter_map(|i| element(tag, i))),
             Step::Index(i) => out.extend(
                 len_of(tag)
                     .and_then(|len| index_in(len, *i))
@@ -336,7 +344,13 @@ fn walk(
                 }
                 return Ok(0);
             }
-            walk(rest, c.get_mut(k).expect("just looked"), make, found, change)
+            walk(
+                rest,
+                c.get_mut(k).expect("just looked"),
+                make,
+                found,
+                change,
+            )
         }
         (Step::KeyMatching(k, wanted), Tag::Compound(c)) => {
             if c.get(k).is_none() && make.is_some() {
@@ -414,13 +428,16 @@ pub fn insert(tag: &mut Tag, index: i32, value: &Tag) -> Parsed<bool> {
     } else {
         i64::from(index)
     };
-    let at = usize::try_from(at).ok().filter(|&at| at <= len).ok_or_else(|| {
-        Fail::new(
-            "commands.data.modify.invalid_index",
-            "Invalid list index: %s",
-            vec![index.into()],
-        )
-    })?;
+    let at = usize::try_from(at)
+        .ok()
+        .filter(|&at| at <= len)
+        .ok_or_else(|| {
+            Fail::new(
+                "commands.data.modify.invalid_index",
+                "Invalid list index: %s",
+                vec![index.into()],
+            )
+        })?;
     let whole = value.as_i64();
     match (tag, whole) {
         (Tag::List(l), _) => l.insert(at, value.clone()),
@@ -439,7 +456,12 @@ mod tests {
 
     fn found(path: &str, tag: &str) -> Vec<String> {
         let tag = parse(tag).unwrap();
-        Path::parse(path).unwrap().find(&tag).iter().map(write).collect()
+        Path::parse(path)
+            .unwrap()
+            .find(&tag)
+            .iter()
+            .map(write)
+            .collect()
     }
 
     #[test]
@@ -461,9 +483,8 @@ mod tests {
     #[test]
     fn values_are_set_made_and_removed() {
         let mut t = parse("{l:[{a:1},{a:2}],arr:[I;1,2]}").unwrap();
-        let set = |t: &mut Tag, p: &str, v: &str| {
-            Path::parse(p).unwrap().set(t, &parse(v).unwrap())
-        };
+        let set =
+            |t: &mut Tag, p: &str, v: &str| Path::parse(p).unwrap().set(t, &parse(v).unwrap());
         assert_eq!(set(&mut t, "new.deep.key", "5").unwrap(), 1);
         assert_eq!(set(&mut t, "l[].b", "x").unwrap(), 2);
         assert_eq!(set(&mut t, "l[{a:3}].c", "1").unwrap(), 1);
@@ -477,7 +498,10 @@ mod tests {
         assert_eq!(Path::parse("l[{b:x}]").unwrap().remove(&mut t), 2);
         assert_eq!(Path::parse("arr[-1]").unwrap().remove(&mut t), 1);
         assert_eq!(Path::parse("nope").unwrap().remove(&mut t), 0);
-        assert_eq!(write(&t), "{l: [{a: 3, c: 1}], arr: [I; 9], new: {deep: {key: 5}}}");
+        assert_eq!(
+            write(&t),
+            "{l: [{a: 3, c: 1}], arr: [I; 9], new: {deep: {key: 5}}}"
+        );
         let mut l = parse("[1,2]").unwrap();
         assert!(insert(&mut l, -1, &Tag::Int(3)).unwrap());
         assert!(insert(&mut l, 0, &Tag::Int(0)).unwrap());

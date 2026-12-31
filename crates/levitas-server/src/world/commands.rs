@@ -60,7 +60,10 @@ impl<'a> Args<'a> {
 
     pub fn get(&self, name: &str) -> Option<&'a str> {
         let args = &self.part.args;
-        args.iter().rev().find(|a| a.0 == name).map(|a| a.1.as_str())
+        args.iter()
+            .rev()
+            .find(|a| a.0 == name)
+            .map(|a| a.1.as_str())
     }
 
     pub fn text(&self, name: &str) -> &'a str {
@@ -117,7 +120,13 @@ impl<'a> Args<'a> {
         self.src
             .coordinates(&words)
             .map(|pos| super::orders::centred(pos, &words))
-            .ok_or_else(|| fail("argument.pos.missing.double", "Expected a coordinate", vec![]))
+            .ok_or_else(|| {
+                fail(
+                    "argument.pos.missing.double",
+                    "Expected a coordinate",
+                    vec![],
+                )
+            })
     }
 
     pub fn block(&self, name: &str) -> Parsed<BlockPos> {
@@ -143,7 +152,13 @@ impl<'a> Args<'a> {
             words
                 .get(i)
                 .and_then(|w| super::orders::coordinate(w, own))
-                .ok_or_else(|| fail("argument.pos.missing.double", "Expected a coordinate", vec![]))
+                .ok_or_else(|| {
+                    fail(
+                        "argument.pos.missing.double",
+                        "Expected a coordinate",
+                        vec![],
+                    )
+                })
         };
         Ok([at(0, self.src.pos[0])?, at(1, self.src.pos[2])?])
     }
@@ -235,7 +250,14 @@ impl<'a> Args<'a> {
     }
 
     /// Tells about one or many: `key.single` with the name, `key.multiple` with how many.
-    pub async fn say_of(&self, key: [&str; 2], english: [&str; 2], who: &[Text], mut with: Vec<Text>, at: usize) {
+    pub async fn say_of(
+        &self,
+        key: [&str; 2],
+        english: [&str; 2],
+        who: &[Text],
+        mut with: Vec<Text>,
+        at: usize,
+    ) {
         let i = usize::from(who.len() != 1);
         let whom = match who {
             [one] => one.clone(),
@@ -286,12 +308,7 @@ impl<'a> Args<'a> {
 
 /// Fills in what of a text only the server knows: scores, selectors and NBT. `viewer` is
 /// whom `*` in a score means.
-pub(super) async fn fill(
-    cx: &Cx,
-    src: &Source,
-    text: Text,
-    viewer: Option<&str>,
-) -> Parsed<Text> {
+pub(super) async fn fill(cx: &Cx, src: &Source, text: Text, viewer: Option<&str>) -> Parsed<Text> {
     if !text.needs_filling() {
         return Ok(text);
     }
@@ -385,12 +402,7 @@ fn joined_with(parts: Vec<Text>, separator: Option<Tag>) -> Text {
     }
 }
 
-async fn score_text(
-    cx: &Cx,
-    src: &Source,
-    score: &Compound,
-    viewer: Option<&str>,
-) -> Parsed<Text> {
+async fn score_text(cx: &Cx, src: &Source, score: &Compound, viewer: Option<&str>) -> Parsed<Text> {
     let name = score.str("name").unwrap_or_default().to_owned();
     let objective = score.str("objective").unwrap_or_default().to_owned();
     let holder = if name == "*" {
@@ -467,8 +479,9 @@ pub(super) async fn carry_out(a: Args<'_>) -> Parsed<i32> {
         | "spawnpoint" | "enchant" | "ride" | "rotate" | "spectate" | "damage" | "attribute"
         | "swing" | "spreadplayers" | "transfer" => super::command_players::run(a, first).await,
         "setblock" | "fill" | "clone" | "fillbiome" | "place" | "forceload" | "locate"
-        | "summon" | "particle" | "setworldspawn" | "seed" | "time" | "weather"
-        | "worldborder" => super::command_world::run(a, first).await,
+        | "summon" | "particle" | "setworldspawn" | "seed" | "time" | "weather" | "worldborder" => {
+            super::command_world::run(a, first).await
+        }
         "scoreboard" | "trigger" | "team" | "teammsg" | "bossbar" | "tag" => {
             super::command_board::run(a, first).await
         }
@@ -537,7 +550,13 @@ impl World {
 
     /// The names an argument may be that only the server knows.
     fn known(&self, path: &str, node: &Node) -> Vec<String> {
-        let players = || self.tab.present().into_iter().map(|p| p.name).collect::<Vec<_>>();
+        let players = || {
+            self.tab
+                .present()
+                .into_iter()
+                .map(|p| p.name)
+                .collect::<Vec<_>>()
+        };
         let keys = |b: &mut dyn Iterator<Item = &String>| b.cloned().collect::<Vec<_>>();
         let first = path.split(' ').next().unwrap_or_default();
         match (&node.kind, node.name.as_str()) {
@@ -558,13 +577,11 @@ impl World {
             (Some(Kind::Phrase), "name" | "existing") if first == "datapack" => {
                 self.functions.pack_names()
             }
-            (Some(Kind::Greedy), "command") => {
-                TREE.nodes[0]
-                    .children
-                    .iter()
-                    .map(|&c| TREE.nodes[c].name.clone())
-                    .collect()
-            }
+            (Some(Kind::Greedy), "command") => TREE.nodes[0]
+                .children
+                .iter()
+                .map(|&c| TREE.nodes[c].name.clone())
+                .collect(),
             (Some(Kind::Other(parser)), name) => match parser.as_str() {
                 "objective" => keys(&mut self.board.lock().objectives.keys()),
                 "team" => keys(&mut self.board.lock().teams.keys()),
@@ -584,7 +601,7 @@ impl World {
                         .collect(),
                     (_, "sound") => levitas_registry::SOUND_EVENTS
                         .iter()
-                        .map(|s| (*s).to_owned())
+                        .map(|s| s.0.to_owned())
                         .collect(),
                     (_, "storage" | "source" | "sourceStorage" | "target" | "targetStorage") => {
                         keys(&mut self.board.lock().storage.keys())

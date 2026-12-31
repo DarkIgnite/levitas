@@ -112,7 +112,8 @@ impl Sequences {
         self.with(|all| {
             let how = how.or(all.seeding).unwrap_or(VANILLA);
             if all.sequences.len() < MOST || all.sequences.contains_key(name) {
-                all.sequences.insert(name.to_owned(), seeded(name, seed, how));
+                all.sequences
+                    .insert(name.to_owned(), seeded(name, seed, how));
             }
             all.changed = true;
         });
@@ -191,7 +192,12 @@ impl Sequences {
 
 /// MD5 (RFC 1321), which names are hashed with. No secret depends on it.
 fn md5(text: &[u8]) -> [u8; 16] {
-    const TURNS: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
+    const TURNS: [[u32; 4]; 4] = [
+        [7, 12, 17, 22],
+        [5, 9, 14, 20],
+        [4, 11, 16, 23],
+        [6, 10, 15, 21],
+    ];
     let mut data = text.to_vec();
     data.push(0x80);
     while data.len() % 64 != 56 {
@@ -200,9 +206,8 @@ fn md5(text: &[u8]) -> [u8; 16] {
     data.extend_from_slice(&(text.len() as u64 * 8).to_le_bytes());
     let mut h: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
     for block in data.chunks_exact(64) {
-        let word = |i: usize| {
-            u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().expect("4 bytes"))
-        };
+        let word =
+            |i: usize| u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().expect("4 bytes"));
         let [mut a, mut b, mut c, mut d] = h;
         for i in 0..64 {
             let (f, g) = match i / 16 {
@@ -236,7 +241,8 @@ mod tests {
         let hex = |t: &str| md5(t.as_bytes()).map(|b| format!("{b:02x}")).concat();
         assert_eq!(hex(""), "d41d8cd98f00b204e9800998ecf8427e");
         assert_eq!(hex("abc"), "900150983cd24fb0d6963f7d28e17f72");
-        let long = "12345678901234567890123456789012345678901234567890123456789012345678901234567890";
+        let long =
+            "12345678901234567890123456789012345678901234567890123456789012345678901234567890";
         assert_eq!(hex(long), "57edf4a22be3c955ac49da2e2107b67a");
     }
 
@@ -244,9 +250,8 @@ mod tests {
     fn a_sequence_comes_out_the_same_and_is_saved() {
         let a = Sequences::default();
         let b = Sequences::default();
-        let draw = |s: &Sequences| -> Vec<i32> {
-            (0..20).map(|_| s.draw("a:b", 42, 1, 6)).collect()
-        };
+        let draw =
+            |s: &Sequences| -> Vec<i32> { (0..20).map(|_| s.draw("a:b", 42, 1, 6)).collect() };
         let first = draw(&a);
         assert_eq!(first, draw(&b));
         assert!(first.iter().all(|n| (1..=6).contains(n)));

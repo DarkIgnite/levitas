@@ -4,6 +4,7 @@
 use std::io;
 
 use std::io::{Read, Write};
+use std::net::IpAddr;
 
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;

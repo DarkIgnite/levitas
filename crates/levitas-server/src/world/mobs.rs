@@ -1668,7 +1668,7 @@ impl Mob {
             .u8(0xFF)
     }
 
-    fn loot_props(&self) -> EntityProps {
+    pub(super) fn loot_props(&self) -> EntityProps {
         EntityProps {
             on_fire: false,
             sheep_color: (self.kind == MobKind::Sheep).then(|| COLORS[usize::from(self.color)]),
@@ -4047,76 +4047,8 @@ impl World {
             let Some(entity) = entity.as_compound() else {
                 continue;
             };
-            if entity.str("id") == Some("minecraft:item") {
-                if let Some(item) = items::ItemEntity::from_nbt(entity) {
-                    self.mob_chunks.insert(item.chunk());
-                    // Shown by `track_ground_entities` to whoever has the chunk.
-                    let id = next_entity_id();
-                    self.crossing.read_rest(id, entity);
-                    self.items.insert(id, item);
-                }
-                continue;
-            }
-            if let Some(s) = super::armor_stands::ArmorStand::from_nbt(entity, &mut self.rng) {
-                self.mob_chunks.insert(s.chunk());
-                let id = next_entity_id();
-                for packet in super::armor_stands::spawn_packets(id, &s) {
-                    self.broadcast(packet, None);
-                }
-                self.crossing.read_rest(id, entity);
-                self.armor_stands.insert(id, s);
-                continue;
-            }
-            if let Some(h) = super::hanging::Hanging::from_nbt(entity, &mut self.rng) {
-                self.mob_chunks.insert(h.chunk());
-                let id = next_entity_id();
-                for packet in super::hanging::spawn_packets(id, &h) {
-                    self.broadcast(packet, None);
-                }
-                self.hanging.insert(id, h);
-                continue;
-            }
-            if self.load_extra(entity) {
-                continue;
-            }
-            if self.load_cart(entity, (x, z))
-                || self.load_boat(entity, (x, z))
-                || self.load_mob(entity, (x, z)).is_some()
-            {
-                continue;
-            }
-            // An entity Levitas does not handle yet: it goes back on disk unchanged.
-            let known_mob = entity.str("id").and_then(MobKind::from_name).is_some();
-            if !known_mob && entity.str("id") != Some("minecraft:item") {
-                self.kept_entities
-                    .entry((x, z))
-                    .or_default()
-                    .push(entity.clone());
-            }
+            self.load_entity(entity, (x, z));
         }
-    }
-
-    /// Summons a mob (`/summon`).
-    pub(super) fn summon(&mut self, pos: [f64; 3], name: &str) -> String {
-        let full = if name.contains(':') {
-            name.to_owned()
-        } else {
-            format!("minecraft:{name}")
-        };
-        let Some(kind) = MobKind::from_name(&full) else {
-            return format!("Cannot summon {full} yet: {}", summonable().join(", "));
-        };
-        let mut mob = if kind == MobKind::Villager {
-            let biome = self
-                .biome_at(pos[0] as i32, pos[1] as i32, pos[2] as i32)
-                .unwrap_or_default();
-            super::villagers::summoned(pos, &biome, &mut self.rng)
-        } else {
-            Mob::new(kind, pos, &mut self.rng)
-        };
-        super::equipment::finalize_spawn(self, &mut mob);
-        self.mobs.insert(next_entity_id(), mob);
-        format!("Summoned new {}", kind.display())
     }
 }
 

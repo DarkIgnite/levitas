@@ -71,10 +71,6 @@ pub(super) fn boat_kind(item: &str) -> Option<&'static str> {
 }
 
 impl Boat {
-    pub(super) fn yaw(&self) -> f32 {
-        self.yaw
-    }
-
     pub(super) fn set_yaw(&mut self, yaw: f32) {
         self.yaw = yaw;
     }
@@ -135,7 +131,7 @@ impl Boat {
     }
 
     /// Seats: two, one in a chest boat.
-    fn seats(&self) -> usize {
+    pub(super) fn seats(&self) -> usize {
         if self.chest.is_some() {
             1
         } else {
@@ -143,7 +139,7 @@ impl Boat {
         }
     }
 
-    fn taken(&self) -> usize {
+    pub(super) fn taken(&self) -> usize {
         usize::from(self.rider.is_some()) + usize::from(self.second.is_some()) + self.mobs.len()
     }
 

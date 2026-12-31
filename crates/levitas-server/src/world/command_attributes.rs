@@ -81,7 +81,9 @@ const OF_HORSES: [i32; 3] = [
 ];
 
 fn short_name(id: i32) -> &'static str {
-    let name = usize::try_from(id).ok().and_then(|i| attribute::NAMES.get(i));
+    let name = usize::try_from(id)
+        .ok()
+        .and_then(|i| attribute::NAMES.get(i));
     name.map_or("", |n| n.trim_start_matches("minecraft:"))
 }
 
@@ -214,7 +216,9 @@ impl Tuned {
                 .filter_map(|m| {
                     let m = m.as_compound()?;
                     let amount = m.get("amount")?.as_f64().filter(|v| v.is_finite())?;
-                    let op = OPERATIONS.iter().position(|&o| Some(o) == m.str("operation"))?;
+                    let op = OPERATIONS
+                        .iter()
+                        .position(|&o| Some(o) == m.str("operation"))?;
                     Some((m.str("id")?.to_owned(), amount, op as u8))
                 })
                 .take(MAX_MODIFIERS)
@@ -365,7 +369,13 @@ impl World {
             let base = base.unwrap_or(base_of_player(attribute));
             let found = all.into_iter().find(|(a, _, _)| *a == attribute);
             let modifiers = found.map_or_else(
-                || p.attributes.added.get(&attribute).cloned().unwrap_or_default(),
+                || {
+                    p.attributes
+                        .added
+                        .get(&attribute)
+                        .cloned()
+                        .unwrap_or_default()
+                },
                 |f| f.2,
             );
             let most = p.max_health();
@@ -397,7 +407,12 @@ impl World {
         }
         m.health = m.health.min(m.max_health());
         let base = m.attributes.base.get(&attribute).copied().unwrap_or(own);
-        let modifiers = m.attributes.added.get(&attribute).cloned().unwrap_or_default();
+        let modifiers = m
+            .attributes
+            .added
+            .get(&attribute)
+            .cloned()
+            .unwrap_or_default();
         let natural = match attribute {
             attribute::ARMOR => f64::from(super::equipment::armor(m).0),
             attribute::ARMOR_TOUGHNESS => f64::from(super::equipment::armor(m).1),
@@ -500,7 +515,8 @@ pub(super) async fn run(a: Args<'_>) -> Parsed<i32> {
                     now.value,
                 )
             };
-            a.answer(key, english, vec![name(), entity, number(v)]).await;
+            a.answer(key, english, vec![name(), entity, number(v)])
+                .await;
             Ok(scaled(&a, v))
         }
         Do::Base(v) => {

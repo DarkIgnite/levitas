@@ -497,7 +497,7 @@ impl BlockEntity {
         }
     }
 
-    fn viewers_mut(&mut self) -> &mut HashSet<i32> {
+    pub(super) fn viewers_mut(&mut self) -> &mut HashSet<i32> {
         match self {
             BlockEntity::Chest(c) => &mut c.viewers,
             BlockEntity::Furnace(f) => &mut f.viewers,

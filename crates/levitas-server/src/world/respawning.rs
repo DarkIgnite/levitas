@@ -308,13 +308,15 @@ impl World {
 
     /// The day goes on in every dimension, though only the overworld shows it: what
     /// depends on it, such as how hard mobs hit, is the same everywhere.
-    pub(super) fn clock_set(&mut self, day_time: i64) {
+    pub(super) fn clock_set(&mut self, day_time: i64, clocks: time::Clocks) {
         self.day_time = day_time;
+        self.clocks = clocks;
+        self.broadcast(self.time_packet(), None);
     }
 
     /// Tells the other dimensions what time it is.
     pub(super) fn share_time(&mut self) {
-        let day_time = self.day_time;
-        self.post_all(|_| Event::Time { day_time });
+        let (day_time, clocks) = (self.day_time, self.clocks);
+        self.post_all(|_| Event::Time { day_time, clocks });
     }
 }

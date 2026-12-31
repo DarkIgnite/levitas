@@ -22,6 +22,7 @@ use pumpkin_util::world_seed::Seed;
 use pumpkin_world::chunk::format::LightContainer;
 use pumpkin_world::chunk_system::generation_cache::Cache;
 use pumpkin_world::chunk_system::{Chunk as PumpkinChunk, StagedChunkEnum};
+use pumpkin_world::generation::generator::biome_finder::find_closest_biome_3d;
 use pumpkin_world::generation::generator::structure_finder::{
     find_nearest_structure, find_nearest_structure_start, StructureSearch,
 };
@@ -121,6 +122,24 @@ impl PumpkinTerrain {
         let origin = pumpkin_util::math::position::BlockPos::new(x, 64, z);
         let (pos, _) = find_nearest_structure_start(origin, set, &[key], radius, &self.generator)?;
         Some([pos.0.x, pos.0.y, pos.0.z])
+    }
+
+    /// The nearest place whose biome is one of `biomes`, looking `reach` blocks out.
+    pub fn biome_near(
+        &self,
+        biomes: &[String],
+        [x, y, z]: [i32; 3],
+        reach: i32,
+        [across, up]: [i32; 2],
+    ) -> Option<(String, [i32; 3])> {
+        let name = |b: &Biome| format!("minecraft:{}", b.registry_id);
+        let wanted = (0..=u8::MAX)
+            .filter(|&id| Biome::from_id(id).is_some_and(|b| biomes.contains(&name(b))))
+            .collect();
+        let origin = pumpkin_util::math::position::BlockPos::new(x, y, z);
+        let (at, biome) =
+            find_closest_biome_3d(&self.generator, origin, &wanted, reach, across, up)?;
+        Some((name(biome), [at.0.x, at.0.y, at.0.z]))
     }
 
     fn of(seed: i64, dimension: Dimension, span: Span) -> Self {

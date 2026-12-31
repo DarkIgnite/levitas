@@ -45,6 +45,18 @@ pub trait Terrain: Send + Sync {
     fn structure_near(&self, _structure: &str, _x: i32, _z: i32, _radius: i32) -> Option<[i32; 3]> {
         None
     }
+
+    /// The nearest place with one of these biomes, looking `reach` blocks out in steps of
+    /// `step` (sideways, and up and down), for `/locate`.
+    fn biome_near(
+        &self,
+        _biomes: &[String],
+        _from: [i32; 3],
+        _reach: i32,
+        _step: [i32; 2],
+    ) -> Option<(String, [i32; 3])> {
+        None
+    }
 }
 
 impl Terrain for PumpkinTerrain {
@@ -70,6 +82,16 @@ impl Terrain for PumpkinTerrain {
 
     fn structure_near(&self, structure: &str, x: i32, z: i32, radius: i32) -> Option<[i32; 3]> {
         PumpkinTerrain::structure_near(self, structure, x, z, radius)
+    }
+
+    fn biome_near(
+        &self,
+        biomes: &[String],
+        from: [i32; 3],
+        reach: i32,
+        step: [i32; 2],
+    ) -> Option<(String, [i32; 3])> {
+        PumpkinTerrain::biome_near(self, biomes, from, reach, step)
     }
 }
 

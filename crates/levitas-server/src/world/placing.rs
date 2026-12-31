@@ -11,6 +11,7 @@ use super::command_world::BlockValue;
 use super::commands::{fail, Args};
 use super::execute::not_loaded;
 use super::*;
+use crate::blocks;
 use crate::snbt::Parsed;
 
 /// The most blocks a template may place: 48 blocks a side is all a structure block saves.
@@ -91,7 +92,9 @@ impl Turn {
                     if self.front_back {
                         r = -r;
                     }
-                    (r + 4 * i32::from(self.quarters)).rem_euclid(16).to_string()
+                    (r + 4 * i32::from(self.quarters))
+                        .rem_euclid(16)
+                        .to_string()
                 }
                 "hinge" if mirrored => if value == "left" { "right" } else { "left" }.to_owned(),
                 "shape" if value.contains('_') => self.shape(value, mirrored),
@@ -160,7 +163,9 @@ fn three(nbt: &Compound, key: &str) -> Option<[f64; 3]> {
         Tag::List(l) => l.iter().filter_map(Tag::as_f64).collect(),
         _ => return None,
     };
-    <[f64; 3]>::try_from(all).ok().filter(|p| p.iter().all(|v| v.abs() < 1e5))
+    <[f64; 3]>::try_from(all)
+        .ok()
+        .filter(|p| p.iter().all(|v| v.abs() < 1e5))
 }
 
 struct Order {
@@ -188,7 +193,12 @@ impl World {
             .collect();
         let mut rng = crate::rng::Rng::new(o.seed as u64);
         let mut blocks = Vec::new();
-        for b in template.list("blocks").unwrap_or_default().iter().take(MAX_BLOCKS) {
+        for b in template
+            .list("blocks")
+            .unwrap_or_default()
+            .iter()
+            .take(MAX_BLOCKS)
+        {
             let Some(b) = b.as_compound() else { continue };
             let index = b.int("state").and_then(|i| usize::try_from(i).ok());
             let state = index.and_then(|i| palette.get(i).copied().flatten());
@@ -223,7 +233,12 @@ impl World {
                 self.update_neighbors(*pos);
             }
         }
-        for e in template.list("entities").unwrap_or_default().iter().take(1024) {
+        for e in template
+            .list("entities")
+            .unwrap_or_default()
+            .iter()
+            .take(1024)
+        {
             let Some(e) = e.as_compound() else { continue };
             let (Some(pos), Some(nbt)) = (three(e, "pos"), e.compound("nbt")) else {
                 continue;
@@ -255,14 +270,22 @@ impl World {
             let small = block(&format!("minecraft:{kind}"))?;
             return Some(self.grow_huge_mushroom(pos, small));
         }
-        let kind = ["acacia", "birch", "cherry", "dark_oak", "jungle_tree", "oak", "spruce"]
-            .into_iter()
-            .find(|k| {
-                name.strip_prefix(k)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
-            })
-            .or_else(|| name.contains("_poplar").then_some("poplar"))
-            .filter(|_| !name.starts_with("fallen"))?;
+        let kind = [
+            "acacia",
+            "birch",
+            "cherry",
+            "dark_oak",
+            "jungle_tree",
+            "oak",
+            "spruce",
+        ]
+        .into_iter()
+        .find(|k| {
+            name.strip_prefix(k)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+        })
+        .or_else(|| name.contains("_poplar").then_some("poplar"))
+        .filter(|_| !name.starts_with("fallen"))?;
         let kind = kind.trim_end_matches("_tree");
         let sapling = block(&format!("minecraft:{kind}_sapling"))?;
         Some(self.grow_tree_at(pos, sapling))
@@ -294,9 +317,10 @@ pub(super) async fn run(a: Args<'_>) -> Parsed<i32> {
             ));
         };
         let pos = order.at;
-        let placed = a
-            .cx
-            .at(a.src.dimension, move |w| w.place_template(&template, &order))
+        let placed =
+            a.cx.at(a.src.dimension, move |w| {
+                w.place_template(&template, &order)
+            })
             .await??;
         if placed == 0 {
             return Err(fail(
@@ -319,9 +343,8 @@ pub(super) async fn run(a: Args<'_>) -> Parsed<i32> {
         let id = a.id("feature");
         let pos = given("pos")?;
         let name = id.trim_start_matches("minecraft:").to_owned();
-        let placed = a
-            .cx
-            .at(a.src.dimension, move |w| {
+        let placed =
+            a.cx.at(a.src.dimension, move |w| {
                 let (min, max) = (
                     BlockPos::new(pos.x - 16, pos.y, pos.z - 16),
                     BlockPos::new(pos.x + 16, pos.y, pos.z + 16),

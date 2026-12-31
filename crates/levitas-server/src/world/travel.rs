@@ -266,7 +266,8 @@ impl World {
         p.arrived = Some(until);
         p.yaw = p.yaw.rem_euclid(360.0);
         let p = &self.players[&id];
-        let (pos, yaw, pitch, mode) = (p.pos, p.yaw, p.pitch, p.mode);
+        let (pos, yaw, pitch) = (p.pos, p.yaw, p.pitch);
+        let mode = (p.mode, p.previous_mode);
         let respawn = spawn_info(
             Writer::packet(clientbound::RESPAWN),
             mode,
@@ -366,7 +367,10 @@ impl World {
 
     /// Sends a private message to the player of this name in another dimension.
     pub(super) fn direct_elsewhere(&mut self, name: &str, packet: Writer) {
-        let f = frame(packet);
+        self.direct_frame_elsewhere(name, frame(packet));
+    }
+
+    pub(super) fn direct_frame_elsewhere(&mut self, name: &str, f: Frame) {
         self.post_all(|_| Event::Direct {
             name: name.to_owned(),
             frame: f.clone(),

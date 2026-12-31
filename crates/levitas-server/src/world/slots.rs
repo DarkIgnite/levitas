@@ -56,9 +56,7 @@ pub(super) fn read(c: &mut Cursor, many: bool) -> Parsed<()> {
     let start = c.at;
     let word = c.until_space();
     if ALL.binary_search_by(|n| n.as_str().cmp(word)).is_err() {
-        return Err(
-            Fail::new("slot.unknown", "Unknown slot '%s'", vec![word.into()]).at(start),
-        );
+        return Err(Fail::new("slot.unknown", "Unknown slot '%s'", vec![word.into()]).at(start));
     }
     if word.ends_with('*') && !many {
         return Err(Fail::new(
@@ -87,7 +85,7 @@ pub(super) fn single(name: &str) -> Vec<String> {
 }
 
 /// The row of a slot and its place in it: `hotbar.3` is (`hotbar`, 3).
-fn parts(slot: &str) -> (&str, usize) {
+pub(super) fn parts(slot: &str) -> (&str, usize) {
     match slot.rsplit_once('.') {
         Some((row, n)) => match n.parse() {
             Ok(n) => (row, n),

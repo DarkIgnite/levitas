@@ -4,8 +4,8 @@
 use levitas_nbt::{Compound, Tag};
 
 use super::command_players::item_of;
-use super::commands::{fail, Args};
 use super::command_runs::Cx;
+use super::commands::{fail, Args};
 use super::dimension::Dimension;
 use super::execute::not_loaded;
 use super::selectors::Found;
@@ -49,9 +49,7 @@ impl Holder {
             Holder::Block(d, pos) => {
                 let pos = *pos;
                 let found = cx
-                    .at(*d, move |w| {
-                        w.loaded_block(pos).map(|_| w.block_nbt(pos))
-                    })
+                    .at(*d, move |w| w.loaded_block(pos).map(|_| w.block_nbt(pos)))
                     .await?;
                 found.ok_or_else(not_loaded)?.ok_or_else(|| {
                     fail(
@@ -170,7 +168,9 @@ async fn put(cx: &Cx, holder: &Holder, slot: String, stack: Stack) -> bool {
     match holder {
         Holder::Block(d, pos) => {
             let pos = *pos;
-            let done = cx.at(*d, move |w| w.put_into_block(pos, &slot, stack)).await;
+            let done = cx
+                .at(*d, move |w| w.put_into_block(pos, &slot, stack))
+                .await;
             done.unwrap_or(false)
         }
         Holder::Entity(f) => {
@@ -386,9 +386,10 @@ pub(super) async fn computed(a: &Args<'_>) -> Parsed<f64> {
         }
         _ => {}
     }
-    let v = a
-        .cx
-        .at(at, move |w| super::predicates::number(w, &provider, id, pos, 0))
+    let v =
+        a.cx.at(at, move |w| {
+            super::predicates::number(w, &provider, id, pos, 0)
+        })
         .await?;
     v.ok_or_else(|| {
         fail(
@@ -526,7 +527,10 @@ async fn item(a: Args<'_>) -> Parsed<i32> {
         "block" => vec![Holder::of(&a, "block", "target").await?],
         _ => {
             let found = a.targets("target").await?;
-            found.into_iter().map(|f| Holder::Entity(Box::new(f))).collect()
+            found
+                .into_iter()
+                .map(|f| Holder::Entity(Box::new(f)))
+                .collect()
         }
     };
     let slots = a.text("slots").to_owned();
@@ -741,7 +745,10 @@ async fn loot(a: Args<'_>) -> Parsed<i32> {
                     vec![victim.text.clone()],
                 )
             })?;
-            (items, Some(format!("minecraft:entities/{}", short(&victim.kind))))
+            (
+                items,
+                Some(format!("minecraft:entities/{}", short(&victim.kind))),
+            )
         }
         "mine" => {
             let (pos, tool) = (a.block("pos")?, tool(&a).await?);
@@ -750,7 +757,11 @@ async fn loot(a: Args<'_>) -> Parsed<i32> {
         }
         _ => {
             let table = a.text("loot_table").to_owned();
-            let tool = if source == "fish" { tool(&a).await? } else { Stack::EMPTY };
+            let tool = if source == "fish" {
+                tool(&a).await?
+            } else {
+                Stack::EMPTY
+            };
             let entity = EntityProps {
                 luck: match source {
                     "fish" => tool.enchants.level_of("minecraft:luck_of_the_sea") as i32,
@@ -776,7 +787,8 @@ async fn loot(a: Args<'_>) -> Parsed<i32> {
         "give" => {
             for f in a.players("players").await? {
                 for &stack in &items {
-                    a.cx.on(&f, move |w, id| w.hand_out(id, stack, stack.count)).await;
+                    a.cx.on(&f, move |w, id| w.hand_out(id, stack, stack.count))
+                        .await;
                 }
             }
         }
@@ -801,7 +813,10 @@ async fn loot(a: Args<'_>) -> Parsed<i32> {
                 "block" => vec![Holder::Block(here, a.block("targetPos")?)],
                 _ => {
                     let found = a.targets("entities").await?;
-                    found.into_iter().map(|f| Holder::Entity(Box::new(f))).collect()
+                    found
+                        .into_iter()
+                        .map(|f| Holder::Entity(Box::new(f)))
+                        .collect()
                 }
             };
             let (row, first) = super::slots::parts(a.text("slot"));

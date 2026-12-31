@@ -43,9 +43,10 @@ pub(super) fn provoke(w: &mut World, victim: i32, foe: i32) {
 /// The mob that `mob` has turned on, made its prey; none once that is over.
 pub(super) fn held(w: &World, mob: &mut Mob) -> Option<i32> {
     let foe = mob.grudge?;
-    let near = w.mobs.get(&foe).is_some_and(|f| {
-        f.alive() && horizontal_distance(f.pos, mob.pos) <= mob.follow_range()
-    });
+    let near = w
+        .mobs
+        .get(&foe)
+        .is_some_and(|f| f.alive() && horizontal_distance(f.pos, mob.pos) <= mob.follow_range());
     if near {
         mob.hunting = None;
         mob.prey = Some(foe);

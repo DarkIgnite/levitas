@@ -26,7 +26,7 @@ const DATA_ITEM: u8 = 8;
 const SERIALIZER_ITEM_STACK: i32 = 7;
 
 pub struct ItemEntity {
-    stack: Stack,
+    pub(super) stack: Stack,
     pub(super) pos: [f64; 3],
     pub(super) vel: [f64; 3],
     on_ground: bool,

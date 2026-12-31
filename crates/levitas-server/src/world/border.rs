@@ -8,8 +8,8 @@
 
 use std::path::Path;
 
-use super::dimension::Dimension;
 use super::commands::{fail, Args};
+use super::dimension::Dimension;
 use super::storage::{save_data, saved_data};
 use super::survival::Damage;
 use super::*;

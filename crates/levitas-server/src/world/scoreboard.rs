@@ -109,7 +109,9 @@ pub fn is_criterion(name: &str) -> bool {
 pub fn slot_number(name: &str) -> Option<usize> {
     match name.strip_prefix("sidebar.team.") {
         Some(color) => COLORS.iter().position(|c| *c == color).map(|i| i + 3),
-        None => super::grammar::DISPLAY_SLOTS.iter().position(|s| *s == name),
+        None => super::grammar::DISPLAY_SLOTS
+            .iter()
+            .position(|s| *s == name),
     }
 }
 
@@ -464,7 +466,11 @@ impl Board {
 
     /// Everyone with a score.
     pub fn holders(&self) -> Vec<String> {
-        let mut all: Vec<String> = self.scores.values().flat_map(|s| s.keys().cloned()).collect();
+        let mut all: Vec<String> = self
+            .scores
+            .values()
+            .flat_map(|s| s.keys().cloned())
+            .collect();
         all.sort();
         all.dedup();
         all
@@ -527,7 +533,8 @@ impl Board {
             if let Some(nbt) = read_file(&folder.path().join("command_storage.dat")) {
                 for (name, tag) in nbt.compound("contents").iter().flat_map(|c| c.iter()) {
                     if let Some(c) = tag.as_compound() {
-                        self.storage.insert(format!("{namespace}:{name}"), c.clone());
+                        self.storage
+                            .insert(format!("{namespace}:{name}"), c.clone());
                     }
                 }
             }
@@ -663,7 +670,11 @@ pub fn read_file(path: &Path) -> Option<Compound> {
         Err(e) => {
             // It must not be saved over.
             let kept = path.with_extension("dat_unreadable");
-            tracing::error!("{} is unreadable ({e}); kept as {}", path.display(), kept.display());
+            tracing::error!(
+                "{} is unreadable ({e}); kept as {}",
+                path.display(),
+                kept.display()
+            );
             let _ = std::fs::rename(path, kept);
             None
         }
@@ -672,7 +683,7 @@ pub fn read_file(path: &Path) -> Option<Compound> {
 
 pub fn write_file(path: &Path, data: Compound) -> bool {
     let nbt = Compound::new()
-        .with("DataVersion", super::storage::DATA_VERSION)
+        .with("DataVersion", levitas_registry::DATA_VERSION)
         .with("data", data);
     let written = path
         .parent()
@@ -685,7 +696,9 @@ pub fn write_file(path: &Path, data: Compound) -> bool {
 }
 
 fn removed(name: &str) -> Writer {
-    Writer::packet(clientbound::SET_OBJECTIVE).string(name).u8(1)
+    Writer::packet(clientbound::SET_OBJECTIVE)
+        .string(name)
+        .u8(1)
 }
 
 /// Method 0 makes the objective, 2 changes it.
@@ -770,7 +783,7 @@ impl super::World {
                 p.xp_level,
                 p.food,
                 p.air,
-                super::survival::armor_points(p),
+                super::survival::armor_points(p) as i32,
             ];
             if p.followed != Some((self.glance.seen, state)) {
                 let before = p.followed.filter(|f| f.0 == self.glance.seen).map(|f| f.1);
@@ -857,7 +870,12 @@ mod tests {
         ] {
             assert!(is_criterion(good), "{good}");
         }
-        for bad in ["", "dumb", "teamkill.nope", "minecraft.mined:minecraft.nope"] {
+        for bad in [
+            "",
+            "dumb",
+            "teamkill.nope",
+            "minecraft.mined:minecraft.nope",
+        ] {
             assert!(!is_criterion(bad), "{bad}");
         }
         assert!(simple_criteria().iter().all(|c| is_criterion(c)));

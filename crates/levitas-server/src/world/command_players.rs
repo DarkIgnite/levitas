@@ -5,13 +5,12 @@ use levitas_nbt::{Compound, Tag};
 
 use super::command_runs::Cx;
 use super::commands::{fail, fill, is_from, Args};
-use super::dimension::Dimension;
-use super::effects::{effect_id, effect_name, Effect};
+use super::effects::{effect_id, effect_name};
 use super::execute::{eye_height, rotation};
 use super::selectors::Found;
 use super::*;
 use crate::enchanting::definition;
-use crate::snbt::{self, Cursor, Parsed};
+use crate::snbt::{self, Parsed};
 use crate::text::Text;
 
 /// The sound categories, by number.
@@ -23,6 +22,8 @@ const CATEGORIES: [&str; 11] = [
 const MAX_GIVEN_STACKS: i32 = 100;
 /// How often `/spreadplayers` looks for better places.
 const SPREADS: usize = 10_000;
+/// Ticks it waits for chunks to be made.
+const SPREAD_WAIT: usize = 600;
 /// How far out a teleport may lead.
 const FURTHEST: f64 = 3e7;
 
@@ -54,7 +55,11 @@ fn count(names: &[Text]) -> Parsed<i32> {
 /// The name of an item as chat shows it, with the item under the mouse.
 pub(super) fn item_text(stack: Stack) -> Text {
     let id = ItemInfo::get(stack.item).map_or("minecraft:air", |i| i.name);
-    let kind = if BlockInfo::by_name(id).is_some() { "block" } else { "item" };
+    let kind = if BlockInfo::by_name(id).is_some() {
+        "block"
+    } else {
+        "item"
+    };
     let name = match stack.name {
         Some(n) => Text::from(n).with("italic", true),
         None => Text::tr(
@@ -237,9 +242,8 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
         "gamemode" | "gm" => gamemode(a).await,
         "defaultgamemode" => {
             let mode = mode_number(a.text("gamemode"));
-            let changed = a
-                .cx
-                .here(move |w| {
+            let changed =
+                a.cx.here(move |w| {
                     super::gamemodes::set_default(mode);
                     if !crate::config::get().force_gamemode {
                         return Vec::new();
@@ -274,7 +278,10 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
             })
             .await;
             a.say_of(
-                ["commands.kill.success.single", "commands.kill.success.multiple"],
+                [
+                    "commands.kill.success.single",
+                    "commands.kill.success.multiple",
+                ],
                 ["Killed %s", "Killed %s entities"],
                 &names,
                 vec![],
@@ -327,7 +334,10 @@ async fn give(a: Args<'_>) -> Parsed<i32> {
     })
     .await;
     a.say_of(
-        ["commands.give.success.single", "commands.give.success.multiple"],
+        [
+            "commands.give.success.single",
+            "commands.give.success.multiple",
+        ],
         ["Gave %s %s to %s", "Gave %s %s to %s players"],
         &names,
         vec![count.into(), item_text(stack)],
@@ -349,7 +359,11 @@ async fn clear(a: Args<'_>) -> Parsed<i32> {
     if n == 0 {
         let (key, english, whom) = match &names[..] {
             [one] => ("single", "No items were found on player %s", one.clone()),
-            many => ("multiple", "No items were found on %s players", many.len().into()),
+            many => (
+                "multiple",
+                "No items were found on %s players",
+                many.len().into(),
+            ),
         };
         return Err(fail(&format!("clear.failed.{key}"), english, vec![whom]));
     }
@@ -367,7 +381,10 @@ async fn clear(a: Args<'_>) -> Parsed<i32> {
         .await;
     } else {
         a.say_of(
-            ["commands.clear.success.single", "commands.clear.success.multiple"],
+            [
+                "commands.clear.success.single",
+                "commands.clear.success.multiple",
+            ],
             [
                 "Removed %s item(s) from player %s",
                 "Removed %s item(s) from %s players",
@@ -398,9 +415,8 @@ async fn gamemode(a: Args<'_>) -> Parsed<i32> {
     let found = a.players("target").await?;
     let mut n = 0;
     for f in &found {
-        let changed = a
-            .cx
-            .on(f, move |w, id| {
+        let changed =
+            a.cx.on(f, move |w, id| {
                 let is = w.players.get(&id).is_some_and(|p| p.mode != mode);
                 if is {
                     w.set_game_mode(id, mode);
@@ -498,7 +514,10 @@ async fn effect(a: Args<'_>) -> Parsed<i32> {
                 "commands.effect.clear.specific.success.single",
                 "commands.effect.clear.specific.success.multiple",
             ],
-            ["Removed effect %s from %s", "Removed effect %s from %s targets"],
+            [
+                "Removed effect %s from %s",
+                "Removed effect %s from %s targets",
+            ],
             &names,
             vec![effect_text(e)],
             1,
@@ -532,7 +551,7 @@ async fn effect(a: Args<'_>) -> Parsed<i32> {
         found.iter(),
         (e, duration, amplifier),
         |w, id, (e, duration, amplifier)| {
-            let effect = Effect {
+            let effect = levitas_registry::Effect {
                 id: e,
                 duration,
                 amplifier,
@@ -575,9 +594,8 @@ async fn experience(a: Args<'_>) -> Parsed<i32> {
     let unit = if levels { "levels" } else { "points" };
     if a.has("query") {
         let who = a.players("target").await?.swap_remove(0);
-        let n = a
-            .cx
-            .on(&who, move |w, id| {
+        let n =
+            a.cx.on(&who, move |w, id| {
                 let p = &w.players[&id];
                 if levels {
                     p.xp_level
@@ -672,18 +690,16 @@ async fn teleport(a: Args<'_>) -> Parsed<i32> {
         // Whoever they are taken to may be on the move themselves.
         let (to, pos) = match &destination {
             Some(d) if d.id != f.id => {
-                let now = a
-                    .cx
-                    .on(d, |w, id| w.entity(id).map(|s| (w.dimension, s.pos)))
-                    .await;
+                let now =
+                    a.cx.on(d, |w, id| w.entity(id).map(|s| (w.dimension, s.pos)))
+                        .await;
                 now.flatten().unwrap_or((to, pos))
             }
             _ => (to, pos),
         };
-        let done = a
-            .cx
-            .on(f, move |w, id| w.teleport_by_command(id, to, pos, look))
-            .await;
+        let done =
+            a.cx.on(f, move |w, id| w.teleport_by_command(id, to, pos, look))
+                .await;
         if done == Some(true) {
             names.push(f.text.clone());
         }
@@ -783,7 +799,11 @@ async fn title(a: Args<'_>) -> Parsed<i32> {
             let packet = crate::text::WriteText::component(Writer::packet(kind), &text);
             a.cx.on(f, move |w, id| w.send(id, packet)).await;
         }
-        let shown = if what == "actionbar" { "actionbar title" } else { what };
+        let shown = if what == "actionbar" {
+            "actionbar title"
+        } else {
+            what
+        };
         a.say_of(
             [
                 &format!("commands.title.show.{what}.single"),
@@ -1008,9 +1028,8 @@ async fn enchant(a: Args<'_>) -> Parsed<i32> {
     let mut names = Vec::new();
     let mut why = None;
     for f in &found {
-        let done = a
-            .cx
-            .on(f, move |w, id| {
+        let done =
+            a.cx.on(f, move |w, id| {
                 let there = w.stacks_of_entity(id, "weapon.mainhand");
                 let Some((_, mut stack)) = there.into_iter().next() else {
                     return Some("entity");
@@ -1173,7 +1192,9 @@ async fn rotate(a: Args<'_>) -> Parsed<i32> {
 
 async fn spectate(a: Args<'_>) -> Parsed<i32> {
     let who = a.players("player").await?.swap_remove(0);
-    let spectating = a.cx.on(&who, |w, id| w.players[&id].mode == SPECTATOR).await;
+    let spectating =
+        a.cx.on(&who, |w, id| w.players[&id].mode == SPECTATOR)
+            .await;
     if spectating != Some(true) {
         return Err(fail(
             "commands.spectate.not_spectator",
@@ -1205,10 +1226,9 @@ async fn spectate(a: Args<'_>) -> Parsed<i32> {
             .await;
     }
     let it = target.id;
-    let done = a
-        .cx
-        .on(&who, move |w, id| w.look_through(id, Some(it)))
-        .await;
+    let done =
+        a.cx.on(&who, move |w, id| w.look_through(id, Some(it)))
+            .await;
     if done != Some(true) {
         return Err(fail(
             "commands.spectate.cannot_spectate",
@@ -1245,9 +1265,8 @@ async fn damage(a: Args<'_>) -> Parsed<i32> {
         None => cause.as_ref().map(|c| c.pos),
     };
     let cause = cause.map(|c| c.id);
-    let hurt = a
-        .cx
-        .on(&who, move |w, id| {
+    let hurt =
+        a.cx.on(&who, move |w, id| {
             w.damage_by_command(id, amount, &kind, cause, at)
         })
         .await;
@@ -1321,6 +1340,175 @@ async fn swing_arm(a: Args<'_>) -> Parsed<i32> {
     count(&names)
 }
 
+/// What a try to find a place for `/spreadplayers` came to.
+enum Spot {
+    At([f64; 3]),
+    TooNear,
+    Unsafe,
+    /// The chunk is not there yet.
+    NotLoaded,
+}
+
+/// `/spreadplayers`: random places on the ground in a square, none nearer to another than
+/// asked for. They are picked one after another; when no more fit, all are picked anew.
+async fn spread(a: Args<'_>) -> Parsed<i32> {
+    let center = a.flat("center")?;
+    let apart = a.number::<f64>("spreadDistance").unwrap_or(0.0).max(0.0);
+    let range = a.number::<f64>("maxRange").unwrap_or(1.0).max(1.0);
+    let by_team = a.flag("respectTeams");
+    let to = a.src.dimension;
+    let low = to.min_y();
+    let under = a.int("maxHeight", to.top_y());
+    if under < low {
+        return Err(fail(
+            "commands.spreadplayers.failed.invalid.height",
+            "Invalid maxHeight %s; expected higher than world minimum %s",
+            vec![under.into(), low.into()],
+        ));
+    }
+    let found = a.targets("targets").await?;
+    // Those on one team share a place, and so do all without one.
+    let mut groups: Vec<(Option<String>, Vec<Found>)> = Vec::new();
+    if by_team {
+        for f in found {
+            let holder = f.holder();
+            let team =
+                a.cx.here(move |w| w.board.lock().team(&holder).map(|t| t.0.to_owned()))
+                    .await;
+            match groups.iter_mut().find(|g| g.0 == team) {
+                Some(g) => g.1.push(f),
+                None => groups.push((team, vec![f])),
+            }
+        }
+    } else {
+        groups.extend(found.into_iter().map(|f| (None, vec![f])));
+    }
+    let what = if by_team { "teams" } else { "entities" };
+    let n = groups.len();
+    let mut spots: Vec<[f64; 3]> = Vec::new();
+    let (mut tries, mut waits, mut here) = (0, 0, 0);
+    let mut wait_for = None;
+    while spots.len() < n {
+        tries += 1;
+        if tries > SPREADS || waits > SPREAD_WAIT {
+            return Err(fail(
+                &format!("commands.spreadplayers.failed.{what}"),
+                if by_team {
+                    "Could not spread %s teams around %s, %s (too many entities for space - \
+                     try using spread of at most %s)"
+                } else {
+                    "Could not spread %s entities around %s, %s (too many entities for space - \
+                     try using spread of at most %s)"
+                },
+                vec![
+                    n.into(),
+                    format!("{:.2}", center[0]).into(),
+                    format!("{:.2}", center[1]).into(),
+                    format!("{:.2}", range * 2.0 / (n as f64).sqrt().max(1.0)).into(),
+                ],
+            ));
+        }
+        here += 1;
+        if here > 200 {
+            // The ones before stand in the way.
+            spots.clear();
+            here = 0;
+        }
+        let (taken, again) = (spots.clone(), wait_for.take());
+        let spot = a.cx.at(to, move |w| {
+            let at = again.unwrap_or_else(|| {
+                [0, 1].map(|i: usize| {
+                    let off = w.rng.f64() * 2.0 - 1.0;
+                    (center[i] + off * range).floor() + 0.5
+                })
+            });
+            (at, w.spread_spot(at, under, apart, &taken))
+        });
+        match spot.await? {
+            (_, Spot::At(pos)) => {
+                spots.push(pos);
+                here = 0;
+            }
+            (at, Spot::NotLoaded) => {
+                wait_for = Some(at);
+                tries -= 1;
+                here -= 1;
+                waits += 1;
+                a.cx.tick().await;
+            }
+            (_, Spot::TooNear | Spot::Unsafe) => {}
+        }
+    }
+    for ((_, group), &pos) in groups.iter().zip(&spots) {
+        for f in group {
+            a.cx.on(f, move |w, id| w.teleport_by_command(id, to, pos, None))
+                .await;
+        }
+    }
+    let nearest = |i: usize| {
+        let others = spots.iter().enumerate().filter(|o| o.0 != i);
+        others
+            .map(|(_, o)| (o[0] - spots[i][0]).hypot(o[2] - spots[i][2]))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mean = if n > 1 {
+        (0..n).map(nearest).sum::<f64>() / n as f64
+    } else {
+        0.0
+    };
+    a.say(
+        &format!("commands.spreadplayers.success.{what}"),
+        if by_team {
+            "Spread %s teams around %s, %s with an average distance of %s blocks apart"
+        } else {
+            "Spread %s entities around %s, %s with an average distance of %s blocks apart"
+        },
+        vec![
+            n.into(),
+            format!("{:.2}", center[0]).into(),
+            format!("{:.2}", center[1]).into(),
+            format!("{mean:.2}").into(),
+        ],
+    )
+    .await;
+    Ok(n as i32)
+}
+
+impl World {
+    fn spread_spot(&mut self, at: [f64; 2], under: i32, apart: f64, taken: &[[f64; 3]]) -> Spot {
+        let near = |t: &[f64; 3]| (t[0] - at[0]).hypot(t[2] - at[1]) < apart;
+        if taken.iter().any(near) {
+            return Spot::TooNear;
+        }
+        let (x, z) = (at[0].floor() as i32, at[1].floor() as i32);
+        if at.iter().any(|v| v.abs() > FURTHEST) {
+            return Spot::Unsafe;
+        }
+        if !self.ensure_chunk(x.div_euclid(16), z.div_euclid(16)) {
+            return Spot::NotLoaded;
+        }
+        let (low, top) = (self.dimension.min_y(), self.dimension.top_y());
+        let air = |y: i32| {
+            y > top
+                || self
+                    .loaded_block(BlockPos::new(x, y, z))
+                    .is_some_and(is_air)
+        };
+        let high = under.min(top);
+        let ground = (low..=high)
+            .rev()
+            .find(|&y| !air(y) && air(y + 1) && air(y + 2));
+        let Some(y) = ground else {
+            return Spot::Unsafe;
+        };
+        let state = self.loaded_block(BlockPos::new(x, y, z)).unwrap_or(0);
+        if y >= under || !block_has_tag(state, "minecraft:entities_can_teleport_to") {
+            return Spot::Unsafe;
+        }
+        Spot::At([at[0], f64::from(y + 1), at[1]])
+    }
+}
+
 async fn transfer(a: Args<'_>) -> Parsed<i32> {
     let host = a.string("hostname");
     let port = a.int("port", 25565);
@@ -1338,7 +1526,10 @@ async fn transfer(a: Args<'_>) -> Parsed<i32> {
             "commands.transfer.success.single",
             "commands.transfer.success.multiple",
         ],
-        ["Transferring %s to %s:%s", "Transferring %s players to %s:%s"],
+        [
+            "Transferring %s to %s:%s",
+            "Transferring %s players to %s:%s",
+        ],
         &names,
         vec![host.into(), port.into()],
         0,
@@ -1385,7 +1576,11 @@ pub(super) async fn advancement(a: Args<'_>) -> Parsed<i32> {
             vec![],
         ));
     }
-    let (did, to) = if grant { ("Granted", "to") } else { ("Revoked", "from") };
+    let (did, to) = if grant {
+        ("Granted", "to")
+    } else {
+        ("Revoked", "from")
+    };
     let (key, english, with): (_, _, Vec<Text>) = match only {
         Some(id) => (
             "one",

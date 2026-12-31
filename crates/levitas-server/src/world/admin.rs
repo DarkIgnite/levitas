@@ -58,7 +58,11 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
         }
         "me" => {
             let text = a.message("action").await?;
-            let line = Text::tr("chat.type.emote", "* %s %s", vec![a.src.shown.clone(), text]);
+            let line = Text::tr(
+                "chat.type.emote",
+                "* %s %s",
+                vec![a.src.shown.clone(), text],
+            );
             proclaim(&a, line).await;
             Ok(1)
         }
@@ -87,7 +91,8 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
                 w.post_all(|_| Event::Save);
             })
             .await;
-            a.say("commands.save.success", "Saved the game", vec![]).await;
+            a.say("commands.save.success", "Saved the game", vec![])
+                .await;
             Ok(1)
         }
         "save-on" | "save-off" => {
@@ -217,7 +222,10 @@ async fn operators(a: Args<'_>, op: bool) -> Parsed<i32> {
         a.cx.here(move |w| w.set_level(&who, level)).await;
         let (key, english) = match op {
             true => ("commands.op.success", "Made %s a server operator"),
-            false => ("commands.deop.success", "Made %s no longer a server operator"),
+            false => (
+                "commands.deop.success",
+                "Made %s no longer a server operator",
+            ),
         };
         a.say(key, english, vec![name.into()]).await;
     }
@@ -297,9 +305,8 @@ async fn ban_ip(a: Args<'_>) -> Parsed<i32> {
         ));
     }
     let address = address.to_canonical();
-    let hit: Vec<String> = a
-        .cx
-        .here(move |w| {
+    let hit: Vec<String> =
+        a.cx.here(move |w| {
             let on = w.tab.present().into_iter().map(|p| p.name);
             let hit: Vec<String> = on
                 .filter(|n| access::address_of(n) == Some(address))
@@ -542,9 +549,8 @@ async fn enforce_whitelist(a: &Args<'_>) {
 
 async fn list(a: Args<'_>) -> Parsed<i32> {
     let uuids = a.has("uuids");
-    let names: Vec<Text> = a
-        .cx
-        .here(move |w| {
+    let names: Vec<Text> =
+        a.cx.here(move |w| {
             let on = w.tab.present();
             on.into_iter()
                 .map(|p| {
@@ -647,7 +653,11 @@ async fn gamerule(a: Args<'_>) -> Parsed<i32> {
         return Ok(number(&value));
     };
     if let Err(e) = crate::rules::set(rule, value) {
-        return Err(fail("commands.levitas.gamerule.invalid", "%s", vec![e.into()]));
+        return Err(fail(
+            "commands.levitas.gamerule.invalid",
+            "%s",
+            vec![e.into()],
+        ));
     }
     let name = crate::rules::short_name(rule).unwrap_or_default();
     a.cx.here(move |w| w.rule_changed(name)).await;
@@ -683,7 +693,8 @@ async fn random(a: Args<'_>) -> Parsed<i32> {
         }
         let name = a.id("sequence");
         let of = name.clone();
-        a.cx.here(move |w| w.sequences.reset(&of, w.seed, how)).await;
+        a.cx.here(move |w| w.sequences.reset(&of, w.seed, how))
+            .await;
         a.say(
             "commands.random.reset.success",
             "Reset random sequence %s",
@@ -718,9 +729,8 @@ async fn random(a: Args<'_>) -> Parsed<i32> {
             vec![],
         ));
     }
-    let n = a
-        .cx
-        .here(move |w| match sequence {
+    let n =
+        a.cx.here(move |w| match sequence {
             Some(name) => w.sequences.draw(&name, w.seed, min, max),
             None => (i64::from(min) + (w.rng.f64() * span as f64) as i64) as i32,
         })
@@ -778,9 +788,8 @@ async fn schedule(a: Args<'_>) -> Parsed<i32> {
         ));
     }
     let (of, replace) = (name.clone(), !a.has("append"));
-    let set = a
-        .cx
-        .at(Dimension::Overworld, move |w| {
+    let set =
+        a.cx.at(Dimension::Overworld, move |w| {
             let (tag, id) = match of.strip_prefix('#') {
                 Some(id) => (true, id),
                 None => (false, of.as_str()),
@@ -828,10 +837,9 @@ async fn tick(a: Args<'_>) -> Parsed<i32> {
     let what = a.after("tick");
     match what {
         "query" => {
-            let (state, times) = a
-                .cx
-                .here(|w| ((w.pace.rate(), w.pace.is_frozen()), w.runner.times()))
-                .await;
+            let (state, times) =
+                a.cx.here(|w| ((w.pace.rate(), w.pace.is_frozen()), w.runner.times()))
+                    .await;
             let (rate, frozen) = state;
             let ([average, p50, p95, p99], sample) = times;
             let ms = |v: f64| Text::from(format!("{v:.1}"));
@@ -902,9 +910,8 @@ async fn tick(a: Args<'_>) -> Parsed<i32> {
                 _ => 1,
             };
             let step = what == "step";
-            let done = a
-                .cx
-                .here(move |w| {
+            let done =
+                a.cx.here(move |w| {
                     if !step {
                         w.pace.sprint(ticks as u32);
                         return true;
@@ -970,9 +977,8 @@ async fn stopwatch(a: Args<'_>) -> Parsed<i32> {
         return Ok((seconds * scale).floor() as i32);
     }
     let how = what.to_owned();
-    let done = a
-        .cx
-        .here(move |w| match how.as_str() {
+    let done =
+        a.cx.here(move |w| match how.as_str() {
             "create" => w.functions.start_stopwatch(&of, true),
             "restart" => w.functions.start_stopwatch(&of, false),
             _ => w.functions.remove_stopwatch(&of),
@@ -1003,7 +1009,11 @@ async fn stopwatch(a: Args<'_>) -> Parsed<i32> {
 }
 
 fn pack_text(name: &str, description: Option<&Text>) -> Text {
-    let from = if name == "vanilla" { "built-in" } else { "world" };
+    let from = if name == "vanilla" {
+        "built-in"
+    } else {
+        "world"
+    };
     let shown = Text::from(format!("{name} ({from})"));
     shown.in_brackets(description.cloned())
 }
@@ -1014,7 +1024,12 @@ async fn datapack(a: Args<'_>) -> Parsed<i32> {
         let id = a.string("id");
         let fine = |c: char| c.is_ascii_alphanumeric() || "_-+. ".contains(c);
         // It becomes the name of a folder, and must not lead out of the one for packs.
-        if id.is_empty() || id.len() > 100 || !id.chars().all(fine) || id.starts_with('.') || id.ends_with(['.', ' ']) {
+        if id.is_empty()
+            || id.len() > 100
+            || !id.chars().all(fine)
+            || id.starts_with('.')
+            || id.ends_with(['.', ' '])
+        {
             return Err(fail(
                 "commands.datapack.create.invalid_name",
                 "Invalid characters in new pack name '%s'",
@@ -1023,7 +1038,9 @@ async fn datapack(a: Args<'_>) -> Parsed<i32> {
         }
         let description = a.component("description")?;
         let of = id.clone();
-        let made = a.cx.here(move |w| w.functions.create(&of, &description)).await;
+        let made =
+            a.cx.here(move |w| w.functions.create(&of, &description))
+                .await;
         return match made {
             Ok(true) => {
                 a.say(
@@ -1049,9 +1066,8 @@ async fn datapack(a: Args<'_>) -> Parsed<i32> {
             }
         };
     }
-    let packs = a
-        .cx
-        .here(|w| {
+    let packs =
+        a.cx.here(|w| {
             w.functions.look_for_new();
             w.functions.packs()
         })
@@ -1113,7 +1129,9 @@ async fn datapack(a: Args<'_>) -> Parsed<i32> {
         };
         return Err(fail(key, english, vec![name.into()]));
     }
-    let place = a.get("existing").map(|_| (a.string("existing"), a.has("after")));
+    let place = a
+        .get("existing")
+        .map(|_| (a.string("existing"), a.has("after")));
     if let Some((other, _)) = &place {
         if !packs.iter().any(|p| p.name == *other && p.enabled) {
             return Err(unknown(other));
@@ -1130,10 +1148,11 @@ async fn datapack(a: Args<'_>) -> Parsed<i32> {
     )
     .await;
     let first = a.last() == "first";
-    let n = a
-        .cx
-        .here(move |w| {
-            let place = place.as_ref().map(|(other, after)| (other.as_str(), *after));
+    let n =
+        a.cx.here(move |w| {
+            let place = place
+                .as_ref()
+                .map(|(other, after)| (other.as_str(), *after));
             w.functions.enable(&name, place, first, on);
             w.functions.reload().len()
         })
@@ -1167,7 +1186,10 @@ impl World {
             return;
         };
         let level = p.level.min(4);
-        self.send(id, entity_event(id, ENTITY_EVENT_PERMISSION_0 + level as i8));
+        self.send(
+            id,
+            entity_event(id, ENTITY_EVENT_PERMISSION_0 + level as i8),
+        );
         self.send(id, super::grammar::TREE.packet(level));
     }
 

@@ -337,7 +337,6 @@ impl World {
         }
         i64::from(count)
     }
-
 }
 
 /// Whole numbers for x and z mean the middle of a block.

@@ -55,6 +55,7 @@ mod crossing;
 #[cfg(test)]
 mod crossing_tests;
 mod crystals;
+mod deaths;
 mod devices;
 pub mod dimension;
 mod dispensing;
@@ -185,7 +186,10 @@ mod weather;
 mod withers;
 mod wolf_armor;
 mod wolves;
+mod world_access;
 mod zombie_horsemen;
+
+pub use admin::STOP;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -284,6 +288,8 @@ pub fn next_entity_ids(n: i32) -> i32 {
 
 /// Something a player did, sent from their connection task to the world.
 pub enum Event {
+    /// Where the world spawn is now, and which way one looks there.
+    WorldSpawn(BlockPos, (f32, f32)),
     Join {
         id: i32,
         profile: Profile,
@@ -315,6 +321,7 @@ pub enum Event {
     /// What time it is in the overworld.
     Time {
         day_time: i64,
+        clocks: time::Clocks,
     },
     /// The dimension `from` sends nobody any more, the server being about to stop.
     /// `done` is answered once this one has saved.
@@ -1050,6 +1057,10 @@ struct World {
     fluid_ticks: fluids::FluidTicks,
     /// Time of day in ticks (0 is sunrise); unlike `tick`, sleeping moves it on.
     day_time: i64,
+    /// How the world clocks run, and what the End's shows (`time.rs`).
+    clocks: time::Clocks,
+    /// Which way one looks at the world spawn.
+    spawn_look: (f32, f32),
     weather: time::Weather,
     seed: i64,
     kind: WorldKind,
@@ -1098,6 +1109,9 @@ impl World {
             spawn: [0, 0, 0],
             time: 0,
             day_time: 0,
+            clocks: time::Clocks::load(None, 0),
+            packs: Default::default(),
+            look: (0.0, 0.0),
             weather: time::Weather::default(),
             seed: new
                 .seed
@@ -1204,6 +1218,8 @@ impl World {
             light: LightEngine::new(),
             fluid_ticks: fluids::FluidTicks::default(),
             day_time: level.day_time,
+            clocks: level.clocks,
+            spawn_look: level.look,
             weather: level.weather.clone(),
             seed: level.seed,
             kind: level.kind,
@@ -1218,7 +1234,9 @@ impl World {
         if dimension == Dimension::Overworld {
             world.board.load(&world.dir);
             world.sequences.load(&world.dir);
-            world.functions.load(&world.dir, storage::data_packs(&world.dir).as_ref());
+            world
+                .functions
+                .load(&world.dir, storage::data_packs(&world.dir).as_ref());
         }
         (world, generated)
     }
@@ -1285,9 +1303,17 @@ impl World {
             Event::Cross(traveller) => self.entity_comes(traveller),
             Event::PearlsVanish { owner } => self.pearls_vanish(owner),
             Event::Pearl { owner, to, pos } => self.pearl_calls(owner, to, pos),
-            Event::Command2(run) => self.go_on(run),
+            Event::Command2(run) => self.carry_on(run),
             Event::Save => self.save_all(),
-            Event::Time { day_time } => self.clock_set(day_time),
+            Event::Time { day_time, clocks } => self.clock_set(day_time, clocks),
+            Event::WorldSpawn(pos, look) => {
+                self.spawn = [
+                    f64::from(pos.x) + 0.5,
+                    f64::from(pos.y),
+                    f64::from(pos.z) + 0.5,
+                ];
+                self.tell_world_spawn(pos, look);
+            }
             Event::Stopping { from, done } => self.stopped_sending(from, done),
             Event::Announce { frame } => self.announce_here(&frame),
             Event::Direct { name, frame } => {
@@ -1658,8 +1684,12 @@ impl World {
         let shown = self.shown_name(id);
         self.announce_except(
             chat(
-                &Text::tr("multiplayer.player.joined", "%s joined the game", vec![shown])
-                    .with("color", "yellow"),
+                &Text::tr(
+                    "multiplayer.player.joined",
+                    "%s joined the game",
+                    vec![shown],
+                )
+                .with("color", "yellow"),
             ),
             id,
         );
@@ -2293,8 +2323,8 @@ impl World {
         self.tick_block_events();
         if self.dimension.has_sky() {
             self.tick_time();
-        } else if crate::rules::bool("advance_time") {
-            self.day_time += 1;
+        } else {
+            self.tick_clocks();
         }
         self.tick_weather_effects();
         self.tick_touched_blocks();

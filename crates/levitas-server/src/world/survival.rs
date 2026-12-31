@@ -93,10 +93,19 @@ pub enum Damage {
     OutsideBorder,
     /// Hit by a wither skull from what is named.
     WitherSkull(&'static str),
+    /// Any damage type by its name (`/damage`).
+    Other(&'static str),
+}
+
+fn has_damage_tag(name: &str, tag: &str) -> bool {
+    let id = SyncedRegistry::get("minecraft:damage_type").and_then(|r| r.id_of(name));
+    levitas_registry::TagRegistry::get("minecraft:damage_type")
+        .zip(id)
+        .is_some_and(|(t, id)| t.members(tag).contains(&i64::from(id)))
 }
 
 impl Damage {
-    fn type_name(self) -> &'static str {
+    pub(super) fn type_name(self) -> &'static str {
         match self {
             Damage::Fall => "minecraft:fall",
             Damage::Void => "minecraft:out_of_world",
@@ -123,6 +132,7 @@ impl Damage {
             Damage::Lightning => "minecraft:lightning_bolt",
             Damage::SonicBoom => "minecraft:sonic_boom",
             Damage::WitherSkull(_) => "minecraft:wither_skull",
+            Damage::Other(name) => name,
         }
     }
 
@@ -141,39 +151,24 @@ impl Damage {
         )
     }
 
-    fn death_message(self, name: &str) -> String {
+    /// Who is to blame, if only a name is left of them.
+    pub(super) fn blamed(self) -> Option<&'static str> {
         match self {
-            Damage::Fall => format!("{name} hit the ground too hard"),
-            Damage::Void => format!("{name} fell out of the world"),
-            Damage::OutsideBorder => format!("{name} left the confines of this world"),
-            Damage::Starve => format!("{name} starved to death"),
-            Damage::Kill => format!("{name} was killed"),
-            Damage::FallingAnvil => format!("{name} was squashed by a falling anvil"),
-            Damage::FallingBlock => format!("{name} was squashed by a falling block"),
-            Damage::FallingStalactite => format!("{name} was skewered by a falling stalactite"),
-            Damage::Mob(mob) => format!("{name} was slain by {mob}"),
-            Damage::Spear(mob) => format!("{name} was speared by {mob}"),
-            Damage::Explosion(by) => format!("{name} was blown up by {by}"),
-            Damage::Arrow(by) => format!("{name} was shot by {by}"),
-            Damage::Drown => format!("{name} drowned"),
-            Damage::Lava => format!("{name} tried to swim in lava"),
-            Damage::InFire => format!("{name} went up in flames"),
-            Damage::OnFire => format!("{name} burned to death"),
-            Damage::HotFloor => format!("{name} discovered the floor was lava"),
-            Damage::Player(_) => format!("{name} was slain by a player"),
-            Damage::Stab(_) => format!("{name} was speared by a player"),
-            Damage::Campfire => format!("{name} went up in flames"),
-            Damage::Fireball(by) => format!("{name} was fireballed by {by}"),
-            Damage::Magic => format!("{name} was killed by magic"),
-            Damage::Wither => format!("{name} withered away"),
-            Damage::Lightning => format!("{name} was struck by lightning"),
-            Damage::SonicBoom => format!("{name} was obliterated by a sonically-charged shriek"),
-            Damage::WitherSkull(by) => format!("{name} was shot by a skull from {by}"),
+            Damage::Mob(by)
+            | Damage::Spear(by)
+            | Damage::Explosion(by)
+            | Damage::Arrow(by)
+            | Damage::Fireball(by)
+            | Damage::WitherSkull(by) => Some(by),
+            _ => None,
         }
     }
 
     /// Whether worn armor softens this damage.
     fn reduced_by_armor(self) -> bool {
+        if let Damage::Other(name) = self {
+            return !has_damage_tag(name, "minecraft:bypasses_armor");
+        }
         // The data generator's `bypasses_armor` tag leaves these to armor.
         matches!(
             self,
@@ -194,6 +189,9 @@ impl Damage {
 
     /// Whether fire resistance keeps this damage away.
     fn is_fire(self) -> bool {
+        if let Damage::Other(name) = self {
+            return has_damage_tag(name, "minecraft:is_fire");
+        }
         matches!(
             self,
             Damage::Lava | Damage::InFire | Damage::OnFire | Damage::HotFloor | Damage::Campfire
@@ -203,6 +201,8 @@ impl Damage {
     /// Whether this damage also hurts creative players.
     fn bypasses_creative(self) -> bool {
         matches!(self, Damage::Void | Damage::Kill)
+            || matches!(self, Damage::Other(name)
+                if has_damage_tag(name, "minecraft:bypasses_invulnerability"))
     }
 }
 
@@ -241,6 +241,19 @@ use crate::rules::Difficulty;
 
 /// How long after a mob's hit a death still counts as killed by it (killed_by).
 const KILL_CREDIT_TICKS: u64 = 100;
+
+/// The armour points of what a player wears.
+pub(super) fn armor_points(p: &Player) -> f32 {
+    let worn = &p.inventory.slots[5..=8];
+    let points: f32 = worn
+        .iter()
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| ItemInfo::get(s.item))
+        .map(|i| i.armor)
+        .sum();
+    let id = levitas_registry::attribute::ARMOR;
+    p.attributes.apply(id, 0.0, points.into()) as f32
+}
 
 impl World {
     pub(super) fn damage(&mut self, id: i32, amount: f32, kind: Damage) {
@@ -399,7 +412,7 @@ impl World {
         self.game_event(Event::EntityDamage, at, Cause::player(id));
         if dead {
             self.game_event(Event::EntityDie, at, Cause::player(id));
-            self.die(id, kind);
+            self.die(id, kind, source);
         }
         true
     }
@@ -449,7 +462,11 @@ impl World {
         let tuned = &p.attributes;
         let (armor, toughness) = (
             tuned.apply(levitas_registry::attribute::ARMOR, 0.0, armor.into()) as f32,
-            tuned.apply(levitas_registry::attribute::ARMOR_TOUGHNESS, 0.0, toughness.into()) as f32,
+            tuned.apply(
+                levitas_registry::attribute::ARMOR_TOUGHNESS,
+                0.0,
+                toughness.into(),
+            ) as f32,
         );
         if armor <= 0.0 {
             return amount;
@@ -496,7 +513,7 @@ impl World {
         amount * (1.0 - points.min(20) as f32 / 25.0)
     }
 
-    fn die(&mut self, id: i32, kind: Damage) {
+    fn die(&mut self, id: i32, kind: Damage, source: Option<i32>) {
         let now = self.tick;
         self.get_off(id);
         self.wake_up(id);
@@ -566,20 +583,8 @@ impl World {
             super::dimension::Dimension::Overworld => "minecraft:overworld",
         };
         p.last_death = Some((death_dim, death_pos));
-        let mut message = kind.death_message(&p.profile.name);
-        if let Damage::Player(killer) | Damage::Stab(killer) = kind {
-            if let Some(k) = self.players.get(&killer) {
-                let how = if matches!(kind, Damage::Stab(_)) {
-                    "speared"
-                } else {
-                    "slain"
-                };
-                message = format!(
-                    "{} was {how} by {}",
-                    self.players[&id].profile.name, k.profile.name
-                );
-            }
-        }
+        let killer = self.killer_name(kind, source);
+        let message = super::deaths::message(kind, self.shown_name(id), killer);
         let p = self.players.get_mut(&id).expect("player exists");
         let pos = p.pos;
         let dropped = if keep {
@@ -599,13 +604,15 @@ impl World {
             id,
             Writer::packet(clientbound::PLAYER_COMBAT_KILL)
                 .varint(id)
-                .text(&message),
+                .component(&message),
         );
         self.broadcast(entity_event(id, ENTITY_EVENT_DEATH), Some(id));
         if crate::rules::bool("show_death_messages") {
-            self.announce(system_chat(&message));
+            let victim = self.players[&id].profile.name.clone();
+            self.announce_death(&victim, message);
+        } else {
+            info!("{}", message.plain());
         }
-        info!("{message}");
         for stack in dropped {
             self.scatter_item(pos, stack);
         }
@@ -652,12 +659,12 @@ impl World {
         );
         // The client throws away its chunks and entities on respawn.
         p.loaded.clear();
-        let mode = p.mode;
+        let (mode, previous) = (p.mode, p.previous_mode);
 
         let death = p.last_death;
         let respawn = spawn_info(
             Writer::packet(clientbound::RESPAWN),
-            mode,
+            (mode, previous),
             self.dimension,
             death,
         )

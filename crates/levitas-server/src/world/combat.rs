@@ -79,8 +79,13 @@ impl World {
         let item = ItemInfo::get(p.inventory.slots[slot].item);
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
         let tuned = &p.attributes;
-        let damage = tuned.apply(levitas_registry::attribute::ATTACK_DAMAGE, 1.0, damage.into()) as f32;
-        let speed = tuned.apply(levitas_registry::attribute::ATTACK_SPEED, 4.0, speed.into()) as f32;
+        let damage = tuned.apply(
+            levitas_registry::attribute::ATTACK_DAMAGE,
+            1.0,
+            damage.into(),
+        ) as f32;
+        let speed =
+            tuned.apply(levitas_registry::attribute::ATTACK_SPEED, 4.0, speed.into()) as f32;
         let cooldown = p.attack_ticks(speed);
         let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
         let base_damage = (damage + p.attack_bonus()).max(0.0);

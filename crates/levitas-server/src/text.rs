@@ -268,7 +268,9 @@ fn tidy(tag: &Tag, depth: usize) -> Result<Tag, String> {
         Tag::String(_) => Ok(tag.clone()),
         Tag::List(l) => {
             let mut parts = l.iter().map(|t| tidy(t, depth + 1));
-            let first = parts.next().ok_or("A list of components cannot be empty")??;
+            let first = parts
+                .next()
+                .ok_or("A list of components cannot be empty")??;
             let rest = parts.collect::<Result<Vec<Tag>, String>>()?;
             if rest.is_empty() {
                 return Ok(first);
@@ -316,7 +318,9 @@ fn tidy_compound(c: &Compound, depth: usize) -> Result<Compound, String> {
             ),
             "separator" => tidy(value, depth + 1)?,
             "text" | "translate" | "fallback" | "selector" | "keybind" | "nbt" | "block"
-            | "entity" | "storage" | "insertion" | "font" | "sprite" | "atlas" => value.as_str().map(|_| value.clone()).ok_or_else(bad)?,
+            | "entity" | "storage" | "insertion" | "font" | "sprite" | "atlas" => {
+                value.as_str().map(|_| value.clone()).ok_or_else(bad)?
+            }
             "color" => match value.as_str() {
                 Some(name) if is_color(name) => value.clone(),
                 _ => return Err(bad()),
@@ -382,7 +386,8 @@ fn tidy_click(tag: &Tag) -> Option<Compound> {
             let web = ["http://", "https://"]
                 .iter()
                 .any(|p| url.to_ascii_lowercase().starts_with(p) && url.len() > p.len());
-            let plain = url.is_ascii() && !url.contains([' ', '"', '<', '>', '\\', '^', '`', '{', '|', '}']);
+            let plain = url.is_ascii()
+                && !url.contains([' ', '"', '<', '>', '\\', '^', '`', '{', '|', '}']);
             if !web || !plain || url.bytes().any(|b| b < 0x21) {
                 return None;
             }
@@ -586,7 +591,10 @@ mod tests {
     #[test]
     fn values_are_shown_as_colored_snbt() {
         let tag = snbt::parse("{a:1b,b:['x'],c:[L;1L]}").unwrap();
-        assert_eq!(pretty(&tag, false).plain(), r#"{a: 1b, b: ["x"], c: [L; 1L]}"#);
+        assert_eq!(
+            pretty(&tag, false).plain(),
+            r#"{a: 1b, b: ["x"], c: [L; 1L]}"#
+        );
         assert!(read("{selector:'@a'}").unwrap().needs_filling());
         assert!(!read("a").unwrap().needs_filling());
     }

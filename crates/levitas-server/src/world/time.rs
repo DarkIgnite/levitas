@@ -5,6 +5,8 @@
 //! asleep for 100 ticks the night is skipped and the weather clears. Rain and thunder
 //! come and go on random timers; their strength fades in and out over 100 ticks.
 
+use levitas_nbt::Compound;
+
 use super::*;
 use crate::blocks::{self, prop, with_bool};
 
@@ -36,6 +38,102 @@ const POSE_SLEEPING: i32 = 2;
 const ANIMATION_WAKE_UP: u8 = 0;
 /// Height of a bed's top surface.
 const BED_HEIGHT: f64 = 0.5625;
+
+/// The moments of the day `/time set` knows by name, and the timelines of the overworld's
+/// clock with how long one round of each takes.
+pub const MARKERS: [(&str, i64); 4] = [
+    ("day", 1000),
+    ("noon", 6000),
+    ("night", 13_000),
+    ("midnight", 18_000),
+];
+pub const TIMELINES: [(&str, Option<i64>); 4] = [
+    ("minecraft:day", Some(24_000)),
+    ("minecraft:early_game", None),
+    ("minecraft:moon", Some(192_000)),
+    ("minecraft:villager_schedule", Some(24_000)),
+];
+const CLOCKS: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
+
+/// How a clock runs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clock {
+    paused: bool,
+    /// Ticks it goes on in one.
+    rate: f32,
+    /// What is left over of a tick.
+    part: f32,
+}
+
+impl Clock {
+    fn advance(&mut self) -> i64 {
+        if self.paused {
+            return 0;
+        }
+        if self.rate == 1.0 && self.part == 0.0 {
+            return 1;
+        }
+        self.part += self.rate;
+        let whole = self.part.floor();
+        self.part -= whole;
+        whole as i64
+    }
+}
+
+/// The world clocks (Minecraft Wiki: Commands/time). What the overworld's shows is
+/// `World::day_time`, which everything goes by; only the End's is here.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clocks {
+    end: i64,
+    state: [Clock; 2],
+}
+
+impl Clocks {
+    pub fn index(name: &str) -> Option<usize> {
+        CLOCKS.iter().position(|c| *c == name)
+    }
+
+    /// Reads what `world_clocks.dat` has beside the overworld's time. The names of
+    /// everything but `total_ticks` are guessed: the wiki does not have them.
+    pub fn load(nbt: Option<&Compound>, day_time: i64) -> Clocks {
+        let of = |i: usize| nbt.and_then(|n| n.compound(CLOCKS[i]));
+        let state = |i: usize| {
+            let float = |key: &str| of(i).and_then(|c| c.float(key)).map(|v| v as f32);
+            Clock {
+                paused: of(i).and_then(|c| c.int("paused")) == Some(1),
+                rate: float("rate")
+                    .filter(|r| (0.0..=1000.0).contains(r))
+                    .unwrap_or(1.0),
+                part: float("partial_tick")
+                    .filter(|p| (0.0..1.0).contains(p))
+                    .unwrap_or(0.0),
+            }
+        };
+        Clocks {
+            end: of(1).and_then(|c| c.int("total_ticks")).unwrap_or(day_time),
+            state: [state(0), state(1)],
+        }
+    }
+
+    pub fn save(&self, day_time: i64) -> Compound {
+        let mut out = Compound::new();
+        for (i, c) in self.state.iter().enumerate() {
+            let mut one =
+                Compound::new().with("total_ticks", if i == 0 { day_time } else { self.end });
+            if c.paused {
+                one.insert("paused", true);
+            }
+            if c.rate != 1.0 {
+                one.insert("rate", c.rate);
+            }
+            if c.part != 0.0 {
+                one.insert("partial_tick", c.part);
+            }
+            out.insert(CLOCKS[i], one);
+        }
+        out
+    }
+}
 
 /// Rain and thunder, as level.dat stores them, plus how strong they are right now.
 #[derive(Debug, Clone, Default)]
@@ -71,20 +169,18 @@ impl World {
         // The world's age, then its clocks: the time each shows and how fast the
         // client should run it on between updates.
         let clocks = SyncedRegistry::get("minecraft:world_clock").map_or(&[][..], |r| r.entries);
-        let rate = if crate::rules::bool("advance_time") {
-            1.0
-        } else {
-            0.0
-        };
+        let runs = crate::rules::bool("advance_time");
         let mut packet = Writer::packet(clientbound::SET_TIME)
             .i64(self.tick as i64)
             .varint(clocks.len() as i32);
-        for id in 0..clocks.len() {
+        for (id, name) in clocks.iter().enumerate() {
+            let i = Clocks::index(name).unwrap_or(0);
+            let c = &self.clocks.state[i];
             packet = packet
                 .varint(id as i32)
-                .varlong(self.day_time)
-                .f32(0.0)
-                .f32(rate);
+                .varlong(self.clock(i))
+                .f32(c.part)
+                .f32(if runs && !c.paused { c.rate } else { 0.0 });
         }
         packet
     }
@@ -106,10 +202,61 @@ impl World {
         }
     }
 
-    pub(super) fn tick_time(&mut self) {
+    pub(super) fn tick_clocks(&mut self) {
         if crate::rules::bool("advance_time") {
-            self.day_time += 1;
+            let [here, end] = &mut self.clocks.state;
+            self.day_time += here.advance();
+            self.clocks.end += end.advance();
         }
+    }
+
+    /// What a clock shows.
+    pub(super) fn clock(&self, i: usize) -> i64 {
+        if i == 0 {
+            self.day_time
+        } else {
+            self.clocks.end
+        }
+    }
+
+    /// Everyone, in every dimension, is told that a clock changed.
+    fn clocks_changed(&mut self) {
+        self.broadcast(self.time_packet(), None);
+        self.share_time();
+    }
+
+    /// Sets a clock, or puts it forward. Returns what it shows then.
+    pub(super) fn set_clock(&mut self, i: usize, ticks: i64, add: bool) -> i64 {
+        let new = if add {
+            self.clock(i).saturating_add(ticks)
+        } else {
+            ticks
+        };
+        if i == 0 {
+            self.day_time = new;
+        } else {
+            self.clocks.end = new;
+        }
+        self.clocks_changed();
+        new
+    }
+
+    /// Stops a clock or lets it run on. Returns whether it was stopped before.
+    pub(super) fn pause_clock(&mut self, i: usize, pause: bool) -> bool {
+        let was = std::mem::replace(&mut self.clocks.state[i].paused, pause);
+        self.clocks_changed();
+        was
+    }
+
+    /// Changes how fast a clock runs. Returns how fast it did.
+    pub(super) fn rate_clock(&mut self, i: usize, rate: f32) -> f32 {
+        let was = std::mem::replace(&mut self.clocks.state[i].rate, rate);
+        self.clocks_changed();
+        was
+    }
+
+    pub(super) fn tick_time(&mut self) {
+        self.tick_clocks();
         if crate::rules::bool("advance_weather") {
             self.tick_weather();
         }

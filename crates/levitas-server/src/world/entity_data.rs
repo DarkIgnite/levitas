@@ -356,7 +356,8 @@ impl World {
                 nbt.insert("Pos", doubles(self.entity(id).map_or([0.0; 3], |s| s.pos)));
             }
         }
-        let motion = triple_of(&nbt, "Motion").map(|m| m.map(|v| if v.abs() > 10.0 { 0.0 } else { v }));
+        let motion =
+            triple_of(&nbt, "Motion").map(|m| m.map(|v| if v.abs() > 10.0 { 0.0 } else { v }));
         let done = if let Some(old) = self.mobs.get(&id) {
             let (uuid, age_seen) = (old.uuid, old.age);
             let Some(mut mob) = mobs::Mob::from_nbt(&nbt, &mut self.rng) else {
@@ -428,11 +429,7 @@ impl World {
         done
     }
 
-    fn show_again(
-        &mut self,
-        id: i32,
-        packets: Option<impl IntoIterator<Item = Writer>>,
-    ) -> bool {
+    fn show_again(&mut self, id: i32, packets: Option<impl IntoIterator<Item = Writer>>) -> bool {
         self.broadcast(items::remove_entity(id), None);
         for p in packets.into_iter().flatten() {
             self.broadcast(p, None);
@@ -576,4 +573,3 @@ impl Still {
         }
     }
 }
-

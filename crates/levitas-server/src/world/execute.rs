@@ -234,13 +234,7 @@ fn give_back(stack: &mut Vec<Work>, made: Outcome) {
 }
 
 /// Goes through the parts of `/execute`, and puts what comes after them on the stack.
-async fn begin(
-    cx: &Cx,
-    src: Source,
-    line: Arc<Command>,
-    stack: &mut Vec<Work>,
-    last: &mut String,
-) {
+async fn begin(cx: &Cx, src: Source, line: Arc<Command>, stack: &mut Vec<Work>, last: &mut String) {
     let mut branches = vec![Branch {
         src,
         stores: Vec::new(),
@@ -318,7 +312,12 @@ async fn finish(
         src: &branch.src,
         part,
     };
-    let worked = |result| Ok(Some(Outcome { success: true, result }));
+    let worked = |result| {
+        Ok(Some(Outcome {
+            success: true,
+            result,
+        }))
+    };
     if part.path.starts_with("execute ") {
         let wanted = a.has("if");
         let count = condition(&a).await?;
@@ -595,13 +594,17 @@ fn counts(part: &Part) -> bool {
     )
 }
 
+fn blocks_motion(state: u16) -> bool {
+    block_has_tag(state, "minecraft:blocks_motion")
+}
+
 fn moved_to(src: &mut Source, f: &Found) {
     src.dimension = f.dimension;
     src.pos = f.pos;
     (src.yaw, src.pitch) = (f.yaw, f.pitch);
 }
 
-fn become(src: &Source, f: &Found) -> Source {
+fn turned_into(src: &Source, f: &Found) -> Source {
     Source {
         name: f.name.clone(),
         shown: f.text.clone(),
@@ -637,7 +640,9 @@ async fn step(cx: &Cx, mut branch: Branch, part: &Part) -> Parsed<Vec<Branch>> {
     };
     match words[1] {
         "as" => {
-            return Ok(many(select("targets").await?, &|s, f| *s = become(s, f)));
+            return Ok(many(select("targets").await?, &|s, f| {
+                *s = turned_into(s, f)
+            }));
         }
         "at" => return Ok(many(select("targets").await?, &moved_to)),
         "on" => {
@@ -645,10 +650,8 @@ async fn step(cx: &Cx, mut branch: Branch, part: &Part) -> Parsed<Vec<Branch>> {
             let Some((id, dimension)) = src.who else {
                 return Ok(Vec::new());
             };
-            let found = cx
-                .at(dimension, move |w| w.related(id, &relation))
-                .await?;
-            return Ok(many(found, &|s, f| *s = become(s, f)));
+            let found = cx.at(dimension, move |w| w.related(id, &relation)).await?;
+            return Ok(many(found, &|s, f| *s = turned_into(s, f)));
         }
         "summon" => {
             let kind = a.id("entity");
@@ -656,7 +659,7 @@ async fn step(cx: &Cx, mut branch: Branch, part: &Part) -> Parsed<Vec<Branch>> {
             let made = cx
                 .at(dimension, move |w| w.summon_entity(&kind, pos, None))
                 .await??;
-            return Ok(many(vec![made], &|s, f| *s = become(s, f)));
+            return Ok(many(vec![made], &|s, f| *s = turned_into(s, f)));
         }
         "align" => {
             for axis in a.text("axes").chars() {
@@ -785,7 +788,14 @@ pub(super) fn rotation(a: &Args, name: &str) -> Parsed<(f32, f32)> {
 }
 
 /// How often what `if` or `unless` asks for is the case; 0 is not at all.
-async fn condition(a: &Args<'_>) -> Parsed<i32> {
+fn condition<'a>(
+    a: &'a Args<'a>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Parsed<i32>> + Send + 'a>> {
+    // Functions within conditions come back here.
+    Box::pin(fulfilled(a))
+}
+
+async fn fulfilled(a: &Args<'_>) -> Parsed<i32> {
     let (cx, src) = (a.cx, a.src);
     let words: Vec<&str> = a.path().split(' ').collect();
     let yes = |b: bool| Ok(i32::from(b));
@@ -826,10 +836,12 @@ async fn condition(a: &Args<'_>) -> Parsed<i32> {
                     vec![MAX_COMPARED.into(), volume.into()],
                 ));
             }
-            cx.at(src.dimension, move |w| w.same_blocks(min, max, there, masked))
-                .await?
-                .ok_or_else(not_loaded)
-                .map(|same| same.map_or(0, |n| n.max(1)))
+            cx.at(src.dimension, move |w| {
+                w.same_blocks(min, max, there, masked)
+            })
+            .await?
+            .ok_or_else(not_loaded)
+            .map(|same| same.map_or(0, |n| n.max(1)))
         }
         "data" => {
             let holder = Holder::of(a, words[3], "source").await?;
@@ -949,8 +961,7 @@ async fn condition(a: &Args<'_>) -> Parsed<i32> {
     }
 }
 
-type Boxed<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Option<Outcome>> + Send + 'a>>;
+type Boxed<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Option<Outcome>> + Send + 'a>>;
 
 pub(super) async fn one_holder(a: &Args<'_>, name: &str) -> Parsed<String> {
     let mut all = a.holders(name).await?;
@@ -994,7 +1005,7 @@ impl World {
                 if let Some(m) = self.mobs.get(&id) {
                     match relation {
                         "attacker" => one = m.last_attacker(),
-                        "target" => one = m.target,
+                        "target" => one = m.prey(),
                         "owner" => uuid = m.owner_uuid(),
                         "leasher" => one = self.leash_holder(id),
                         _ => {}
@@ -1031,12 +1042,12 @@ impl World {
         self.loaded_block(BlockPos::new(x, low, z))?;
         let counts = |state: u16| match map {
             "world_surface" => !is_air(state),
-            "ocean_floor" => crate::blocks::is_solid(state),
+            "ocean_floor" => blocks_motion(state),
             "motion_blocking_no_leaves" => {
-                (crate::blocks::is_solid(state) || crate::blocks::is_fluid(state))
+                (blocks_motion(state) || crate::blocks::fluid::fluid_at(state).is_some())
                     && !block_has_tag(state, "minecraft:leaves")
             }
-            _ => crate::blocks::is_solid(state) || crate::blocks::is_fluid(state),
+            _ => blocks_motion(state) || crate::blocks::fluid::fluid_at(state).is_some(),
         };
         let top = (low..high).rev().find(|&y| {
             self.loaded_block(BlockPos::new(x, y, z))

@@ -204,9 +204,8 @@ impl<'a> Cursor<'a> {
     pub fn id(&mut self) -> Parsed<String> {
         let start = self.at;
         let id = self.take_while(is_id_char);
-        full_id(id).ok_or_else(|| {
-            Fail::new("argument.id.invalid", "Invalid ID", Vec::new()).at(start)
-        })
+        full_id(id)
+            .ok_or_else(|| Fail::new("argument.id.invalid", "Invalid ID", Vec::new()).at(start))
     }
 
     pub fn int(&mut self) -> Parsed<i32> {
@@ -271,13 +270,21 @@ impl<'a> Cursor<'a> {
         }
         match self.value(0)? {
             Tag::Compound(c) => Ok(c),
-            _ => Err(self.fail("argument.nbt.expected.compound", "Expected compound tag", Vec::new())),
+            _ => Err(self.fail(
+                "argument.nbt.expected.compound",
+                "Expected compound tag",
+                Vec::new(),
+            )),
         }
     }
 
     fn value(&mut self, depth: usize) -> Parsed<Tag> {
         if depth > MAX_DEPTH {
-            return Err(self.fail("argument.nbt.too_deep", "NBT is nested too deep", Vec::new()));
+            return Err(self.fail(
+                "argument.nbt.too_deep",
+                "NBT is nested too deep",
+                Vec::new(),
+            ));
         }
         self.skip_space();
         match self.peek() {
@@ -294,7 +301,11 @@ impl<'a> Cursor<'a> {
                     let key = self.string()?;
                     if key.is_empty() && !quoted {
                         self.at = start;
-                        return Err(self.fail("argument.nbt.expected.key", "Expected key", Vec::new()));
+                        return Err(self.fail(
+                            "argument.nbt.expected.key",
+                            "Expected key",
+                            Vec::new(),
+                        ));
                     }
                     self.skip_space();
                     self.expect(':')?;
@@ -452,9 +463,7 @@ fn number(word: &str) -> Option<Tag> {
     let (body, signed, suffix) = {
         let last = body.chars().last()?;
         let has_suffix = match last {
-            'b' if radix == 16 => {
-                body.ends_with("sb") || body.ends_with("ub")
-            }
+            'b' if radix == 16 => body.ends_with("sb") || body.ends_with("ub"),
             'b' | 's' | 'i' | 'l' => true,
             'f' | 'd' => radix == 10,
             _ => false,
@@ -541,7 +550,11 @@ pub fn parse(text: &str) -> Parsed<Tag> {
     if c.is_done() {
         Ok(tag)
     } else {
-        Err(c.fail("argument.nbt.trailing", "Unexpected trailing data", Vec::new()))
+        Err(c.fail(
+            "argument.nbt.trailing",
+            "Unexpected trailing data",
+            Vec::new(),
+        ))
     }
 }
 
@@ -682,16 +695,47 @@ mod tests {
         assert_eq!(parse(&write(&t)).unwrap(), t);
         assert_eq!(
             parse("uuid(f81d4fae-7dec-11d0-a765-00a0c91e6bf6)").unwrap(),
-            Tag::IntArray(vec![-132_296_786, 2_112_623_056, -1_486_552_928, -920_753_162])
+            Tag::IntArray(vec![
+                -132_296_786,
+                2_112_623_056,
+                -1_486_552_928,
+                -920_753_162
+            ])
         );
     }
 
     #[test]
     fn bad_snbt_is_an_error_and_never_a_panic() {
         for bad in [
-            "", "{", "{a", "{a:", "{a:1", "[", "[1", "[B;300]", "[I;a]", "12ab", "\"x", "\"\\q\"",
-            "\"\\u12", "'\\ud800'", "0x", "0b", "-", "+", ".", "1e999", "{:1}", "{a:1}}", "é", "300b",
-            "bool(", "uuid(1)", "\"\\u\u{e9}aa\"", "_1", "1_",
+            "",
+            "{",
+            "{a",
+            "{a:",
+            "{a:1",
+            "[",
+            "[1",
+            "[B;300]",
+            "[I;a]",
+            "12ab",
+            "\"x",
+            "\"\\q\"",
+            "\"\\u12",
+            "'\\ud800'",
+            "0x",
+            "0b",
+            "-",
+            "+",
+            ".",
+            "1e999",
+            "{:1}",
+            "{a:1}}",
+            "é",
+            "300b",
+            "bool(",
+            "uuid(1)",
+            "\"\\u\u{e9}aa\"",
+            "_1",
+            "1_",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

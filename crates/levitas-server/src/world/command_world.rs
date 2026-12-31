@@ -41,7 +41,8 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
         "seed" => {
             let seed = a.cx.here(|w| w.seed).await;
             let shown = copied(&seed.to_string());
-            a.answer("commands.seed.success", "Seed: %s", vec![shown]).await;
+            a.answer("commands.seed.success", "Seed: %s", vec![shown])
+                .await;
             Ok(seed as i32)
         }
         "time" => time(a).await,
@@ -228,8 +229,7 @@ fn small_enough(key: &str, min: BlockPos, max: BlockPos) -> Parsed<()> {
 
 fn each_block(min: BlockPos, max: BlockPos) -> impl Iterator<Item = BlockPos> {
     (min.y..=max.y).flat_map(move |y| {
-        (min.x..=max.x)
-            .flat_map(move |x| (min.z..=max.z).map(move |z| BlockPos::new(x, y, z)))
+        (min.x..=max.x).flat_map(move |x| (min.z..=max.z).map(move |z| BlockPos::new(x, y, z)))
     })
 }
 
@@ -308,9 +308,13 @@ impl World {
             nbt: None,
         };
         let is_edge = |p: BlockPos| {
-            [(p.x, min.x, max.x), (p.y, min.y, max.y), (p.z, min.z, max.z)]
-                .iter()
-                .any(|&(v, from, to)| v == from || v == to)
+            [
+                (p.x, min.x, max.x),
+                (p.y, min.y, max.y),
+                (p.z, min.z, max.z),
+            ]
+            .iter()
+            .any(|&(v, from, to)| v == from || v == to)
         };
         let mut changed = 0;
         for pos in each_block(min, max) {
@@ -515,7 +519,9 @@ impl World {
             let cell = super::block_index::cell_of(pos);
             match kind {
                 // What hangs is told where, and to face south, unless the data says so.
-                "minecraft:item_frame" | "minecraft:glow_item_frame" | "minecraft:painting"
+                "minecraft:item_frame"
+                | "minecraft:glow_item_frame"
+                | "minecraft:painting"
                 | "minecraft:leash_knot" => {
                     nbt.insert("block_pos", vec![cell.x, cell.y, cell.z]);
                     if nbt.get("Facing").is_none() {
@@ -526,10 +532,9 @@ impl World {
                     }
                 }
                 "minecraft:tnt" if nbt.get("fuse").is_none() => nbt.insert("fuse", 80i16),
-                "minecraft:falling_block" if nbt.get("BlockState").is_none() => nbt.insert(
-                    "BlockState",
-                    Compound::new().with("Name", "minecraft:sand"),
-                ),
+                "minecraft:falling_block" if nbt.get("BlockState").is_none() => {
+                    nbt.insert("BlockState", Compound::new().with("Name", "minecraft:sand"))
+                }
                 _ => {}
             }
             if let Some(mob) = mobs::MobKind::from_name(kind) {
@@ -543,7 +548,7 @@ impl World {
                 crate::data_paths::merge(&mut fresh, &nbt);
                 nbt = fresh;
             }
-            self.load_entities(&nbt, cell.chunk());
+            self.load_entity(&nbt, cell.chunk());
         }
         let mut found = None;
         self.each_entity(false, &mut |s| {
@@ -558,10 +563,10 @@ impl World {
     /// The nearest block of a kind within reach that is loaded.
     fn nearest_poi(&self, wanted: &str, at: BlockPos) -> Option<(BlockPos, String)> {
         let mut fits: HashMap<u16, Option<&'static str>> = HashMap::new();
-        let mut poi = |state: u16| {
-            *fits.entry(state).or_insert_with(|| {
-                poi_of(state)
-                    .filter(|p| is_or_has("minecraft:point_of_interest_type", p, wanted))
+        let fits = std::cell::RefCell::new(&mut fits);
+        let poi = |state: u16| -> Option<&'static str> {
+            *fits.borrow_mut().entry(state).or_insert_with(|| {
+                poi_of(state).filter(|p| is_or_has("minecraft:point_of_interest_type", p, wanted))
             })
         };
         let mut best: Option<(i64, BlockPos, &str)> = None;
@@ -635,10 +640,9 @@ async fn setblock(a: Args<'_>) -> Parsed<i32> {
     let pos = a.block("pos")?;
     let block = BlockValue::read(a.text("block"))?;
     let mode = a.last().to_owned();
-    let done = a
-        .cx
-        .at(a.src.dimension, move |w| w.setblock(pos, &block, &mode))
-        .await??;
+    let done =
+        a.cx.at(a.src.dimension, move |w| w.setblock(pos, &block, &mode))
+            .await??;
     if !done {
         return Err(fail(
             "commands.setblock.failed",
@@ -661,9 +665,8 @@ async fn fill(a: Args<'_>) -> Parsed<i32> {
     let block = BlockValue::read(a.text("block"))?;
     let filter = a.get("filter").map(BlockTest::read).transpose()?;
     let mode = a.last().to_owned();
-    let changed = a
-        .cx
-        .at(a.src.dimension, move |w| {
+    let changed =
+        a.cx.at(a.src.dimension, move |w| {
             w.fill(area, &block, filter.as_ref(), &mode)
         })
         .await??;
@@ -723,19 +726,16 @@ async fn clone(a: Args<'_>) -> Parsed<i32> {
     if !there {
         return Err(not_loaded());
     }
-    let blocks = a
-        .cx
-        .at(from, move |w| {
+    let blocks =
+        a.cx.at(from, move |w| {
             let wanted = |w: &World, pos: BlockPos, state: u16| {
-                !(masked && is_air(state))
-                    && filter.as_ref().is_none_or(|f| f.fits(w, pos, state))
+                !(masked && is_air(state)) && filter.as_ref().is_none_or(|f| f.fits(w, pos, state))
             };
             w.copy_blocks((min, max), wanted, gone)
         })
         .await??;
-    let cloned = a
-        .cx
-        .at(to, move |w| {
+    let cloned =
+        a.cx.at(to, move |w| {
             let mut changed = 0;
             for (pos, block) in &blocks {
                 let at = moved(*pos);
@@ -748,7 +748,11 @@ async fn clone(a: Args<'_>) -> Parsed<i32> {
         })
         .await?;
     if cloned == 0 {
-        return Err(fail("commands.clone.failed", "No blocks were cloned", vec![]));
+        return Err(fail(
+            "commands.clone.failed",
+            "No blocks were cloned",
+            vec![],
+        ));
     }
     a.say(
         "commands.clone.success",
@@ -766,9 +770,8 @@ async fn fillbiome(a: Args<'_>) -> Parsed<i32> {
         .and_then(|r| r.id_of(&a.id("biome")))
         .unwrap_or(0) as u16;
     let only = a.get("filter").map(str::to_owned);
-    let changed = a
-        .cx
-        .at(a.src.dimension, move |w| {
+    let changed =
+        a.cx.at(a.src.dimension, move |w| {
             w.fill_biome((min, max), biome, only.as_deref())
         })
         .await?
@@ -794,8 +797,10 @@ async fn worked_out<T: Send + 'static>(
     let out = Arc::new(Mutex::new(None));
     let into = out.clone();
     let (terrain, busy) =
-        a.cx.at(a.src.dimension, |w| (w.terrain.clone(), w.searching.clone()))
-            .await?;
+        a.cx.at(a.src.dimension, |w| {
+            (w.terrain.clone(), w.searching.clone())
+        })
+        .await?;
     if !busy.begin() {
         return Err(fail(
             "commands.levitas.locate.busy",
@@ -903,10 +908,9 @@ async fn locate(a: Args<'_>) -> Parsed<i32> {
         }
         _ => {
             let kind = wanted.clone();
-            let found = a
-                .cx
-                .at(a.src.dimension, move |w| w.nearest_poi(&kind, from))
-                .await?;
+            let found =
+                a.cx.at(a.src.dimension, move |w| w.nearest_poi(&kind, from))
+                    .await?;
             let (pos, name) = found.ok_or_else(|| {
                 nothing(
                     "commands.locate.poi.not_found",
@@ -942,7 +946,7 @@ async fn locate(a: Args<'_>) -> Parsed<i32> {
 
 /// The structures a name or `#tag` stands for. The tags of structures are the wiki's, as
 /// Structure tag (Java Edition) lists them.
-fn structures_of(wanted: &str) -> Option<Vec<String>> {
+pub(super) fn structures_of(wanted: &str) -> Option<Vec<String>> {
     let all = super::grammar::registry_names("minecraft:worldgen/structure");
     let id = super::selectors::full_name(wanted.strip_prefix('#').unwrap_or(wanted));
     if !wanted.starts_with('#') {
@@ -1022,10 +1026,9 @@ async fn summon(a: Args<'_>) -> Parsed<i32> {
         None => a.src.pos,
     };
     let nbt = a.get("nbt").map(|_| a.compound("nbt")).transpose()?;
-    let made = a
-        .cx
-        .at(a.src.dimension, move |w| w.summon_entity(&kind, pos, nbt))
-        .await??;
+    let made =
+        a.cx.at(a.src.dimension, move |w| w.summon_entity(&kind, pos, nbt))
+            .await??;
     a.say(
         "commands.summon.success",
         "Summoned new %s",
@@ -1042,7 +1045,11 @@ async fn particle(a: Args<'_>) -> Parsed<i32> {
             // Plain numbers, whatever block they would be the middle of.
             let words: Vec<&str> = a.text("delta").split(' ').collect();
             a.src.coordinates(&words).ok_or_else(|| {
-                fail("argument.pos.missing.double", "Expected a coordinate", vec![])
+                fail(
+                    "argument.pos.missing.double",
+                    "Expected a coordinate",
+                    vec![],
+                )
             })?
         }
         None => [0.0; 3],
@@ -1068,9 +1075,8 @@ async fn particle(a: Args<'_>) -> Parsed<i32> {
         None => None,
     };
     let name = particle.name.clone();
-    let shown = a
-        .cx
-        .at(a.src.dimension, move |w| {
+    let shown =
+        a.cx.at(a.src.dimension, move |w| {
             w.show_particles(&particle, &cloud, viewers.as_deref())
         })
         .await?;
@@ -1219,12 +1225,21 @@ async fn time(a: Args<'_>) -> Parsed<i32> {
         if was == pause {
             return match pause {
                 true => same("commands.time.already_paused", "Clock %s is already paused"),
-                false => same("commands.time.already_running", "Clock %s is already running"),
+                false => same(
+                    "commands.time.already_running",
+                    "Clock %s is already running",
+                ),
             };
         }
         match pause {
-            true => a.say("commands.time.pause", "Paused clock %s", vec![name]).await,
-            false => a.say("commands.time.resume", "Resumed clock %s", vec![name]).await,
+            true => {
+                a.say("commands.time.pause", "Paused clock %s", vec![name])
+                    .await
+            }
+            false => {
+                a.say("commands.time.resume", "Resumed clock %s", vec![name])
+                    .await
+            }
         }
         return Ok(1);
     }
@@ -1232,7 +1247,10 @@ async fn time(a: Args<'_>) -> Parsed<i32> {
         let rate = a.number("rate").unwrap_or(1.0);
         let was = a.cx.at(at, move |w| w.rate_clock(i, rate)).await?;
         if was == rate {
-            return same("commands.time.same_rate", "Clock %s already runs at that rate");
+            return same(
+                "commands.time.same_rate",
+                "Clock %s already runs at that rate",
+            );
         }
         a.say(
             "commands.time.rate",
@@ -1247,7 +1265,8 @@ async fn time(a: Args<'_>) -> Parsed<i32> {
         Some(_) => {
             let marker = a.id("timemarker");
             let known = super::time::MARKERS.iter();
-            let mut found = known.filter(|m| i == 0 && marker.strip_prefix("minecraft:") == Some(m.0));
+            let mut found =
+                known.filter(|m| i == 0 && marker.strip_prefix("minecraft:") == Some(m.0));
             match found.next() {
                 Some(m) => m.1,
                 None => {

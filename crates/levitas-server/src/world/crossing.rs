@@ -319,7 +319,11 @@ impl World {
             return;
         }
         if self.crossing.stopping() {
-            let closed = Writer::packet(clientbound::DISCONNECT).text("Server closed");
+            let closed = Writer::packet(clientbound::DISCONNECT).component(&crate::text::Text::tr(
+                "multiplayer.disconnect.server_shutdown",
+                "Server closed",
+                vec![],
+            ));
             let _ = login.out.try_send(frame(closed));
             return;
         }
@@ -336,7 +340,12 @@ impl World {
         // Again and again, should they be between two dimensions just now.
         if (self.tick - since).is_multiple_of(20) {
             let name = login.profile.name.clone();
-            self.kick_everywhere(&name, "You logged in from another location");
+            let why = crate::text::Text::tr(
+                "multiplayer.disconnect.duplicate_login",
+                "You logged in from another location",
+                vec![],
+            );
+            self.kick_everywhere(&name, &why);
         }
         self.crossing.logins.push((since, login));
     }
@@ -751,7 +760,7 @@ impl World {
     }
 
     /// Seats a player who came along on the vehicle or mount `id` on it.
-    fn sit_again(&mut self, player: i32, id: i32) {
+    pub(super) fn sit_again(&mut self, player: i32, id: i32) {
         // They hold on, whatever keys they press.
         let sneaking = match self.players.get_mut(&player) {
             Some(p) if p.alive => std::mem::take(&mut p.sneaking),

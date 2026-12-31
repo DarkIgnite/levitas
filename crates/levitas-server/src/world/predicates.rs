@@ -22,11 +22,9 @@ const MAX_TRIALS: i64 = 100_000;
 /// NBT as the JSON it stands for.
 pub(super) fn json_of(tag: &Tag) -> Value {
     match tag {
-        Tag::Compound(c) => Value::Object(
-            c.iter()
-                .map(|(k, v)| (k.to_owned(), json_of(v)))
-                .collect(),
-        ),
+        Tag::Compound(c) => {
+            Value::Object(c.iter().map(|(k, v)| (k.to_owned(), json_of(v))).collect())
+        }
         Tag::List(l) => Value::Array(l.iter().map(json_of).collect()),
         Tag::String(s) => json!(s),
         Tag::Byte(b @ (0 | 1)) => json!(*b == 1),
@@ -72,7 +70,9 @@ fn random() -> f64 {
 }
 
 fn short(id: &Value) -> &str {
-    id.as_str().unwrap_or_default().trim_start_matches("minecraft:")
+    id.as_str()
+        .unwrap_or_default()
+        .trim_start_matches("minecraft:")
 }
 
 /// A number, or a string of one.
@@ -167,7 +167,11 @@ pub(super) fn holds(w: &World, p: &Value, id: Option<i32>, pos: [f64; 3], depth:
         }
         "int_value_check" | "float_value_check" => {
             let v = number(w, &p["value"], id, pos, depth + 1);
-            let test = if p["test"].is_null() { &p["range"] } else { &p["test"] };
+            let test = if p["test"].is_null() {
+                &p["range"]
+            } else {
+                &p["test"]
+            };
             v.is_some_and(|v| range(test, v))
         }
         "location_check" => {
@@ -316,7 +320,11 @@ fn entity(w: &World, p: &Value, id: i32, from: [f64; 3], depth: u32) -> bool {
                 .is_some_and(|v| entity(w, want, v, from, depth + 1)),
             "movement" => {
                 // In blocks a second.
-                let v = w.mobs.get(&id).map_or([0.0; 3], |m| m.vel).map(|v| v * 20.0);
+                let v = w
+                    .mobs
+                    .get(&id)
+                    .map_or([0.0; 3], |m| m.vel)
+                    .map(|v| v * 20.0);
                 let fallen = match (seen.player, w.mobs.get(&id)) {
                     (Some(p), _) => p.fall_distance,
                     (_, Some(m)) => m.fall_distance,
@@ -365,10 +373,7 @@ fn entity(w: &World, p: &Value, id: i32, from: [f64; 3], depth: u32) -> bool {
 
 fn effects_of(all: &[effects::ActiveEffect]) -> Vec<(i32, i32, i32)> {
     all.iter()
-        .map(|e| {
-            let e = &e.effect;
-            (e.id, e.amplifier, e.duration)
-        })
+        .map(|e| (e.id, i32::from(e.amplifier), e.duration))
         .collect()
 }
 
@@ -396,36 +401,37 @@ pub(super) fn item(p: &Value, s: &Stack) -> bool {
             })
         }
         "predicates" => want.as_object().is_some_and(|o| {
-            o.iter().all(|(k, v)| match k.trim_start_matches("minecraft:") {
-                "damage" => {
-                    let most = ItemInfo::get(s.item).map_or(0, |i| i.max_damage as i32);
-                    let is = |k: &str, n: i32| v[k].is_null() || between(&v[k], n.into());
-                    is("damage", s.damage) && is("durability", most - s.damage)
-                }
-                kind @ ("enchantments" | "stored_enchantments") => {
-                    let stored = s.stores_enchantments();
-                    if stored != (kind == "stored_enchantments") {
-                        return false;
+            o.iter()
+                .all(|(k, v)| match k.trim_start_matches("minecraft:") {
+                    "damage" => {
+                        let most = ItemInfo::get(s.item).map_or(0, |i| i.max_damage as i32);
+                        let is = |k: &str, n: i32| v[k].is_null() || between(&v[k], n.into());
+                        is("damage", s.damage) && is("durability", most - s.damage)
                     }
-                    v.as_array().is_some_and(|all| {
-                        all.iter().all(|want| {
-                            s.enchants.iter().any(|(id, level)| {
-                                let name = crate::enchanting::enchantment_name(id);
-                                let kinds = &want["enchantments"];
-                                (kinds.is_null()
-                                    || one_of(
-                                        "minecraft:enchantment",
-                                        kinds,
-                                        name.unwrap_or_default(),
-                                    ))
-                                    && (want["levels"].is_null()
-                                        || between(&want["levels"], f64::from(level)))
+                    kind @ ("enchantments" | "stored_enchantments") => {
+                        let stored = s.stores_enchantments();
+                        if stored != (kind == "stored_enchantments") {
+                            return false;
+                        }
+                        v.as_array().is_some_and(|all| {
+                            all.iter().all(|want| {
+                                s.enchants.iter().any(|(id, level)| {
+                                    let name = crate::enchanting::enchantment_name(id);
+                                    let kinds = &want["enchantments"];
+                                    (kinds.is_null()
+                                        || one_of(
+                                            "minecraft:enchantment",
+                                            kinds,
+                                            name.unwrap_or_default(),
+                                        ))
+                                        && (want["levels"].is_null()
+                                            || between(&want["levels"], f64::from(level)))
+                                })
                             })
                         })
-                    })
-                }
-                _ => false,
-            })
+                    }
+                    _ => false,
+                })
         }),
         _ => false,
     })
@@ -477,25 +483,26 @@ fn location(w: &World, p: &Value, pos: [f64; 3]) -> bool {
             .biome_at(at.x, at.y, at.z)
             .is_some_and(|b| one_of("minecraft:worldgen/biome", want, &b)),
         "block" => block(w, want, at),
-        "dimension" => want.as_str().map(super::selectors::full_name).as_deref()
-            == Some(w.dimension.name()),
+        "dimension" => {
+            want.as_str().map(super::selectors::full_name).as_deref() == Some(w.dimension.name())
+        }
         "fluid" => {
-            let fluid = w.loaded_block(at).and_then(crate::blocks::fluid_at);
-            let name = match fluid.map(|f| (f.is_water(), f.is_source())) {
-                None => "minecraft:empty",
-                Some((true, true)) => "minecraft:water",
-                Some((true, false)) => "minecraft:flowing_water",
-                Some((false, true)) => "minecraft:lava",
-                Some((false, false)) => "minecraft:flowing_lava",
-            };
+            let fluid = w.loaded_block(at).and_then(crate::blocks::fluid::fluid_at);
+            let name =
+                match fluid.map(|f| (f.fluid == crate::blocks::fluid::Fluid::Water, f.source)) {
+                    None => "minecraft:empty",
+                    Some((true, true)) => "minecraft:water",
+                    Some((true, false)) => "minecraft:flowing_water",
+                    Some((false, true)) => "minecraft:lava",
+                    Some((false, false)) => "minecraft:flowing_lava",
+                };
             want["state"].is_null()
                 && w.loaded_block(at).is_some()
                 && (want["fluids"].is_null() || one_of("minecraft:fluid", &want["fluids"], name))
         }
         "light" => {
             let level = w.loaded_block(at).map(|_| w.light_level(at));
-            want["light"].is_null()
-                || level.is_some_and(|l| between(&want["light"], f64::from(l)))
+            want["light"].is_null() || level.is_some_and(|l| between(&want["light"], f64::from(l)))
         }
         "can_see_sky" => want.as_bool() == Some(w.sees_sky(at)),
         "structures" => match want {
@@ -658,33 +665,59 @@ mod tests {
     #[test]
     fn numbers_are_computed() {
         let w = crate::world::command_tests::world("numbers");
-        let n = |text: &str| {
-            number(&w, &serde_json::from_str(text).unwrap(), None, [0.0; 3], 0)
-        };
+        let n = |text: &str| number(&w, &serde_json::from_str(text).unwrap(), None, [0.0; 3], 0);
         assert_eq!(n("5"), Some(5.0));
-        assert_eq!(n(r#"{"type":"add","inputs":[1,2,{"type":"negate","input":4}]}"#), Some(-1.0));
-        assert_eq!(n(r#"{"type":"minecraft:floor_mod","left":-7,"right":3}"#), Some(2.0));
+        assert_eq!(
+            n(r#"{"type":"add","inputs":[1,2,{"type":"negate","input":4}]}"#),
+            Some(-1.0)
+        );
+        assert_eq!(
+            n(r#"{"type":"minecraft:floor_mod","left":-7,"right":3}"#),
+            Some(2.0)
+        );
         assert_eq!(n(r#"{"type":"mod","left":-7,"right":3}"#), Some(-1.0));
         assert_eq!(n(r#"{"type":"div","left":1,"right":0}"#), None);
         assert_eq!(n(r#"{"type":"length","inputs":[3,4]}"#), Some(5.0));
         assert_eq!(n(r#"{"type":"nope"}"#), None);
-        assert_eq!(n(r#"{"type":"score","target":{"type":"fixed","name":"x"},"score":"y","fallback":7}"#), Some(7.0));
+        assert_eq!(
+            n(r#"{"type":"score","target":{"type":"fixed","name":"x"},"score":"y","fallback":7}"#),
+            Some(7.0)
+        );
         for _ in 0..200 {
             let v = n(r#"{"type":"uniform","min":1,"max":3}"#).unwrap();
             assert!([1.0, 2.0, 3.0].contains(&v));
         }
-        assert_eq!(n(r#"{"type":"conditional","condition":{"condition":"inverted","term":{"condition":"random_chance","chance":0}},"on_true":9}"#), Some(9.0));
+        assert_eq!(
+            n(
+                r#"{"type":"conditional","condition":{"condition":"inverted","term":{"condition":"random_chance","chance":0}},"on_true":9}"#
+            ),
+            Some(9.0)
+        );
     }
 
     #[test]
     fn what_is_not_known_never_holds() {
         let w = crate::world::command_tests::world("predicates");
-        let p = |text: &str| holds(&w, &serde_json::from_str(text).unwrap(), None, [0.5, -60.0, 0.5], 0);
+        let p = |text: &str| {
+            holds(
+                &w,
+                &serde_json::from_str(text).unwrap(),
+                None,
+                [0.5, -60.0, 0.5],
+                0,
+            )
+        };
         assert!(p(r#"[]"#));
         assert!(!p(r#"{"condition":"killed_by_player"}"#));
         assert!(!p(r#"{"condition":"something_new"}"#));
-        assert!(p(r#"{"condition":"location_check","offsetY":-1,"predicate":{"block":{"blocks":"grass_block"}}}"#));
-        assert!(!p(r#"{"condition":"location_check","predicate":{"whatever":1}}"#));
-        assert!(p(r#"{"condition":"any_of","terms":[{"condition":"random_chance","chance":0},{"condition":"random_chance","chance":1}]}"#));
+        assert!(p(
+            r#"{"condition":"location_check","offsetY":-1,"predicate":{"block":{"blocks":"grass_block"}}}"#
+        ));
+        assert!(!p(
+            r#"{"condition":"location_check","predicate":{"whatever":1}}"#
+        ));
+        assert!(p(
+            r#"{"condition":"any_of","terms":[{"condition":"random_chance","chance":0},{"condition":"random_chance","chance":1}]}"#
+        ));
     }
 }

@@ -7,7 +7,7 @@
 //! those of `#minecraft:tick` every tick, both from the overworld, and so do scheduled
 //! ones. Without any, a tick costs a look at two flags.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -122,8 +122,8 @@ impl Functions {
                     let callback = e.compound("callback");
                     let id = callback.and_then(|c| c.str("id"));
                     if let (Some(at), Some(id)) = (e.int("trigger_time"), id) {
-                        let tag = callback.and_then(|c| c.str("type"))
-                            == Some("minecraft:function_tag");
+                        let tag =
+                            callback.and_then(|c| c.str("type")) == Some("minecraft:function_tag");
                         let name = if tag { format!("#{id}") } else { id.to_owned() };
                         l.schedule.push(Scheduled { at, name });
                     }
@@ -150,7 +150,10 @@ impl Functions {
         let mut l = self.lock();
         let known: Vec<String> = l.packs.iter().map(|p| p.name.clone()).collect();
         let on: Vec<String> = l.enabled();
-        let off = known.into_iter().filter(|n| !on.contains(n)).collect::<Vec<_>>();
+        let off = known
+            .into_iter()
+            .filter(|n| !on.contains(n))
+            .collect::<Vec<_>>();
         l.find_packs(&on, &off);
         l.read_packs();
         let ticks = l.tags.contains_key("minecraft:tick");
@@ -194,11 +197,7 @@ impl Functions {
             for (id, w) in &l.stopwatches {
                 all.insert(id, (w.before + w.since.elapsed()).as_millis() as i64);
             }
-            super::storage::save_data(
-                dir,
-                "stopwatches",
-                Compound::new().with("stopwatches", all),
-            );
+            super::storage::save_data(dir, "stopwatches", Compound::new().with("stopwatches", all));
         }
     }
 
@@ -222,7 +221,10 @@ impl Functions {
 
     pub fn pack_names(&self) -> Vec<String> {
         let l = self.lock();
-        l.packs.iter().map(|p| crate::snbt::quote(&p.name)).collect()
+        l.packs
+            .iter()
+            .map(|p| crate::snbt::quote(&p.name))
+            .collect()
     }
 
     /// Turns a pack on, at this place among those in use, or off. `false` if there is no
@@ -293,7 +295,10 @@ impl Functions {
     pub fn template(&self, id: &str) -> Option<Compound> {
         let id = crate::snbt::full_id(id)?;
         let (space, path) = id.split_once(':')?;
-        if [space, path].iter().any(|p| p.split('/').any(|p| p.starts_with('.'))) {
+        if [space, path]
+            .iter()
+            .any(|p| p.split('/').any(|p| p.starts_with('.')))
+        {
             return None;
         }
         let (dir, packs) = {
@@ -398,8 +403,7 @@ impl Functions {
     /// Starts one: a new one (`false` if there is one of this name), or one there is.
     pub fn start_stopwatch(&self, id: &str, new: bool) -> bool {
         let mut l = self.lock();
-        if l.stopwatches.contains_key(id) == new
-            || (new && l.stopwatches.len() >= MAX_STOPWATCHES)
+        if l.stopwatches.contains_key(id) == new || (new && l.stopwatches.len() >= MAX_STOPWATCHES)
         {
             return false;
         }
@@ -418,7 +422,9 @@ impl Functions {
     #[cfg(test)]
     pub fn define(&self, name: &str, text: &str) {
         let body = body_of(name, text).unwrap();
-        self.lock().functions.insert(name.to_owned(), Arc::new(body));
+        self.lock()
+            .functions
+            .insert(name.to_owned(), Arc::new(body));
     }
 }
 
@@ -621,7 +627,11 @@ fn read_zip(
         return None;
     }
     let all = std::fs::read(path).ok()?;
-    let u16_at = |i: usize| Some(usize::from(u16::from_le_bytes(all.get(i..i + 2)?.try_into().ok()?)));
+    let u16_at = |i: usize| {
+        Some(usize::from(u16::from_le_bytes(
+            all.get(i..i + 2)?.try_into().ok()?,
+        )))
+    };
     let u32_at = |i: usize| Some(u32::from_le_bytes(all.get(i..i + 4)?.try_into().ok()?) as usize);
     let end = all.windows(4).rposition(|w| w == END)?;
     let (count, mut at) = (u16_at(end + 10)?, u32_at(end + 16)?);
@@ -676,7 +686,10 @@ fn body_of(name: &str, text: &str) -> Result<Body, String> {
             continue;
         }
         if line.starts_with('/') {
-            return Err(format!("line {}: a command must not begin with /", number + 1));
+            return Err(format!(
+                "line {}: a command must not begin with /",
+                number + 1
+            ));
         }
         let command = TREE.parse(&line, level).map_err(|e| {
             format!(
@@ -813,7 +826,10 @@ mod tests {
             "data/minecraft/tags/function/load.json",
             r##"{"values":["x:deep/a",{"id":"#x:more","required":false}]}"##,
         );
-        write("data/x/predicate/p.json", r#"{"condition":"random_chance","chance":1}"#);
+        write(
+            "data/x/predicate/p.json",
+            r#"{"condition":"random_chance","chance":1}"#,
+        );
         let f = Functions::default();
         f.load(&dir, None);
         assert_eq!(f.packs()[0].description.plain(), "Mine");

@@ -11,6 +11,8 @@ use std::path::Path;
 
 use levitas_nbt::{Compound, Tag};
 
+use tracing::error;
+
 use super::commands::{fail, Args};
 use super::*;
 use crate::snbt::Parsed;

@@ -35,7 +35,7 @@ pub struct Fireball {
     /// Spat by the ender dragon.
     dragon: bool,
     /// Entity ID of whoever shot it last, and the name it is credited to.
-    shooter: i32,
+    pub(super) shooter: i32,
     by: &'static str,
     age: u32,
     sent_pos: [f64; 3],

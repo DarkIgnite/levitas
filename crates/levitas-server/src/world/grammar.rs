@@ -158,9 +158,7 @@ impl Tree {
             .into_iter()
             .for_each(|c| tree.nodes[0].children.retain(|&other| other != c));
         for (from, to) in redirects {
-            tree.nodes[from].redirect = to
-                .iter()
-                .try_fold(0, |at, name| tree.child(at, name));
+            tree.nodes[from].redirect = to.iter().try_fold(0, |at, name| tree.child(at, name));
         }
         for line in EXTRAS {
             tree.add_extra(line);
@@ -170,7 +168,10 @@ impl Tree {
 
     fn child(&self, at: usize, name: &str) -> Option<usize> {
         let children = &self.nodes[at].children;
-        children.iter().copied().find(|&c| self.nodes[c].name == name)
+        children
+            .iter()
+            .copied()
+            .find(|&c| self.nodes[c].name == name)
     }
 
     fn add(
@@ -239,7 +240,10 @@ impl Tree {
                         first
                     };
                     let node = self.find_argument(like, name).expect("known argument");
-                    (self.nodes[node].kind.clone(), self.nodes[node].parser.clone())
+                    (
+                        self.nodes[node].kind.clone(),
+                        self.nodes[node].parser.clone(),
+                    )
                 } else {
                     (None, String::new())
                 };
@@ -330,7 +334,12 @@ impl Tree {
     }
 
     /// What may come at the end of an unfinished line: where it begins, and each text.
-    pub fn complete(&self, line: &str, level: u8, more: &dyn Fn(&str, &Node) -> Vec<String>) -> (usize, Vec<String>) {
+    pub fn complete(
+        &self,
+        line: &str,
+        level: u8,
+        more: &dyn Fn(&str, &Node) -> Vec<String>,
+    ) -> (usize, Vec<String>) {
         let mut open = vec![(0usize, 0usize, String::new())];
         let mut out: Vec<String> = Vec::new();
         let mut start = 0;
@@ -353,7 +362,11 @@ impl Tree {
                 let path = format!("{path} {}", n.name);
                 if read && c.peek() == Some(' ') {
                     let next = n.redirect.unwrap_or(child);
-                    let path = if n.redirect == Some(0) { String::new() } else { path };
+                    let path = if n.redirect == Some(0) {
+                        String::new()
+                    } else {
+                        path
+                    };
                     open.push((next, c.at + 1, path));
                     continue;
                 }
@@ -681,7 +694,8 @@ fn kind_of(parser: &str, props: &Value) -> Kind {
 pub fn registry_names(registry: &str) -> Vec<&'static str> {
     static JSON_KEYS: LazyLock<[Vec<&'static str>; 3]> = LazyLock::new(|| {
         let keys = |json: &'static str| -> Vec<&'static str> {
-            let all: serde_json::Map<String, Value> = serde_json::from_str(json).unwrap_or_default();
+            let all: serde_json::Map<String, Value> =
+                serde_json::from_str(json).unwrap_or_default();
             all.keys().map(|k| &*k.clone().leak()).collect()
         };
         [
@@ -766,13 +780,22 @@ fn read_coordinate(c: &mut Cursor, whole: bool) -> Parsed<char> {
         return Ok(kind);
     }
     if whole && kind == ' ' {
-        c.int().map_err(|e| match c.is_done() || c.peek() == Some(' ') {
-            true => Fail::new("argument.pos.missing.int", "Expected a block position", Vec::new())
+        c.int()
+            .map_err(|e| match c.is_done() || c.peek() == Some(' ') {
+                true => Fail::new(
+                    "argument.pos.missing.int",
+                    "Expected a block position",
+                    Vec::new(),
+                )
                 .at(c.at),
-            false => e,
-        })?;
+                false => e,
+            })?;
         if c.peek() == Some('.') {
-            return Err(c.fail("argument.pos.missing.int", "Expected a block position", Vec::new()));
+            return Err(c.fail(
+                "argument.pos.missing.int",
+                "Expected a block position",
+                Vec::new(),
+            ));
         }
     } else {
         c.double()?;
@@ -787,8 +810,14 @@ fn read_coordinates(c: &mut Cursor, n: usize, whole: bool, local: bool) -> Parse
     for i in 0..n {
         if i > 0 && !c.eat(" ") {
             let (key, english) = match n {
-                3 => ("argument.pos3d.incomplete", "Incomplete (expected 3 coordinates)"),
-                _ => ("argument.pos2d.incomplete", "Incomplete (expected 2 coordinates)"),
+                3 => (
+                    "argument.pos3d.incomplete",
+                    "Incomplete (expected 3 coordinates)",
+                ),
+                _ => (
+                    "argument.pos2d.incomplete",
+                    "Incomplete (expected 2 coordinates)",
+                ),
             };
             return Err(Fail::new(key, english, Vec::new()).at(start));
         }
@@ -980,7 +1009,11 @@ impl Kind {
     fn read(&self, c: &mut Cursor) -> Parsed<()> {
         let start = c.at;
         let within = |low: bool, high: bool, what: &str, v: Text, min: Text, max: Text| {
-            let bound = if low { ("low", "less", min) } else { ("big", "more", max) };
+            let bound = if low {
+                ("low", "less", min)
+            } else {
+                ("big", "more", max)
+            };
             (low || high).then(|| {
                 Fail::new(
                     &format!("argument.{what}.{}", bound.0),
@@ -995,15 +1028,36 @@ impl Kind {
             Kind::Bool => c.bool().map(drop),
             Kind::Int(min, max) => {
                 let v = c.int()?;
-                check(within(v < *min, v > *max, "integer", v.into(), (*min).into(), (*max).into()))
+                check(within(
+                    v < *min,
+                    v > *max,
+                    "integer",
+                    v.into(),
+                    (*min).into(),
+                    (*max).into(),
+                ))
             }
             Kind::Float(min, max) => {
                 let v: f32 = c.number("float", "float")?;
-                check(within(v < *min, v > *max, "float", v.into(), (*min).into(), (*max).into()))
+                check(within(
+                    v < *min,
+                    v > *max,
+                    "float",
+                    v.into(),
+                    (*min).into(),
+                    (*max).into(),
+                ))
             }
             Kind::Double(min, max) => {
                 let v = c.double()?;
-                check(within(v < *min, v > *max, "double", v.into(), (*min).into(), (*max).into()))
+                check(within(
+                    v < *min,
+                    v > *max,
+                    "double",
+                    v.into(),
+                    (*min).into(),
+                    (*max).into(),
+                ))
             }
             Kind::Word => match c.word() {
                 "" => Err(unknown_argument(start)),
@@ -1141,9 +1195,17 @@ impl Kind {
                 }
                 "scoreboard_slot" => {
                     let teams = COLORS.iter().map(|c| format!("sidebar.team.{c}"));
-                    DISPLAY_SLOTS.iter().map(|&s| s.to_owned()).chain(teams).collect()
+                    DISPLAY_SLOTS
+                        .iter()
+                        .map(|&s| s.to_owned())
+                        .chain(teams)
+                        .collect()
                 }
-                "item_stack" => ItemInfo::all().skip(1).map(|i| i.name.to_owned()).collect(),
+                "item_stack" => levitas_registry::ITEMS
+                    .iter()
+                    .skip(1)
+                    .map(|i| i.name.to_owned())
+                    .collect(),
                 "block_state" | "block_predicate" => levitas_registry::BLOCKS
                     .iter()
                     .map(|b| b.name.to_owned())
@@ -1163,26 +1225,36 @@ impl Kind {
                 let flags = u8::from(*min != i32::MIN) | u8::from(*max != i32::MAX) << 1;
                 let w = w.u8(flags);
                 let w = if flags & 1 != 0 { w.i32(*min) } else { w };
-                if flags & 2 != 0 { w.i32(*max) } else { w }
+                if flags & 2 != 0 {
+                    w.i32(*max)
+                } else {
+                    w
+                }
             }
             Kind::Float(min, max) => {
                 let flags = u8::from(*min != f32::MIN) | u8::from(*max != f32::MAX) << 1;
                 let w = w.u8(flags);
                 let w = if flags & 1 != 0 { w.f32(*min) } else { w };
-                if flags & 2 != 0 { w.f32(*max) } else { w }
+                if flags & 2 != 0 {
+                    w.f32(*max)
+                } else {
+                    w
+                }
             }
             Kind::Double(min, max) => {
                 let flags = u8::from(*min != f64::MIN) | u8::from(*max != f64::MAX) << 1;
                 let w = w.u8(flags);
                 let w = if flags & 1 != 0 { w.f64(*min) } else { w };
-                if flags & 2 != 0 { w.f64(*max) } else { w }
+                if flags & 2 != 0 {
+                    w.f64(*max)
+                } else {
+                    w
+                }
             }
             Kind::Word => w.varint(0),
             Kind::Phrase => w.varint(1),
             Kind::Greedy => w.varint(2),
-            Kind::Entity { single, players } => {
-                w.u8(u8::from(*single) | u8::from(*players) << 1)
-            }
+            Kind::Entity { single, players } => w.u8(u8::from(*single) | u8::from(*players) << 1),
             Kind::ScoreHolder { many } => w.u8(u8::from(*many)),
             Kind::Time(min) => w.i32(*min),
             Kind::Resource(registry, _) => w.string(registry),
@@ -1277,7 +1349,12 @@ fn read_other(parser: &str, c: &mut Cursor) -> Parsed<()> {
             "argument.anchor.invalid",
             "Invalid entity anchor position %s",
         ),
-        "heightmap" => one_of(c, &HEIGHTMAPS, "argument.enum.invalid", "Invalid value \"%s\""),
+        "heightmap" => one_of(
+            c,
+            &HEIGHTMAPS,
+            "argument.enum.invalid",
+            "Invalid value \"%s\"",
+        ),
         "swing_animation" => one_of(
             c,
             &["none", "whack", "stab"],
@@ -1299,8 +1376,7 @@ fn read_other(parser: &str, c: &mut Cursor) -> Parsed<()> {
         ),
         "hex_color" => {
             let word = c.word();
-            let fine =
-                matches!(word.len(), 3 | 6) && word.bytes().all(|b| b.is_ascii_hexdigit());
+            let fine = matches!(word.len(), 3 | 6) && word.bytes().all(|b| b.is_ascii_hexdigit());
             if fine {
                 return Ok(());
             }
@@ -1404,11 +1480,17 @@ fn read_other(parser: &str, c: &mut Cursor) -> Parsed<()> {
             let word = c.word();
             match crate::snbt::parse_uuid(word) {
                 Some(_) => Ok(()),
-                None => Err(Fail::new("argument.uuid.invalid", "Invalid UUID", Vec::new()).at(start)),
+                None => {
+                    Err(Fail::new("argument.uuid.invalid", "Invalid UUID", Vec::new()).at(start))
+                }
             }
         }
         // A name, or the thing itself written out.
-        "loot_table" | "loot_predicate" | "loot_modifier" | "dialog" | "context_int_provider"
+        "loot_table"
+        | "loot_predicate"
+        | "loot_modifier"
+        | "dialog"
+        | "context_int_provider"
         | "context_float_provider" => match c.peek() {
             Some('{' | '[') => c.tag().map(drop),
             Some(d) if parser.starts_with("context") && (d.is_ascii_digit() || d == '-') => {
@@ -1437,7 +1519,12 @@ mod tests {
 
     fn path(line: &str) -> String {
         match TREE.parse(line, 4) {
-            Ok(c) => c.parts.iter().map(|p| p.path.as_str()).collect::<Vec<_>>().join(" / "),
+            Ok(c) => c
+                .parts
+                .iter()
+                .map(|p| p.path.as_str())
+                .collect::<Vec<_>>()
+                .join(" / "),
             Err(e) => format!("{} @{}", e.text.plain(), e.at.unwrap()),
         }
     }
@@ -1488,15 +1575,22 @@ mod tests {
         assert_eq!(path("xp add 10 levels"), "experience add <amount> levels");
         assert_eq!(path("tp 1 2 3"), "teleport <location>");
         assert_eq!(path("tp Ben"), "teleport <destination>");
-        assert_eq!(path("tp @s ~ ~1 ~ facing entity @p eyes"),
-            "teleport <targets> <location> facing entity <facingEntity> <facingAnchor>");
+        assert_eq!(
+            path("tp @s ~ ~1 ~ facing entity @p eyes"),
+            "teleport <targets> <location> facing entity <facingEntity> <facingAnchor>"
+        );
         assert_eq!(
             path("execute as @a at @s if block ~ ~-1 ~ stone run say hi there"),
             "execute as <targets> / execute at <targets> / execute if block <pos> <block> / execute run / say <message>"
         );
         assert_eq!(path("w Ben hi"), "msg <targets> <message>");
-        assert_eq!(path("effect give poison 60 4"), "effect give <effect> <seconds> <amplifier>");
-        let c = TREE.parse("give @a[limit=1, name=\"a b\"] stone[x={y:']'}] 3", 2).unwrap();
+        assert_eq!(
+            path("effect give poison 60 4"),
+            "effect give <effect> <seconds> <amplifier>"
+        );
+        let c = TREE
+            .parse("give @a[limit=1, name=\"a b\"] stone[x={y:']'}] 3", 2)
+            .unwrap();
         assert_eq!(c.parts[0].args[0].1, "@a[limit=1, name=\"a b\"]");
         assert_eq!(c.parts[0].args[1].1, "stone[x={y:']'}]");
     }
@@ -1504,18 +1598,32 @@ mod tests {
     #[test]
     fn errors_are_where_vanilla_shows_them() {
         for (line, error) in [
-            ("nope", "Unknown or incomplete command, see below for error @0"),
+            (
+                "nope",
+                "Unknown or incomplete command, see below for error @0",
+            ),
             ("", "Unknown or incomplete command, see below for error @0"),
-            ("time set", "Unknown or incomplete command, see below for error @8"),
+            (
+                "time set",
+                "Unknown or incomplete command, see below for error @8",
+            ),
             ("give @a stoneX", "Unknown item 'minecraft:stone' @8"),
             ("give @a nope", "Unknown item 'minecraft:nope' @8"),
-            ("give @a stone 0", "integer must not be less than 1, found 0 @14"),
+            (
+                "give @a stone 0",
+                "integer must not be less than 1, found 0 @14",
+            ),
             ("setblock 1 2 stone", "Expected integer @13"),
-            ("setblock 1 2 3 oak_log[axis=q]",
-                "Block minecraft:oak_log does not accept 'q' for axis property @28"),
+            (
+                "setblock 1 2 3 oak_log[axis=q]",
+                "Block minecraft:oak_log does not accept 'q' for axis property @28",
+            ),
             ("gamemode wizard", "Unknown game mode: wizard @9"),
             ("kill @x", "Unknown selector type '@x' @5"),
-            ("execute if score a", "Unknown or incomplete command, see below for error @18"),
+            (
+                "execute if score a",
+                "Unknown or incomplete command, see below for error @18",
+            ),
             ("seed 5", "Incorrect argument for command @5"),
         ] {
             assert_eq!(path(line), error, "{line}");
@@ -1550,9 +1658,43 @@ mod tests {
     #[test]
     fn any_line_is_read_without_a_panic() {
         let bits = [
-            "execute", "as", "@e[", "]", "@s", "run", "if", "score", "a", "..", "~", "^", "{", "}",
-            "\"", "é", "data", "modify", "storage", "x:y", "a.b[0]", "set", "value", " ", "  ", "-",
-            "1", "return", "=", "!", ",", "team", "@a[scores={a=1..}]", "tag=", "\\", "#", "item",
+            "execute",
+            "as",
+            "@e[",
+            "]",
+            "@s",
+            "run",
+            "if",
+            "score",
+            "a",
+            "..",
+            "~",
+            "^",
+            "{",
+            "}",
+            "\"",
+            "é",
+            "data",
+            "modify",
+            "storage",
+            "x:y",
+            "a.b[0]",
+            "set",
+            "value",
+            " ",
+            "  ",
+            "-",
+            "1",
+            "return",
+            "=",
+            "!",
+            ",",
+            "team",
+            "@a[scores={a=1..}]",
+            "tag=",
+            "\\",
+            "#",
+            "item",
         ];
         let mut rng = crate::rng::Rng::new(7);
         for _ in 0..20_000 {
@@ -1569,6 +1711,8 @@ mod tests {
         let long = "execute as @s ".repeat(2_300) + "run seed";
         assert_eq!(TREE.parse(&long, 4).unwrap().parts.len(), 2_302);
         let _ = TREE.parse(&"return run ".repeat(2_900), 4);
-        let _ = TREE.complete(&"execute if block ~ ~ ~ ".repeat(1_400), 4, &|_, _| Vec::new());
+        let _ = TREE.complete(&"execute if block ~ ~ ~ ".repeat(1_400), 4, &|_, _| {
+            Vec::new()
+        });
     }
 }

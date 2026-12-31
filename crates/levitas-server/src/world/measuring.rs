@@ -198,7 +198,7 @@ impl World {
     }
 
     /// A block entity Levitas keeps as it was saved without managing it.
-    fn kept_block_entity(&self, pos: BlockPos) -> Option<&Compound> {
+    pub(super) fn kept_block_entity(&self, pos: BlockPos) -> Option<&Compound> {
         self.kept
             .get(&pos.chunk())?
             .block_entities

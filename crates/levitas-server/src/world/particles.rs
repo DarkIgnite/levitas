@@ -118,9 +118,7 @@ fn options<'a>(name: &str, nbt: &Compound) -> Result<Writer, &'a str> {
             let state = nbt.get("block_state").and_then(block_of);
             w.varint(i32::from(state.ok_or("block_state")?))
         }
-        "dust" => w
-            .i32(tint("color")?)
-            .f32(float("scale")?.clamp(0.01, 4.0)),
+        "dust" => w.i32(tint("color")?).f32(float("scale")?.clamp(0.01, 4.0)),
         "dust_color_transition" => w
             .i32(tint("from_color")?)
             .i32(tint("to_color")?)
@@ -193,7 +191,9 @@ pub(super) fn block_of(tag: &Tag) -> Option<u16> {
         Tag::Compound(c) => {
             let id = c.str("Name").or_else(|| c.str("id"))?;
             let info = BlockInfo::by_name(&super::selectors::full_name(id))?;
-            let props = c.compound("Properties").or_else(|| c.compound("properties"));
+            let props = c
+                .compound("Properties")
+                .or_else(|| c.compound("properties"));
             let pairs = props.into_iter().flat_map(Compound::iter);
             Some(info.state_with(pairs.filter_map(|(k, v)| Some((k, v.as_str()?)))))
         }
@@ -245,6 +245,9 @@ mod tests {
         assert!(len("dust").is_err());
         assert!(len("item{item:nope}").is_err());
         assert!(len("nope").is_err());
-        assert_eq!(color(&Tag::from(vec![Tag::from(1), Tag::from(0), Tag::from(0)])), Some(0xFFFF_0000_u32 as i32));
+        assert_eq!(
+            color(&Tag::from(vec![Tag::from(1), Tag::from(0), Tag::from(0)])),
+            Some(0xFFFF_0000_u32 as i32)
+        );
     }
 }

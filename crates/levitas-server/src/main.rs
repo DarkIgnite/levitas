@@ -23,9 +23,9 @@ mod rng;
 mod rules;
 mod snbt;
 mod terrain;
-mod text;
 #[cfg(test)]
 mod tests;
+mod text;
 mod world;
 
 use std::io;

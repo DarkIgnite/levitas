@@ -104,7 +104,8 @@ fn seconds(date: &str) -> Option<i64> {
     let (year, month, day) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
     let time = n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?;
     let zone = date.get(20..25).map_or(Some(0), |z| {
-        let v: i64 = z.get(1..3)?.parse::<i64>().ok()? * 3600 + z.get(3..5)?.parse::<i64>().ok()? * 60;
+        let v: i64 =
+            z.get(1..3)?.parse::<i64>().ok()? * 3600 + z.get(3..5)?.parse::<i64>().ok()? * 60;
         Some(if z.starts_with('-') { -v } else { v })
     })?;
     let y = if month <= 2 { year - 1 } else { year };
@@ -243,7 +244,10 @@ pub fn address_of(name: &str) -> Option<IpAddr> {
 pub fn address_refusal(address: IpAddr) -> Option<String> {
     let l = lists().read().expect("access lists");
     let address = address.to_canonical().to_string();
-    let ban = l.ip_bans.iter().find(|e| e.name == address && !e.is_over())?;
+    let ban = l
+        .ip_bans
+        .iter()
+        .find(|e| e.name == address && !e.is_over())?;
     Some(refused("Your IP address is banned from this server.", ban))
 }
 
@@ -263,7 +267,10 @@ fn refused(line: &str, ban: &Entry) -> String {
 /// Why a player may not join, if they may not.
 pub fn refusal(name: &str, uuid: u128) -> Option<String> {
     let l = lists().read().expect("access lists");
-    let ban = l.bans.iter().find(|e| matches(e, name, uuid) && !e.is_over());
+    let ban = l
+        .bans
+        .iter()
+        .find(|e| matches(e, name, uuid) && !e.is_over());
     if let Some(ban) = ban {
         return Some(refused("You are banned from this server.", ban));
     }
@@ -380,8 +387,14 @@ mod tests {
     #[test]
     fn ops_bans_and_the_whitelist_decide_who_joins() {
         assert!(add(List::Ops, Entry::new("Alice", 1)));
-        assert!(!add(List::Ops, Entry::new("alice", 0)), "already an operator");
-        assert!(add(List::Bans, Entry::ban("Mallory", 3, "griefing", "Alice")));
+        assert!(
+            !add(List::Ops, Entry::new("alice", 0)),
+            "already an operator"
+        );
+        assert!(add(
+            List::Bans,
+            Entry::ban("Mallory", 3, "griefing", "Alice")
+        ));
         assert!(refusal("Mallory", 3).unwrap().contains("griefing"));
         set_whitelist(true);
         assert!(refusal("Bob", 2).is_some());

@@ -111,6 +111,7 @@ pub(super) struct Found {
     pub yaw: f32,
     pub pitch: f32,
     pub player: bool,
+    pub kind: String,
     /// What it is called in English, and how chat shows it.
     pub name: String,
     pub text: Text,
@@ -126,7 +127,23 @@ impl Found {
         }
     }
 
-    fn of(w: &World, s: &Seen) -> Found {
+    /// Something that is there only for a moment, like a lightning bolt.
+    pub fn thing(dimension: Dimension, kind: &str, pos: [f64; 3]) -> Found {
+        Found {
+            id: 0,
+            uuid: 0,
+            dimension,
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+            player: false,
+            kind: kind.to_owned(),
+            name: super::entity_data::title(kind),
+            text: super::entity_data::kind_text(kind),
+        }
+    }
+
+    pub(super) fn of(w: &World, s: &Seen) -> Found {
         Found {
             id: s.id,
             uuid: s.uuid,
@@ -135,6 +152,7 @@ impl Found {
             yaw: s.yaw,
             pitch: s.pitch,
             player: s.player.is_some(),
+            kind: s.kind.to_owned(),
             name: s.called(),
             text: w.dressed(&holder_of(s), s.text()),
         }
@@ -331,8 +349,7 @@ impl Selector {
             "gamemode" => {
                 let w = wanted(c)?;
                 once(self.modes.iter().all(|o| o.not) && (w.not || !again))?;
-                if !["survival", "creative", "adventure", "spectator"].contains(&w.value.as_str())
-                {
+                if !["survival", "creative", "adventure", "spectator"].contains(&w.value.as_str()) {
                     return Err(option_error(
                         start,
                         "mode.invalid",
@@ -790,6 +807,7 @@ impl World {
                     yaw: 0.0,
                     pitch: 0.0,
                     player: true,
+                    kind: "minecraft:player".to_owned(),
                     text: self.dressed(&p.name, p.name.as_str().into()),
                     name: p.name,
                 });

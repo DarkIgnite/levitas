@@ -72,18 +72,15 @@ async fn team_of(a: &Args<'_>, name: &str) -> Parsed<String> {
     if on_board(a, move |b| b.teams.contains_key(&of)).await {
         return Ok(id);
     }
-    Err(fail(
-        "team.notFound",
-        "Unknown team '%s'",
-        vec![id.into()],
-    ))
+    Err(fail("team.notFound", "Unknown team '%s'", vec![id.into()]))
 }
 
 /// How chat shows an objective: its name in brackets, its ID under the mouse.
 async fn objective_text(a: &Args<'_>, id: &str) -> Text {
     let of = id.to_owned();
     let name = on_board(a, move |b| b.objectives.get(&of).map(|o| o.name.clone())).await;
-    name.unwrap_or_else(|| id.into()).in_brackets(Some(id.into()))
+    name.unwrap_or_else(|| id.into())
+        .in_brackets(Some(id.into()))
 }
 
 async fn team_text(a: &Args<'_>, id: &str) -> Text {
@@ -107,13 +104,17 @@ async fn bar_text(a: &Args<'_>, id: &str) -> Text {
     let of = id.to_owned();
     let shown = on_board(a, move |b| {
         let bar = b.bars.all.get(&of)?;
-        Some((bar.name.clone(), super::bossbars::COLORS[usize::from(bar.color)]))
+        Some((
+            bar.name.clone(),
+            super::bossbars::COLORS[usize::from(bar.color)],
+        ))
     })
     .await;
     let Some((name, color)) = shown else {
         return id.into();
     };
-    name.in_brackets(Some(id.into())).with("color", chat_color(color))
+    name.in_brackets(Some(id.into()))
+        .with("color", chat_color(color))
 }
 
 /// The chat colour nearest to a bar's.
@@ -140,8 +141,13 @@ async fn format_of(a: &Args<'_>) -> Parsed<Option<Format>> {
         "<style>" => match snbt::parse(a.text("style"))? {
             Tag::Compound(style) => {
                 // Checked and in the form clients read, as any text's style.
-                let text = Text::from_tag(&Tag::Compound(style.with("text", "")))
-                    .map_err(|e| Fail::new("argument.style.invalid", "Invalid style: %s", vec![e.into()]))?;
+                let text = Text::from_tag(&Tag::Compound(style.with("text", ""))).map_err(|e| {
+                    Fail::new(
+                        "argument.style.invalid",
+                        "Invalid style: %s",
+                        vec![e.into()],
+                    )
+                })?;
                 let mut style = text.into_compound();
                 style.remove("text");
                 Some(Format::Styled(style))
@@ -170,10 +176,8 @@ async fn objectives(a: Args<'_>) -> Parsed<i32> {
                 format: None,
             };
             let of = id.clone();
-            let (made, count) = on_board(&a, move |b| {
-                (b.add_objective(&of, new), b.objectives.len())
-            })
-            .await;
+            let (made, count) =
+                on_board(&a, move |b| (b.add_objective(&of, new), b.objectives.len())).await;
             if !made {
                 return Err(fail(
                     "commands.scoreboard.objectives.add.duplicate",
@@ -377,7 +381,8 @@ async fn players(a: Args<'_>) -> Parsed<i32> {
             let whom = whom(&who);
             match (what, single) {
                 ("set", true) => {
-                    a.say(&key, "Set %s for %s to %s", vec![shown, whom, n.into()]).await;
+                    a.say(&key, "Set %s for %s to %s", vec![shown, whom, n.into()])
+                        .await;
                 }
                 ("set", false) => {
                     let with = vec![shown, whom, n.into()];
@@ -393,11 +398,13 @@ async fn players(a: Args<'_>) -> Parsed<i32> {
                 }
                 (_, true) => {
                     let with = vec![n.into(), shown, whom, sum.into()];
-                    a.say(&key, "Removed %s from %s for %s (now %s)", with).await;
+                    a.say(&key, "Removed %s from %s for %s (now %s)", with)
+                        .await;
                 }
                 (_, false) => {
                     let with = vec![n.into(), shown, whom];
-                    a.say(&key, "Removed %s from %s for %s entities", with).await;
+                    a.say(&key, "Removed %s from %s for %s entities", with)
+                        .await;
                 }
             }
             Ok(sum)
@@ -445,7 +452,10 @@ async fn players(a: Args<'_>) -> Parsed<i32> {
                         "commands.scoreboard.players.reset.all.single",
                         "commands.scoreboard.players.reset.all.multiple",
                     ];
-                    let english = ["Reset all scores for %s", "Reset all scores for %s entities"];
+                    let english = [
+                        "Reset all scores for %s",
+                        "Reset all scores for %s entities",
+                    ];
                     a.say_of(keys, english, &names, vec![], 0).await;
                 }
                 Some(id) => {
@@ -593,7 +603,9 @@ async fn operation(a: Args<'_>) -> Parsed<i32> {
                         "-=" => old.wrapping_sub(theirs),
                         "*=" => old.wrapping_mul(theirs),
                         "/=" if theirs != 0 => floor_div(old, theirs),
-                        "%=" if theirs != 0 => old.wrapping_sub(floor_div(old, theirs).wrapping_mul(theirs)),
+                        "%=" if theirs != 0 => {
+                            old.wrapping_sub(floor_div(old, theirs).wrapping_mul(theirs))
+                        }
                         "<" => old.min(theirs),
                         ">" => old.max(theirs),
                         "=" | "><" => theirs,
@@ -662,11 +674,17 @@ async fn display_players(a: Args<'_>) -> Parsed<i32> {
         match set {
             true => (
                 "name.set.success",
-                ["Changed the display name of %s for %s to %s", "Changed the display name for %s entities in %s to %s"],
+                [
+                    "Changed the display name of %s for %s to %s",
+                    "Changed the display name for %s entities in %s to %s",
+                ],
             ),
             false => (
                 "name.clear.success",
-                ["Cleared the display name of %s in %s", "Cleared the display name for %s entities in %s"],
+                [
+                    "Cleared the display name of %s in %s",
+                    "Cleared the display name for %s entities in %s",
+                ],
             ),
         }
     } else {
@@ -681,11 +699,17 @@ async fn display_players(a: Args<'_>) -> Parsed<i32> {
         match set {
             true => (
                 "numberFormat.set.success",
-                ["Changed the number format of %s in %s", "Changed the number format for %s entities in %s"],
+                [
+                    "Changed the number format of %s in %s",
+                    "Changed the number format for %s entities in %s",
+                ],
             ),
             false => (
                 "numberFormat.clear.success",
-                ["Cleared the number format of %s in %s", "Cleared the number format for %s entities in %s"],
+                [
+                    "Cleared the number format of %s in %s",
+                    "Cleared the number format for %s entities in %s",
+                ],
             ),
         }
     };
@@ -714,7 +738,10 @@ async fn trigger(a: Args<'_>) -> Parsed<i32> {
     let how = a.after("<objective>").to_owned();
     let of = id.clone();
     let done = on_board(&a, move |b| {
-        if b.objectives.get(&of).is_none_or(|o| o.criterion != "trigger") {
+        if b.objectives
+            .get(&of)
+            .is_none_or(|o| o.criterion != "trigger")
+        {
             return Err(fail(
                 "commands.trigger.failed.invalid",
                 "You can only trigger objectives that are 'trigger' type",
@@ -779,8 +806,7 @@ async fn team(a: Args<'_>) -> Parsed<i32> {
                 None => id.as_str().into(),
             };
             let of = id.clone();
-            let (made, count) =
-                on_board(&a, move |b| (b.add_team(&of, name), b.teams.len())).await;
+            let (made, count) = on_board(&a, move |b| (b.add_team(&of, name), b.teams.len())).await;
             if !made {
                 return Err(fail(
                     "commands.team.add.duplicate",
@@ -801,8 +827,12 @@ async fn team(a: Args<'_>) -> Parsed<i32> {
                 b.teams.len()
             })
             .await;
-            a.say("commands.team.remove.success", "Removed team %s", vec![shown])
-                .await;
+            a.say(
+                "commands.team.remove.success",
+                "Removed team %s",
+                vec![shown],
+            )
+            .await;
             Ok(count as i32)
         }
         "empty" => {
@@ -846,7 +876,10 @@ async fn team(a: Args<'_>) -> Parsed<i32> {
             let shown = team_text(&a, &id).await;
             let names: Vec<Text> = who.into_iter().map(|h| h.1).collect();
             a.say_of(
-                ["commands.team.join.success.single", "commands.team.join.success.multiple"],
+                [
+                    "commands.team.join.success.single",
+                    "commands.team.join.success.multiple",
+                ],
                 ["Added %s to team %s", "Added %s members to team %s"],
                 &names,
                 vec![shown],
@@ -866,8 +899,14 @@ async fn team(a: Args<'_>) -> Parsed<i32> {
             .await;
             let names: Vec<Text> = who.into_iter().map(|h| h.1).collect();
             a.say_of(
-                ["commands.team.leave.success.single", "commands.team.leave.success.multiple"],
-                ["Removed %s from any team", "Removed %s members from any team"],
+                [
+                    "commands.team.leave.success.single",
+                    "commands.team.leave.success.multiple",
+                ],
+                [
+                    "Removed %s from any team",
+                    "Removed %s members from any team",
+                ],
                 &names,
                 vec![],
                 0,
@@ -915,8 +954,12 @@ async fn list_teams(a: Args<'_>) -> Parsed<i32> {
         names.push(team_text(&a, id).await);
     }
     if ids.is_empty() {
-        a.answer("commands.team.list.teams.empty", "There are no teams", vec![])
-            .await;
+        a.answer(
+            "commands.team.list.teams.empty",
+            "There are no teams",
+            vec![],
+        )
+        .await;
     } else {
         a.answer(
             "commands.team.list.teams.success",
@@ -934,7 +977,11 @@ async fn modify_team(a: Args<'_>) -> Parsed<i32> {
     let of = id.clone();
     let place = |all: &[&str]| all.iter().position(|n| *n == a.last()).unwrap_or(0) as u8;
     let same = |key: &str, english: &str| {
-        Err(fail(&format!("commands.team.option.{key}"), english, vec![]))
+        Err(fail(
+            &format!("commands.team.option.{key}"),
+            english,
+            vec![],
+        ))
     };
     let change = |f: Box<dyn FnOnce(&mut super::teams::Team) + Send>| {
         on_board(&a, move |b| b.change_team(&of, f))
@@ -951,26 +998,43 @@ async fn modify_team(a: Args<'_>) -> Parsed<i32> {
             .await;
             match what {
                 "displayName" if !changed => {
-                    return same("name.unchanged", "Nothing changed. That team already has that name")
+                    return same(
+                        "name.unchanged",
+                        "Nothing changed. That team already has that name",
+                    )
                 }
                 "displayName" => {
                     let shown = team_text(&a, &id).await;
-                    a.say("commands.team.option.name.success", "Updated the name of team %s", vec![shown])
-                        .await;
+                    a.say(
+                        "commands.team.option.name.success",
+                        "Updated the name of team %s",
+                        vec![shown],
+                    )
+                    .await;
                 }
                 "prefix" => {
-                    a.say("commands.team.option.prefix.success", "Team prefix set to %s", vec![text])
-                        .await;
+                    a.say(
+                        "commands.team.option.prefix.success",
+                        "Team prefix set to %s",
+                        vec![text],
+                    )
+                    .await;
                 }
                 _ => {
-                    a.say("commands.team.option.suffix.success", "Team suffix set to %s", vec![text])
-                        .await;
+                    a.say(
+                        "commands.team.option.suffix.success",
+                        "Team suffix set to %s",
+                        vec![text],
+                    )
+                    .await;
                 }
             }
             return Ok(1);
         }
         "color" => {
-            let color = a.get("value").and_then(|v| COLORS.iter().position(|c| *c == v));
+            let color = a
+                .get("value")
+                .and_then(|v| COLORS.iter().position(|c| *c == v));
             let changed = change(Box::new(move |t| t.color = color.map(|c| c as u8))).await;
             if !changed {
                 return same(
@@ -1019,7 +1083,10 @@ async fn modify_team(a: Args<'_>) -> Parsed<i32> {
             let shown = team_text(&a, &id).await;
             let (key, english) = match (fire, on) {
                 (true, true) => ("friendlyfire.enabled", "Enabled friendly fire for team %s"),
-                (true, false) => ("friendlyfire.disabled", "Disabled friendly fire for team %s"),
+                (true, false) => (
+                    "friendlyfire.disabled",
+                    "Disabled friendly fire for team %s",
+                ),
                 (false, true) => (
                     "seeFriendlyInvisibles.enabled",
                     "Team %s can now see invisible teammates",
@@ -1100,9 +1167,8 @@ async fn teammsg(a: Args<'_>) -> Parsed<i32> {
     let message = a.message("message").await?;
     let shown = team_text(&a, &id).await;
     let name = a.src.shown.clone();
-    let n = a
-        .cx
-        .here(move |w| {
+    let n =
+        a.cx.here(move |w| {
             let text = Text::tr(
                 "chat.type.team.text",
                 "%s <%s> %s",
@@ -1136,8 +1202,7 @@ async fn bossbar(a: Args<'_>) -> Parsed<i32> {
         let id = a.id("id");
         let name = text_of(&a, "name").await?;
         let of = id.clone();
-        let (made, count) =
-            on_board(&a, move |b| (b.bars.add(&of, name), b.bars.all.len())).await;
+        let (made, count) = on_board(&a, move |b| (b.bars.add(&of, name), b.bars.all.len())).await;
         if !made {
             return Err(fail(
                 "commands.bossbar.create.failed",
@@ -1237,9 +1302,8 @@ async fn get_bar(a: Args<'_>, id: String, shown: Text) -> Parsed<i32> {
             Ok(i32::from(bar.visible))
         }
         _ => {
-            let names: Vec<Text> = a
-                .cx
-                .here(move |w| {
+            let names: Vec<Text> =
+                a.cx.here(move |w| {
                     let all = w.tab.present().into_iter();
                     all.filter(|p| bar.players.contains(&p.uuid))
                         .map(|p| p.name.into())
@@ -1332,8 +1396,14 @@ async fn set_bar(a: Args<'_>, id: String, shown: Text) -> Parsed<i32> {
             let on = a.flag("visible");
             let changed = change(Box::new(move |b| b.visible = on)).await;
             let (key, english) = match (changed, on) {
-                (true, true) => ("set.visible.success.visible", "Custom boss bar %s is now visible"),
-                (true, false) => ("set.visible.success.hidden", "Custom boss bar %s is now hidden"),
+                (true, true) => (
+                    "set.visible.success.visible",
+                    "Custom boss bar %s is now visible",
+                ),
+                (true, false) => (
+                    "set.visible.success.hidden",
+                    "Custom boss bar %s is now hidden",
+                ),
                 (false, true) => (
                     "set.visibility.unchanged.visible",
                     "Nothing changed. The boss bar is already visible",
@@ -1417,18 +1487,29 @@ async fn tag(a: Args<'_>) -> Parsed<i32> {
         let n = tags.len();
         let (keys, english, with): (_, _, Vec<Text>) = if n == 0 {
             (
-                ["commands.tag.list.single.empty", "commands.tag.list.multiple.empty"],
+                [
+                    "commands.tag.list.single.empty",
+                    "commands.tag.list.multiple.empty",
+                ],
                 ["%s has no tags", "There are no tags on the %s entities"],
                 vec![],
             )
         } else {
             (
-                ["commands.tag.list.single.success", "commands.tag.list.multiple.success"],
-                ["%s has %s tags: %s", "The %s entities have %s total tags: %s"],
+                [
+                    "commands.tag.list.single.success",
+                    "commands.tag.list.multiple.success",
+                ],
+                [
+                    "%s has %s tags: %s",
+                    "The %s entities have %s total tags: %s",
+                ],
                 vec![n.into(), Text::list(tags)],
             )
         };
-        let mut all = vec![whom(&names.iter().map(|n| (String::new(), n.clone())).collect())];
+        let mut all = vec![whom(
+            &names.iter().map(|n| (String::new(), n.clone())).collect(),
+        )];
         all.extend(with);
         let i = usize::from(names.len() != 1);
         a.answer(keys[i], english[i], all).await;
@@ -1470,15 +1551,23 @@ async fn tag(a: Args<'_>) -> Parsed<i32> {
     }
     let (keys, english) = match add {
         true => (
-            ["commands.tag.add.success.single", "commands.tag.add.success.multiple"],
+            [
+                "commands.tag.add.success.single",
+                "commands.tag.add.success.multiple",
+            ],
             ["Added tag '%s' to %s", "Added tag '%s' to %s entities"],
         ),
         false => (
-            ["commands.tag.remove.success.single", "commands.tag.remove.success.multiple"],
-            ["Removed tag '%s' from %s", "Removed tag '%s' from %s entities"],
+            [
+                "commands.tag.remove.success.single",
+                "commands.tag.remove.success.multiple",
+            ],
+            [
+                "Removed tag '%s' from %s",
+                "Removed tag '%s' from %s entities",
+            ],
         ),
     };
     a.say_of(keys, english, &names, vec![name.into()], 1).await;
     Ok(changed)
 }
-

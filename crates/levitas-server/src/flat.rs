@@ -43,4 +43,15 @@ impl crate::terrain::Terrain for FlatGenerator {
     fn is_cheap(&self) -> bool {
         true
     }
+
+    fn biome_near(
+        &self,
+        biomes: &[String],
+        from: [i32; 3],
+        _reach: i32,
+        _step: [i32; 2],
+    ) -> Option<(String, [i32; 3])> {
+        let plains = biomes.iter().find(|b| *b == "minecraft:plains")?;
+        Some((plains.clone(), from))
+    }
 }

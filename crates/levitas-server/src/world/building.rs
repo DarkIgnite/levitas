@@ -171,11 +171,14 @@ impl World {
                     f64::from(pos.y) + f64::from(b[4]),
                     f64::from(pos.z) + f64::from(b[5]),
                 ];
-                self.players.values().filter(|p| p.alive && !p.is_spectator()).any(|p| {
-                    let lo = [p.pos[0] - 0.3, p.pos[1], p.pos[2] - 0.3];
-                    let hi = [p.pos[0] + 0.3, p.pos[1] + 1.8, p.pos[2] + 0.3];
-                    (0..3).all(|i| min[i] < hi[i] && lo[i] < max[i])
-                })
+                self.players
+                    .values()
+                    .filter(|p| p.alive && !p.is_spectator())
+                    .any(|p| {
+                        let lo = [p.pos[0] - 0.3, p.pos[1], p.pos[2] - 0.3];
+                        let hi = [p.pos[0] + 0.3, p.pos[1] + 1.8, p.pos[2] + 0.3];
+                        (0..3).all(|i| min[i] < hi[i] && lo[i] < max[i])
+                    })
             })
         })
     }
@@ -207,7 +210,12 @@ impl World {
                 | "minecraft:repeater"
                 | "minecraft:redstone_wire"
         );
-        if adjusts && self.players.get(&id).is_some_and(|p| p.mode == GAME_MODE_ADVENTURE) {
+        if adjusts
+            && self
+                .players
+                .get(&id)
+                .is_some_and(|p| p.mode == GAME_MODE_ADVENTURE)
+        {
             return false;
         }
         if block_has_tag(state, "minecraft:buttons") {

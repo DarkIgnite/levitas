@@ -175,7 +175,13 @@ impl Board {
             return false;
         }
         self.bars.changed = true;
-        let seen = |b: &Bar| if b.visible { b.players.clone() } else { BTreeSet::new() };
+        let seen = |b: &Bar| {
+            if b.visible {
+                b.players.clone()
+            } else {
+                BTreeSet::new()
+            }
+        };
         let (before, now) = (seen(&old), seen(bar));
         self.news
             .tell(bar.packet(1), before.difference(&now).copied().collect());

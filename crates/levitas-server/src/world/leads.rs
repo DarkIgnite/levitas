@@ -377,6 +377,10 @@ impl World {
         }
     }
 
+    pub(super) fn leash_holder(&self, id: i32) -> Option<i32> {
+        self.leash_of(id)?.holder()
+    }
+
     /// Where the mob or boat `id` is.
     fn led_pos(&self, id: i32) -> Option<[f64; 3]> {
         match self.mobs.get(&id) {
