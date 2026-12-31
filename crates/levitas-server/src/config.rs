@@ -52,7 +52,8 @@ impl Default for Config {
             server_ip: "127.0.0.1".to_owned(),
             server_port: 25565,
             motd: "A Levitas Server".to_owned(),
-            max_players: 20,
+            // Tests throw whole servers away with players still on them, which all count.
+            max_players: if cfg!(test) { 10_000 } else { 20 },
             view_distance: 8,
             // Test clients read packets uncompressed.
             compression_threshold: if cfg!(test) { -1 } else { 256 },

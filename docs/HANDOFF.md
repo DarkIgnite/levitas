@@ -436,6 +436,9 @@ dialogs, the locator bar, scoreboards and spectators were never seen by one.
     wrapped by `item_text::kept`.
   - Air is an item to commands (`/item replace ... with air`) and an empty stack to all else.
   - Worn items are looked at every 4 ticks (`tick_attributes`).
+  - Only one that `bypassesPlayerLimit` in `ops.json` gets onto a full server, operators
+    do not. Tests that split the suite over processes hide what tests share (the count of
+    players did): run the end-to-end ones in one process before pushing.
 
 ## 9. Testing pattern
 
