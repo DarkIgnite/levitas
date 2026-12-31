@@ -243,6 +243,7 @@ impl World {
             name: "minecraft:firework_rocket",
             pos: at,
             kind: "minecraft:fireworks",
+            owner: None,
         };
         let dist = |p: [f64; 3]| {
             let d = [p[0] - at[0], p[1] + 0.9 - at[1], p[2] - at[2]];

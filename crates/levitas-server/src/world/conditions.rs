@@ -590,6 +590,12 @@ impl World {
         p.iter().all(|(key, value)| {
             let key = key.strip_prefix("minecraft:").unwrap_or(key);
             let c = value.as_compound();
+            // Older packs, and loot tables as `loot.rs` tidies them, have the kind in it.
+            let of = c
+                .filter(|_| key == "type_specific")
+                .and_then(|c| c.str("type"));
+            let of = of.map(|t| format!("type_specific/{}", t.trim_start_matches("minecraft:")));
+            let key = of.as_deref().unwrap_or(key);
             match key {
                 "entity_type" | "type" => self.kind_passes(value, s.kind),
                 "components" | "predicates" => predicates::components(

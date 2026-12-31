@@ -421,7 +421,11 @@ impl World {
         };
         let brick = ItemInfo::id_of("minecraft:brick").unwrap_or(0);
         let mut stack = Stack::new(ItemInfo::id_of("minecraft:decorated_pot")?, 1);
-        stack.sherds = pot.sherds.iter().any(|&s| s != brick).then_some(pot.sherds);
+        stack.sherds = pot
+            .sherds
+            .iter()
+            .any(|&s| s != brick)
+            .then_some(pot.sherds.map(|id| id as u16));
         Some(stack)
     }
 

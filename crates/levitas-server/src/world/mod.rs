@@ -104,6 +104,8 @@ mod kin;
 mod leads;
 mod lectern;
 mod llamas;
+#[cfg(test)]
+mod loot_tests;
 mod mace;
 #[cfg(test)]
 mod machine_tests;
@@ -215,6 +217,8 @@ pub use storage::uuid_string;
 pub use storage::WorldKind;
 use storage::{LevelData, AUTOSAVE_TICKS, UNLOAD_TICKS};
 use survival::MAX_HEALTH;
+/// Whether an item is a map that leads somewhere, once drawn.
+pub use villagers::is_explorer_map;
 
 /// Chunk radius sent around each player.
 /// How many chunks around them players see, from `view-distance`.
@@ -935,6 +939,12 @@ struct World {
     acting: Option<mobs::Acting>,
     /// The projectile that hits right now, while its damage is dealt (`deeds.rs`).
     missile: Option<deeds::Missile>,
+    /// The blow that kills the mob dying right now: its damage type, and the entity
+    /// behind it.
+    blow: Option<(String, Option<i32>)>,
+    /// Whether a charged creeper blows up right now and no mob has lost its head to it
+    /// yet: only the first does.
+    head_due: bool,
     /// Whether the blow being struck right now is a mace's smash (`mace.rs`).
     smashing: bool,
     /// What the acting mob gets back for its blows, once its turn is over.
@@ -1117,6 +1127,8 @@ impl World {
             fox_defences: Vec::new(),
             acting: None,
             missile: None,
+            blow: None,
+            head_due: false,
             smashing: false,
             retaliations: Vec::new(),
             arrows: HashMap::new(),
@@ -2118,8 +2130,8 @@ impl World {
                     enchants: held_enchants,
                     entity: Default::default(),
                 });
-                for (item, count) in drops {
-                    self.drop_at_block(pos, Stack::new(item, count));
+                for stack in drops {
+                    self.drop_at_block(pos, stack);
                 }
                 if held_enchants.level_of("minecraft:silk_touch") == 0 {
                     self.mined_xp(pos, state);

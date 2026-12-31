@@ -436,6 +436,13 @@ impl World {
             .map(|(&id, _)| id)
             .collect();
         struck.extend(mobs.iter().map(|&id| Subject::mob(id, &self.mobs[&id])));
+        // Items on the ground burn up, but not what the mobs struck leave.
+        let burnt: Vec<i32> = self
+            .items
+            .iter()
+            .filter(|(_, item)| inside(item.pos()))
+            .map(|(&id, _)| id)
+            .collect();
         for id in mobs {
             let kind = self.mobs[&id].kind;
             match kind {
@@ -496,13 +503,6 @@ impl World {
                 "minecraft:lightning_bolt",
             );
         }
-        // Items on the ground burn up.
-        let burnt: Vec<i32> = self
-            .items
-            .iter()
-            .filter(|(_, item)| inside(item.pos()))
-            .map(|(&id, _)| id)
-            .collect();
         for id in burnt {
             self.items.remove(&id);
             self.broadcast(super::items::remove_entity(id), None);

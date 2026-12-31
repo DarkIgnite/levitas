@@ -163,7 +163,7 @@ impl World {
                             if let (BlockEntity::Pot(pot), Some(sides)) =
                                 (&mut entity, stack.sherds)
                             {
-                                pot.sherds = sides;
+                                pot.sherds = sides.map(i32::from);
                             }
                             if let BlockEntity::Banner(banner) = &mut entity {
                                 banner.patterns = stack.patterns;
@@ -424,8 +424,8 @@ impl World {
             enchants: Default::default(),
             entity: Default::default(),
         });
-        for (item, count) in drops {
-            self.drop_at_block(pos, Stack::new(item, count));
+        for stack in drops {
+            self.drop_at_block(pos, stack);
         }
     }
 

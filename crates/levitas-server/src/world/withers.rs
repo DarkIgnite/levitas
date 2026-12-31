@@ -927,8 +927,8 @@ pub(super) fn wither_breaks(w: &mut World, pos: BlockPos, fluids: bool) -> bool 
             enchants: Default::default(),
             entity: Default::default(),
         });
-        for (item, count) in drops {
-            w.drop_at_block(pos, Stack::new(item, count));
+        for stack in drops {
+            w.drop_at_block(pos, stack);
         }
     }
     w.level_event(LEVEL_EVENT_BLOCK_DESTROYED, pos, i32::from(state));

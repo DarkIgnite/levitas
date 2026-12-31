@@ -247,14 +247,25 @@ impl World {
             return;
         }
         let open_water = self.open_water(b.pos);
+        let hook = super::conditions::Subject {
+            open_water,
+            ..super::conditions::Subject::named("minecraft:fishing_bobber", b.pos)
+        };
+        let asked = super::conditions::Asked {
+            this: Some(&hook),
+            origin: Some(b.pos),
+            ..Default::default()
+        };
+        let mut rng = Rng::new(self.rng.next_u64());
         let mut ctx = crate::loot::LootContext {
             state: 0,
             tool: self.players[&id].inventory.slots[slot].item,
-            rng: &mut self.rng,
+            rng: &mut rng,
             enchants: self.players[&id].inventory.slots[slot].enchants,
             entity: crate::loot::EntityProps {
                 in_open_water: open_water,
                 luck: b.luck as i32,
+                judge: Some(&|c| self.passes(c, &asked)),
                 ..Default::default()
             },
         };

@@ -817,7 +817,17 @@ impl World {
             Some((pos, mut entity)) if pos.chunk() == (x, z) => {
                 let rolled = nbt.str("LootTable").is_some_and(|table| {
                     let seed = nbt.int("LootTableSeed").unwrap_or(0);
-                    self.loot.fill(table, seed, entity.items_mut())
+                    let asked = super::conditions::Asked {
+                        origin: Some([
+                            f64::from(pos.x) + 0.5,
+                            f64::from(pos.y) + 0.5,
+                            f64::from(pos.z) + 0.5,
+                        ]),
+                        ..Default::default()
+                    };
+                    let judge = |c: &levitas_nbt::Tag| self.passes(c, &asked);
+                    self.loot
+                        .fill_with(table, seed, entity.items_mut(), Some(&judge))
                 });
                 if matches!(&entity, BlockEntity::Crafter(c) if c.open_left > 0) {
                     self.open_crafters.push(pos);

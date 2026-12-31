@@ -151,6 +151,40 @@ fn main() {
         "Gameplay loot tables as JSON (fishing, ...): `minecraft:<path under gameplay/>` to loot tables.",
         &mut out,
     );
+    // The smaller kinds of loot tables, in one list.
+    let kinds = [
+        "barrels",
+        "brush",
+        "carve",
+        "charged_creeper",
+        "dispensers",
+        "equipment",
+        "harvest",
+        "shearing",
+        "spawners",
+        "till",
+    ];
+    for kind in kinds {
+        embed_json_dir(
+            &data,
+            &out_dir,
+            &format!("loot_table/{kind}"),
+            &format!("{}_LOOT_JSON", kind.to_uppercase()),
+            &format!("Loot tables of `{kind}/` as JSON."),
+            &mut out,
+        );
+    }
+    let list: Vec<String> = kinds
+        .iter()
+        .map(|k| format!("({k:?}, {}_LOOT_JSON)", k.to_uppercase()))
+        .collect();
+    writeln!(
+        out,
+        "/// Folders of loot tables without a constant of their own to look in.\n\
+         pub static OTHER_LOOT_JSON: &[(&str, &str)] = &[{}];\n",
+        list.join(", ")
+    )
+    .unwrap();
     embed_json_dir(
         &data,
         &out_dir,

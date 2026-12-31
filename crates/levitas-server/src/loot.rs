@@ -3,7 +3,10 @@
 //! state, the tool item and its enchantments (silk touch, fortune, looting) and a few
 //! mob properties. Chest tables fill the containers structures generate with.
 
+mod modifiers;
+
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use levitas_registry::{
     BlockInfo, ItemInfo, TagRegistry, BLOCK_LOOT_JSON, CHEST_LOOT_JSON, ENTITY_LOOT_JSON,
@@ -25,6 +28,8 @@ pub struct LootTables {
     gameplay: HashMap<String, Value>,
     archaeology: HashMap<String, Value>,
     pots: HashMap<String, Value>,
+    /// Those of the smaller folders (`dispensers/`, `equipment/`, ...), by full name.
+    others: HashMap<String, Value>,
     item_ids: HashMap<&'static str, i32>,
 }
 
@@ -37,12 +42,12 @@ pub struct LootContext<'a> {
     /// Enchantments of the tool, or of the weapon that killed the mob.
     pub enchants: Enchantments,
     /// The mob whose loot is rolled, for `entity_properties` conditions.
-    pub entity: EntityProps,
+    pub entity: EntityProps<'a>,
 }
 
 /// What loot conditions may ask about the mob that died.
-#[derive(Debug, Clone, Default)]
-pub struct EntityProps {
+#[derive(Clone, Default)]
+pub struct EntityProps<'a> {
     pub on_fire: bool,
     /// A sheep's wool colour (`white`, `black`, ...) and whether it was sheared.
     pub sheep_color: Option<&'static str>,
@@ -54,7 +59,14 @@ pub struct EntityProps {
     pub in_open_water: bool,
     /// Luck (Luck of the Sea): each point shifts entries by their `quality`.
     pub luck: i32,
+    /// Answers the conditions this module cannot, from the world: the rest of what a
+    /// table may ask about entities, damage and places (`world/conditions.rs`). Without
+    /// it they fail.
+    pub judge: Option<Judge<'a>>,
 }
+
+/// Tells whether a condition is met.
+pub type Judge<'a> = &'a dyn Fn(&levitas_nbt::Tag) -> bool;
 
 impl LootTables {
     pub fn load() -> Self {
@@ -85,7 +97,20 @@ impl LootTables {
                 .map(|(name, table)| (name, normalize(table, &predicates)))
                 .collect()
         };
+        let mut others = HashMap::new();
+        for (folder, json) in levitas_registry::OTHER_LOOT_JSON {
+            let tables: serde_json::Map<String, Value> =
+                serde_json::from_str(json).expect("loot tables are valid JSON");
+            for (name, table) in tables {
+                let path = name.strip_prefix("minecraft:").unwrap_or(&name);
+                others.insert(
+                    format!("minecraft:{folder}/{path}"),
+                    normalize(table, &predicates),
+                );
+            }
+        }
         Self {
+            others,
             blocks: tidy(blocks),
             entities: tidy(entities),
             chests: tidy(chests),
@@ -96,8 +121,8 @@ impl LootTables {
         }
     }
 
-    /// Items dropped by breaking a block, as `(item ID, count)` pairs.
-    pub fn block_drops(&self, ctx: &mut LootContext) -> Vec<(i32, i32)> {
+    /// Items dropped by breaking a block.
+    pub fn block_drops(&self, ctx: &mut LootContext) -> Vec<Stack> {
         if !crate::rules::bool("block_drops") {
             return Vec::new();
         }
@@ -112,7 +137,7 @@ impl LootTables {
         };
         let mut drops = Vec::new();
         self.roll(table, ctx, &mut drops);
-        pairs(drops)
+        drops
     }
 
     /// What a fishing rod reels in, from `gameplay/fishing`, as whole stacks (treasure
@@ -145,7 +170,7 @@ impl LootTables {
     }
 
     /// Items dropped by a mob of `entity` type (e.g. `minecraft:cow`) when it dies.
-    pub fn entity_drops(&self, entity: &str, ctx: &mut LootContext) -> Vec<(i32, i32)> {
+    pub fn entity_drops(&self, entity: &str, ctx: &mut LootContext) -> Vec<Stack> {
         if !crate::rules::bool("mob_drops") {
             return Vec::new();
         }
@@ -153,13 +178,24 @@ impl LootTables {
         if let Some(table) = self.entities.get(entity) {
             self.roll(table, ctx, &mut drops);
         }
-        pairs(drops)
+        drops
     }
 
     /// Fills a container from chest table `name` (`minecraft:chests/...`), rolled with
     /// `seed` (0 for any). As in vanilla, the items land in random empty slots, with
     /// some stacks split up to fill more of them. Returns whether the table exists.
     pub fn fill(&self, name: &str, seed: i64, slots: &mut [Stack]) -> bool {
+        self.fill_with(name, seed, slots, None)
+    }
+
+    /// [`LootTables::fill`], with `judge` to answer what the table asks about the place.
+    pub fn fill_with(
+        &self,
+        name: &str,
+        seed: i64,
+        slots: &mut [Stack],
+        judge: Option<Judge>,
+    ) -> bool {
         let Some(table) = self.table(name) else {
             return false;
         };
@@ -176,7 +212,10 @@ impl LootTables {
                 tool: 0,
                 rng: &mut rng,
                 enchants: Enchantments::NONE,
-                entity: EntityProps::default(),
+                entity: EntityProps {
+                    judge,
+                    ..EntityProps::default()
+                },
             },
             &mut stacks,
         );
@@ -202,8 +241,10 @@ impl LootTables {
         if let Some(pot) = path.strip_prefix("pots/") {
             return self.pots.get(&format!("minecraft:{pot}"));
         }
-        let block = path.strip_prefix("blocks/")?;
-        self.blocks.get(&format!("minecraft:{block}"))
+        if let Some(block) = path.strip_prefix("blocks/") {
+            return self.blocks.get(&format!("minecraft:{block}"));
+        }
+        self.others.get(&format!("minecraft:{path}"))
     }
 
     fn roll(&self, table: &Value, ctx: &mut LootContext, drops: &mut Vec<Stack>) {
@@ -231,34 +272,40 @@ impl LootTables {
                     }
                 });
                 let Some((entry, _)) = chosen else { continue };
-                if entry["type"] == "minecraft:loot_table" {
-                    if let Some(nested) = entry["value"].as_str().and_then(|n| self.table(n)) {
-                        self.roll(nested, ctx, drops);
+                let mut made = Vec::new();
+                match entry["type"].as_str().unwrap_or_default() {
+                    "minecraft:loot_table" => match &entry["value"] {
+                        Value::String(name) => {
+                            if let Some(nested) = self.table(name) {
+                                self.roll(nested, ctx, &mut made);
+                            }
+                        }
+                        inline => self.roll(inline, ctx, &mut made),
+                    },
+                    "minecraft:item" => {
+                        let id = entry["name"].as_str().and_then(|n| self.item_ids.get(n));
+                        made.extend(id.map(|&id| Stack::new(id, 1)));
                     }
-                    continue;
-                }
-                if entry["type"] != "minecraft:item" {
-                    continue; // empty, or a kind of entry not supported yet
-                }
-                let Some(&item) = entry["name"].as_str().and_then(|n| self.item_ids.get(n)) else {
-                    continue;
-                };
-                let mut stack = Stack {
-                    item,
-                    count: 1,
-                    ..Stack::EMPTY
-                };
-                for function in array(&entry["functions"])
-                    .iter()
-                    .chain(array(&pool["functions"]))
-                    .chain(array(&table["functions"]))
-                {
-                    if conditions(function, ctx) {
-                        self.apply_to(function, &mut stack, ctx);
+                    // Every item of the tag (with `expand` they are entries of their own).
+                    "minecraft:tag" => {
+                        let all = tag_items(entry);
+                        made.extend(all.iter().map(|&id| Stack::new(id, 1)));
                     }
+                    _ => {} // empty, or `dynamic`: what blocks hold falls out elsewhere
                 }
-                if stack.count > 0 {
-                    drops.push(stack);
+                for mut stack in made {
+                    for function in array(&entry["functions"])
+                        .iter()
+                        .chain(array(&pool["functions"]))
+                        .chain(array(&table["functions"]))
+                    {
+                        if conditions(function, ctx) {
+                            self.apply_to(function, &mut stack, ctx);
+                        }
+                    }
+                    if stack.count > 0 {
+                        drops.push(stack);
+                    }
                 }
             }
         }
@@ -268,12 +315,17 @@ impl LootTables {
 impl LootTables {
     /// Runs a loot function on a dropped stack.
     fn apply_to(&self, function: &Value, stack: &mut Stack, ctx: &mut LootContext) {
-        match function["function"].as_str().unwrap_or_default() {
+        let name = modifiers::kind(function);
+        match name.as_str() {
             "minecraft:set_damage" => {
-                if let Some(info) = stack.info().filter(|i| i.max_damage > 0) {
+                let max = f64::from(stack.max_damage());
+                if max > 0.0 {
                     // The share of durability left.
-                    let left = number(&function["damage"], ctx.rng).clamp(0.0, 1.0);
-                    stack.damage = ((1.0 - left) * f64::from(info.max_damage)).round() as i32;
+                    let mut left = number(&function["damage"], ctx.rng);
+                    if function["add"].as_bool() == Some(true) {
+                        left += 1.0 - f64::from(stack.damage) / max;
+                    }
+                    stack.damage = ((1.0 - left.clamp(0.0, 1.0)) * max).round() as i32;
                 }
             }
             "minecraft:set_potion" => {
@@ -312,10 +364,16 @@ impl LootTables {
             }
             "minecraft:set_enchantments" => {
                 if let Some(map) = function["enchantments"].as_object() {
+                    let add = function["add"].as_bool() == Some(true);
                     for (name, level) in map {
-                        if let Some(id) = enchanting::enchantment_id(name) {
-                            let level = int_number(level, ctx.rng).max(1) as u32;
-                            self.enchant(stack, id, level);
+                        let name = crate::components::full_id(name);
+                        if let Some(id) = enchanting::enchantment_id(&name) {
+                            let mut level = int_number(level, ctx.rng);
+                            if add {
+                                level += stack.enchants.level_of(&name) as i32;
+                            }
+                            // Below 1 it is taken off.
+                            self.enchant(stack, id, level.clamp(0, 255) as u32);
                         }
                     }
                 }
@@ -333,7 +391,9 @@ impl LootTables {
                     self.enchant(stack, id, l);
                 }
             }
-            _ => stack.count = apply(function, stack.count, ctx),
+            // With an explosion each item may be lost; only tables rolled for one know.
+            _ if self.set_components(&name, function, stack, ctx) => {}
+            _ => stack.count = apply(&name, function, stack.count, ctx),
         }
     }
 
@@ -349,6 +409,7 @@ impl LootTables {
 }
 
 /// Dropped stacks as `(item ID, count)` pairs.
+#[cfg(test)]
 fn pairs(stacks: Vec<Stack>) -> Vec<(i32, i32)> {
     stacks.into_iter().map(|s| (s.item, s.count)).collect()
 }
@@ -403,7 +464,22 @@ fn shuffle<T>(list: &mut [T], rng: &mut Rng) {
 fn normalize(value: Value, predicates: &serde_json::Map<String, Value>) -> Value {
     match value {
         Value::Array(list) => {
-            Value::Array(list.into_iter().map(|v| normalize(v, predicates)).collect())
+            let mut out = Vec::with_capacity(list.len());
+            for v in list {
+                let v = normalize(v, predicates);
+                if v["type"] == "minecraft:tag" && v["expand"] == true {
+                    // An entry for every item of the tag, each with the entry's weight.
+                    for id in tag_items(&v) {
+                        let mut one = v.clone();
+                        one["type"] = "minecraft:item".into();
+                        one["name"] = ItemInfo::get(id).map_or("", |i| i.name).into();
+                        out.push(one);
+                    }
+                } else {
+                    out.push(v);
+                }
+            }
+            Value::Array(out)
         }
         Value::Object(map) => {
             let mut out = serde_json::Map::new();
@@ -527,6 +603,16 @@ fn entity_predicate(p: Value) -> Value {
     Value::Object(out)
 }
 
+/// The items a `minecraft:tag` entry names, `items` since 26.x and `name` before.
+fn tag_items(entry: &Value) -> Vec<i32> {
+    let name = entry["items"].as_str().or(entry["name"].as_str());
+    let tag = name.unwrap_or_default().trim_start_matches('#');
+    crate::components::members(
+        "minecraft:item",
+        &levitas_nbt::Tag::String(format!("#{}", crate::components::full_id(tag))),
+    )
+}
+
 fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
@@ -572,7 +658,8 @@ fn conditions(holder: &Value, ctx: &mut LootContext) -> bool {
 }
 
 fn condition(c: &Value, ctx: &mut LootContext) -> bool {
-    match c["condition"].as_str().unwrap_or_default() {
+    let kind = c["condition"].as_str().or(c["type"].as_str());
+    match crate::components::full_id(kind.unwrap_or_default()).as_str() {
         "minecraft:survives_explosion" => true,
         "minecraft:killed_by_player" => ctx.entity.killed_by_player,
         "minecraft:match_tool" => match_tool(&c["predicate"], ctx.tool, &ctx.enchants),
@@ -596,13 +683,16 @@ fn condition(c: &Value, ctx: &mut LootContext) -> bool {
             ctx.rng.f64() < chance
         }
         "minecraft:block_state_property" => block_state_matches(&c["properties"], ctx.state),
-        "minecraft:entity_properties" if c["entity"] == "this" => {
+        "minecraft:entity_properties" if c["entity"] == "this" && ctx.entity.judge.is_none() => {
             entity_matches(&c["predicate"], &ctx.entity)
         }
         "minecraft:inverted" => !condition(&c["term"], ctx),
         "minecraft:any_of" => array(&c["terms"]).iter().any(|t| condition(t, ctx)),
         "minecraft:all_of" => array(&c["terms"]).iter().all(|t| condition(t, ctx)),
-        _ => false,
+        _ => ctx
+            .entity
+            .judge
+            .is_some_and(|judge| judge(&crate::item_text::from_json(c))),
     }
 }
 
@@ -736,10 +826,10 @@ fn block_state_matches(properties: &Value, state: u16) -> bool {
     })
 }
 
-fn apply(function: &Value, count: i32, ctx: &mut LootContext) -> i32 {
+fn apply(name: &str, function: &Value, count: i32, ctx: &mut LootContext) -> i32 {
     let level = enchant_level(function, ctx);
     let rng = &mut *ctx.rng;
-    match function["function"].as_str().unwrap_or_default() {
+    match name {
         "minecraft:set_count" => {
             let n = int_number(&function["count"], rng);
             if function["add"].as_bool() == Some(true) {
@@ -773,10 +863,17 @@ fn apply(function: &Value, count: i32, ctx: &mut LootContext) -> i32 {
         // Looting: each level adds up to the given count.
         "minecraft:enchanted_count_increase" if level > 0 => {
             let per = number(&function["count"], rng);
-            count + (per * f64::from(level)).round() as i32
+            let more = count + (per * f64::from(level)).round() as i32;
+            match function["limit"].as_i64() {
+                Some(limit) if limit > 0 => more.min(limit as i32),
+                _ => more,
+            }
         }
         "minecraft:limit_count" => {
             let limit = &function["limit"];
+            if let Some(n) = limit.as_i64() {
+                return n as i32;
+            }
             let min = limit.get("min").map_or(i32::MIN, |v| number(v, rng) as i32);
             let max = limit.get("max").map_or(i32::MAX, |v| number(v, rng) as i32);
             count.clamp(min, max)
@@ -834,13 +931,13 @@ mod tests {
         let tables = LootTables::load();
         let tool = ItemInfo::id_of(tool).unwrap_or(0);
         let mut rng = Rng::new(1);
-        tables.block_drops(&mut LootContext {
+        pairs(tables.block_drops(&mut LootContext {
             state,
             tool,
             rng: &mut rng,
             enchants,
             entity: Default::default(),
-        })
+        }))
     }
 
     fn item(name: &str) -> i32 {
@@ -895,7 +992,7 @@ mod tests {
                     entity: Default::default(),
                 })
             })
-            .map(|(_, n)| n)
+            .map(|s| s.count)
             .sum();
         // Fortune III averages 2.2 diamonds an ore.
         assert!((350..550).contains(&total), "{total}");
@@ -947,7 +1044,7 @@ mod tests {
     fn mob_drops(entity: &str, props: EntityProps, seed: u64) -> Vec<(i32, i32)> {
         let tables = LootTables::load();
         let mut rng = Rng::new(seed);
-        tables.entity_drops(
+        pairs(tables.entity_drops(
             entity,
             &mut LootContext {
                 state: block::AIR,
@@ -956,7 +1053,7 @@ mod tests {
                 enchants: Default::default(),
                 entity: props,
             },
-        )
+        ))
     }
 
     #[test]
@@ -1019,8 +1116,8 @@ mod tests {
                         },
                     )
                 })
-                .filter(|&(i, _)| i == item)
-                .map(|(_, n)| n)
+                .filter(|s| s.item == item)
+                .map(|s| s.count)
                 .sum()
         };
         // Only the smallest slimes drop slimeballs, up to two each.

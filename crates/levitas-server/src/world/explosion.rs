@@ -90,8 +90,8 @@ impl World {
                     enchants: Default::default(),
                     entity: Default::default(),
                 });
-                for (item, count) in drops {
-                    self.drop_at_block(pos, Stack::new(item, count));
+                for stack in drops {
+                    self.drop_at_block(pos, stack);
                 }
             }
             self.set_block(pos, block::AIR);

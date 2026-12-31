@@ -362,6 +362,7 @@ fn fires(trigger: &str, w: &mut World, id: i32, c: &Compound) {
                 name: "minecraft:wind_charge",
                 pos: [4.5, 69.0, 4.5],
                 kind: "minecraft:wind_charge",
+                owner: None,
             };
             w.blown_up(id, [4.5, 70.0, 4.5], Some(missile), true);
             for dy in [8.0, -0.5] {
@@ -495,6 +496,7 @@ fn fires(trigger: &str, w: &mut World, id: i32, c: &Compound) {
                 name,
                 pos: at,
                 kind,
+                owner: None,
             };
             w.with_missile(shot, |w| {
                 let harm = w.harm("minecraft:player_attack", Some(id), 2.0, 2.0);
@@ -540,6 +542,7 @@ fn fires(trigger: &str, w: &mut World, id: i32, c: &Compound) {
                         name,
                         pos: at,
                         kind,
+                        owner: None,
                     };
                     w.with_missile(shot, kill);
                 }
@@ -612,6 +615,7 @@ fn fires(trigger: &str, w: &mut World, id: i32, c: &Compound) {
                 name: "minecraft:arrow",
                 pos: [40.5, 70.0, 4.5],
                 kind: "minecraft:arrow",
+                owner: None,
             };
             w.with_missile(shot, |w| w.target_hit(id, 15));
         }

@@ -1644,9 +1644,9 @@ impl Mob {
             .u8(0xFF)
     }
 
-    fn loot_props(&self) -> EntityProps {
+    fn loot_props(&self) -> EntityProps<'static> {
         EntityProps {
-            on_fire: false,
+            on_fire: self.fire_ticks > 0,
             sheep_color: (self.kind == MobKind::Sheep).then(|| COLORS[usize::from(self.color)]),
             sheared: self.sheared,
             cube_size: (self.kind.family() == MobKind::MagmaCube)
@@ -3374,6 +3374,10 @@ impl World {
             })
         });
         if mob.health <= 0.0 {
+            // A mob that strikes does so in its own turn.
+            let acting = self.acting.filter(|_| damage_type.contains("mob_attack"));
+            let source = by_player.or(acting.map(|a| a.id));
+            self.blow = Some((damage_type.to_owned(), source));
             self.kill_mob(target, &mut mob);
         } else if !absorbed {
             let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(&mob));
@@ -3436,8 +3440,19 @@ impl World {
     }
 
     pub(super) fn kill_mob(&mut self, id: i32, mob: &mut Mob) {
+        let blow = self.blow.take();
         if mob.dying.is_some() {
             return;
+        }
+        // What its loot table may ask, before death takes its gear and what it rides.
+        let mut asked = None;
+        if crate::rules::bool("mob_drops") {
+            let mut victim = Subject::mob(id, mob);
+            victim.vehicle = mob
+                .vehicle
+                .and_then(|v| Some(Box::new(Subject::mob(v, self.mobs.get(&v)?))));
+            let harm = blow.map(|(kind, source)| self.harm(&kind, source, 0.0, 0.0));
+            asked = Some((victim, harm));
         }
         // Its riders fall off (a horse, a camel, a happy ghast).
         for p in self.players.values_mut() {
@@ -3503,25 +3518,46 @@ impl World {
         }
         let drops_loot = crate::rules::bool("mob_drops");
         if mob.is_patrol_leader && drops_loot {
-            if let Some(bottle) = ItemInfo::id_of("minecraft:ominous_bottle") {
+            // Pillagers have theirs in their loot table.
+            let bottle = ItemInfo::id_of("minecraft:ominous_bottle");
+            if let Some(bottle) = bottle.filter(|_| mob.kind != MobKind::Pillager) {
                 self.scatter_item(mob.pos, Stack::new(bottle, 1));
             }
             if super::equipment::wears_banner(mob) {
                 self.scatter_item(mob.pos, super::equipment::ominous_banner());
             }
         }
-        let drops = self.loot.entity_drops(
-            mob.kind.name(),
-            &mut LootContext {
+        if let Some((victim, harm)) = &asked {
+            let harm = harm.as_ref();
+            let asked = super::conditions::Asked {
+                this: Some(victim),
+                attacker: harm.and_then(|h| h.source.as_ref()),
+                direct_attacker: harm.and_then(|h| h.direct.as_ref()),
+                origin: Some(mob.pos),
+                harm,
+                dice: std::cell::Cell::new(self.rng.next_u64()),
+                ..Default::default()
+            };
+            let mut rng = Rng::new(self.rng.next_u64());
+            let mut ctx = LootContext {
                 state: block::AIR,
                 tool: 0,
-                rng: &mut self.rng,
+                rng: &mut rng,
                 enchants: mob.looting,
-                entity: mob.loot_props(),
-            },
-        );
-        for (item, count) in drops.into_iter().filter(|_| drops_loot) {
-            self.scatter_item(mob.pos, Stack::new(item, count));
+                entity: EntityProps {
+                    judge: Some(&|c| self.passes(c, &asked)),
+                    ..mob.loot_props()
+                },
+            };
+            let mut drops = self.loot.entity_drops(mob.kind.name(), &mut ctx);
+            if self.head_due {
+                let heads = self.loot.give("minecraft:charged_creeper/root", &mut ctx);
+                self.head_due = heads.is_empty();
+                drops.extend(heads);
+            }
+            for stack in drops {
+                self.scatter_item(mob.pos, stack);
+            }
         }
         if mob.killed_by_player && drops_loot {
             self.mob_xp(mob.pos, mob.kind);

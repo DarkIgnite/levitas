@@ -756,6 +756,7 @@ impl Arrow {
             } else {
                 "minecraft:arrow"
             },
+            owner: Some(self.shooter).filter(|&s| s != 0),
         }
     }
 

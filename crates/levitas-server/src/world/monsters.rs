@@ -250,7 +250,9 @@ impl World {
                     } else {
                         CREEPER_POWER
                     };
+                    self.head_due = mob.powered;
                     self.explode(mob.pos, power, "Creeper");
+                    self.head_due = false;
                     return true;
                 }
             }
@@ -912,6 +914,7 @@ impl World {
                     mob.dying.is_none() && self.tick.saturating_sub(at) <= deeds::KILL_CREDIT
                 })
                 .map(|(pid, _)| (pid, Subject::mob(id, mob)));
+            self.blow = Some((damage_type.to_owned(), None));
             self.kill_mob(id, mob);
             if let Some((pid, victim)) = killer {
                 let harm = self.harm(damage_type, None, amount, amount);

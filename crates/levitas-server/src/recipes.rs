@@ -495,7 +495,7 @@ impl Recipes {
                     stack.sherds = decorations
                         .iter()
                         .any(|&s| s != brick)
-                        .then_some(decorations);
+                        .then_some(decorations.map(|id| id as u16));
                     return special(stack, "decorated_pot");
                 }
             }
@@ -853,6 +853,16 @@ fn mix_colors(existing: Option<i32>, dyes: &[i32]) -> i32 {
     let top = average.into_iter().max().unwrap_or(0).max(1);
     let [r, g, b] = average.map(|c| (c as f32 * average_brightest as f32 / top as f32) as i32);
     (r << 16) | (g << 8) | b
+}
+
+/// The colour of something leather after dyeing it with `dyes`, by the dyes' numbers.
+pub fn mix_dyes(existing: Option<i32>, dyes: &[usize]) -> i32 {
+    let names = crate::banners::COLORS;
+    let colors: Vec<i32> = dyes
+        .iter()
+        .filter_map(|&d| dye_color(ItemInfo::id_of(&format!("minecraft:{}_dye", names[d]))?))
+        .collect();
+    mix_colors(existing, &colors)
 }
 
 pub fn result(value: &Value) -> Option<Stack> {
@@ -1301,7 +1311,7 @@ mod tests {
         let pot = r.craft(&g, 3);
         assert_eq!(pot.item, item("minecraft:decorated_pot"));
         let sides = pot.sherds.expect("decorated");
-        assert_eq!(sides[3], sherd.item);
+        assert_eq!(i32::from(sides[3]), sherd.item);
         assert_eq!(Stack::from_nbt(&pot.to_nbt()), pot);
     }
 }

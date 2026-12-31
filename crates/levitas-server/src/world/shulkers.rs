@@ -517,6 +517,7 @@ impl World {
             name: "minecraft:shulker_bullet",
             pos: b.pos,
             kind: BULLET_DAMAGE_TYPE,
+            owner: None,
         };
         self.with_missile(missile, |w| w.bullet_strikes(id, b, hit));
     }

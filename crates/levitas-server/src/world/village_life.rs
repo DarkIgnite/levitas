@@ -483,8 +483,8 @@ impl World {
             return true;
         };
         let mut spill = Vec::new();
-        for (item, count) in drops {
-            let left = v.stow(Stack::new(item, count));
+        for stack in drops {
+            let left = v.stow(stack);
             if !left.is_empty() {
                 spill.push(left);
             }

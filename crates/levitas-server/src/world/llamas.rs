@@ -570,6 +570,7 @@ impl World {
             name: "minecraft:llama_spit",
             pos: self.mobs[&shooter].pos,
             kind: "minecraft:spit",
+            owner: None,
         };
         let before = self.missile.replace(missile);
         for (hit, away) in hits {

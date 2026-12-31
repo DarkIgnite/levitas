@@ -43,6 +43,7 @@ impl Thrown {
             name: self.kind.name(),
             pos: self.pos,
             kind: "minecraft:thrown",
+            owner: None,
         }
     }
 

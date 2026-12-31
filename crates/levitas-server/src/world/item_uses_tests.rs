@@ -194,5 +194,6 @@ fn creative_players_cannot_flood_the_world_with_items() {
 /// Stacks are copied all the time.
 #[test]
 fn a_stack_stays_small() {
-    assert!(std::mem::size_of::<Stack>() <= 208);
+    let size = std::mem::size_of::<Stack>();
+    assert!(size <= 208, "{size}");
 }

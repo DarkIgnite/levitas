@@ -202,6 +202,7 @@ impl Charge {
             },
             pos: at,
             kind: "minecraft:wind_charge",
+            owner: None,
         }
     }
 }

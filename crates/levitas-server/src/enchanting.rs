@@ -57,7 +57,10 @@ impl Enchantments {
             return;
         };
         if let Some(slot) = self.0.iter_mut().find(|(e, l)| *e == id && *l > 0) {
-            slot.1 = level;
+            // Level 0 is none: the slot is free again.
+            *slot = if level > 0 { (id, level) } else { (0, 0) };
+        } else if level == 0 {
+            // Nothing to take off.
         } else if let Some(slot) = self.0.iter_mut().find(|(_, l)| *l == 0) {
             *slot = (id, level);
         }

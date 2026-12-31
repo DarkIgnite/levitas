@@ -846,7 +846,7 @@ const LOOT_MAPS: &[(&str, &str, i32)] = &[
 ];
 
 /// Whether an item is one of 26.3's explorer or treasure map items.
-pub(super) fn is_explorer_map(item: i32) -> bool {
+pub fn is_explorer_map(item: i32) -> bool {
     ItemInfo::get(item).is_some_and(|i| i.name != "minecraft:filled_map")
         && TagRegistry::get("minecraft:item").is_some_and(|t| {
             t.members("minecraft:clonable_maps")

@@ -26,6 +26,8 @@ pub struct Missile {
     pub pos: [f64; 3],
     /// The damage type of its hits.
     pub kind: &'static str,
+    /// Who sent it, if anyone is known to have.
+    pub owner: Option<i32>,
 }
 
 impl World {
@@ -43,7 +45,8 @@ impl World {
 
     /// Damage as criteria ask about it: by what flies right now, or by `source` itself.
     pub(super) fn harm(&self, kind: &str, source: Option<i32>, dealt: f32, taken: f32) -> Harm {
-        let source = source.and_then(|s| self.subject(s));
+        let sent = || self.missile.and_then(|m| m.owner);
+        let source = source.or_else(sent).and_then(|s| self.subject(s));
         let (kind, direct) = match self.missile {
             Some(m) => {
                 let direct = Subject {

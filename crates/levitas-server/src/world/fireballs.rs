@@ -193,6 +193,7 @@ impl World {
                     },
                     pos: f.pos,
                     kind: "minecraft:fireball",
+                    owner: None,
                 };
                 self.with_missile(missile, |w| w.fireball_hits(&f, before, hit));
                 continue;

@@ -65,7 +65,7 @@ pub struct Stack {
     pub charged: Option<Charged>,
     /// A decorated pot's four sides (`minecraft:pot_decorations`): back, left, right,
     /// front, by item ID.
-    pub sherds: Option<[i32; 4]>,
+    pub sherds: Option<[u16; 4]>,
     /// A book's pages (and title), by handle in the book store (`crate::books`).
     pub book: Option<u32>,
     /// A banner's (or shield's) layers, by handle in `crate::banners`.
@@ -595,7 +595,7 @@ impl Stack {
         if let Some(sides) = self.sherds {
             let mut faces = Compound::new();
             for (face, item) in POT_FACES.iter().zip(sides) {
-                let name = ItemInfo::get(item).map_or("minecraft:brick", |i| i.name);
+                let name = ItemInfo::get(i32::from(item)).map_or("minecraft:brick", |i| i.name);
                 faces.insert(*face, Compound::new().with("id", name));
             }
             components.insert("minecraft:pot_decorations", faces);
@@ -858,7 +858,7 @@ const POT_FACES: [&str; 4] = ["back", "left", "right", "front"];
 /// The sides of a pot from its component: since 26.3 a stack for each face, before that
 /// a list of item names. A face without one is plain brick. `None` if a face holds more
 /// than a plain item, which only the component itself can say.
-pub fn pot_sides(tag: &Tag) -> Option<[i32; 4]> {
+pub fn pot_sides(tag: &Tag) -> Option<[u16; 4]> {
     let brick = ItemInfo::id_of("minecraft:brick")?;
     let mut sides = [brick; 4];
     match tag {
@@ -880,7 +880,7 @@ pub fn pot_sides(tag: &Tag) -> Option<[i32; 4]> {
         }
         _ => return None,
     }
-    Some(sides)
+    Some(sides.map(|id| id as u16))
 }
 
 /// Stacks as a saved item list: each entry is a stack with a `Slot` byte.
