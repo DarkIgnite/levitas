@@ -548,6 +548,9 @@ pub(super) fn number(
     pos: [f64; 3],
     depth: u32,
 ) -> Option<f64> {
+    if depth == 0 {
+        LEFT.set(MAX_ASKED);
+    }
     if depth > MAX_DEPTH {
         return None;
     }

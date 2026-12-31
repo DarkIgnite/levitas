@@ -425,3 +425,26 @@ fn bad_faces_sprites_and_fonts_reach_no_client() {
         assert!(crate::text::Text::from_tag(&tag).is_ok(), "{fine}");
     }
 }
+
+#[test]
+fn dead_mobs_leave_the_scoreboard() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    script(
+        &mut w,
+        a,
+        &[
+            ("scoreboard objectives add x dummy", "Created"),
+            ("team add red", "Created"),
+            ("summon pig 4 -60 4", "Summoned"),
+            ("scoreboard players set @e[type=pig] x 3", "Set"),
+            ("scoreboard players set Anna x 3", "Set"),
+            ("team join red @e[type=pig]", "Added"),
+        ],
+    );
+    assert_eq!(w.board.lock().holders().len(), 2);
+    script(&mut w, a, &[("kill @e[type=pig]", "Killed")]);
+    ticks(&mut w, 30);
+    assert_eq!(w.board.lock().holders(), ["Anna"]);
+    assert!(w.board.lock().team_of.is_empty());
+}

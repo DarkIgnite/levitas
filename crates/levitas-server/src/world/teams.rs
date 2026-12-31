@@ -234,6 +234,15 @@ impl World {
         }
     }
 
+    /// A mob is gone for good, and with it its scores and its place in a team.
+    pub(super) fn off_the_board(&self, uuid: u128) {
+        let name = uuid_string(uuid);
+        self.board.with(|b| {
+            b.reset(&name, None);
+            b.leave(&name);
+        });
+    }
+
     /// Whether both are in the same team, and what it allows.
     fn common_team<T>(&self, a: i32, b: i32, f: impl Fn(&Team) -> T) -> Option<T> {
         if !self.board.has_teams() {

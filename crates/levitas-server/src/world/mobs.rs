@@ -2285,6 +2285,7 @@ impl World {
             if let Some(ticks) = mob.dying.as_mut() {
                 *ticks += 1;
                 if *ticks >= DEATH_TICKS {
+                    self.off_the_board(mob.uuid);
                     self.send_to_viewers(&mob, items::remove_entity(id));
                     continue;
                 }
@@ -2311,6 +2312,7 @@ impl World {
                 self.stop_breaking(id, &mut mob);
                 self.send_to_viewers(&mob, items::remove_entity(id));
                 super::kin::removed(self, &mut mob);
+                self.off_the_board(mob.uuid);
                 continue;
             }
             self.tick_mob_effects(id, &mut mob);
