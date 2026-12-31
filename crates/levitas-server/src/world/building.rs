@@ -238,6 +238,9 @@ impl World {
         if self.use_bed(id, pos, state) {
             return true;
         }
+        if self.eat_cake(id, pos, state) {
+            return true;
+        }
         if !blocks::toggles(state) {
             return false;
         }
@@ -258,6 +261,8 @@ impl World {
         }
         if name == "minecraft:note_block" {
             self.tune_note_block(pos, state);
+            use levitas_registry::{custom_stat, stat_type};
+            self.stat(id, stat_type::CUSTOM, custom_stat::TUNE_NOTEBLOCK, 1);
             return true;
         }
         if name == "minecraft:daylight_detector" {

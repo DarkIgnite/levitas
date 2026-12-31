@@ -97,6 +97,8 @@ impl World {
             let update = p.inventory.set_slot_packet(slot);
             self.send(id, update);
         }
+        use levitas_registry::{custom_stat, stat_type};
+        self.stat(id, stat_type::CUSTOM, custom_stat::INTERACT_WITH_CAMPFIRE, 1);
         self.send_campfire(pos);
         self.dirty.insert(pos.chunk());
         true

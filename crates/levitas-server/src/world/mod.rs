@@ -26,6 +26,7 @@ mod brewing;
 mod building;
 mod camel_jockeys;
 mod camels;
+mod cakes;
 mod campfire;
 mod caravans;
 mod cats;
@@ -690,6 +691,8 @@ struct Player {
     credits: bool,
     /// The boat or minecart the player sits in.
     riding: Option<i32>,
+    /// What they ride, and where it was a tick ago (`stats.rs`).
+    rode: Option<(i32, [f64; 3])>,
     /// Whether the player holds the forward key (to push a minecart).
     forward: bool,
     /// The movement keys held, as the Player Input packet's flags (`riding_input.rs`).
@@ -805,6 +808,7 @@ impl Player {
             ways: Default::default(),
             credits: false,
             riding: None,
+            rode: None,
             forward: false,
             input: 0,
             blocking: None,
@@ -1698,6 +1702,15 @@ impl World {
         self.send_effects(id);
     }
 
+    /// Whether there is nothing to stand on within a block below `at`.
+    fn nothing_below(&self, at: [f64; 3]) -> bool {
+        let [x, y, z] = at.map(|v| v.floor() as i32);
+        [y, y - 1].into_iter().all(|y| {
+            self.loaded_block(BlockPos::new(x, y, z))
+                .is_none_or(|s| levitas_registry::collision_boxes(s).is_empty())
+        })
+    }
+
     fn move_player(
         &mut self,
         id: i32,
@@ -1764,6 +1777,7 @@ impl World {
                 .and_then(crate::blocks::fluid::fluid_at)
                 .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Water)
         };
+        let high = !on_ground && moved.is_some() && self.nothing_below(self.players[&id].pos);
         let p = self.players.get_mut(&id).expect("player exists");
         if crate::blocks::fluid::fluid_at(at_feet)
             .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Water)
@@ -1781,8 +1795,8 @@ impl World {
                     .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Water),
                 head_in_water,
                 climbing: block_has_tag(at_feet, "minecraft:climbable"),
-                // Creative and spectator players in the air are flying.
-                flying: !p.survival(),
+                gliding: p.gliding,
+                high,
             };
             let (sneaking, sprinting) = (p.sneaking, p.sprinting);
             // Big jumps are teleports, not movement; rides count for the vehicle.
@@ -1796,6 +1810,7 @@ impl World {
         } else {
             0.0
         };
+        p.stats.landed(fallen);
         p.on_ground = on_ground;
         p.moved = true;
         // Landing folds the elytra.
@@ -1896,6 +1911,8 @@ impl World {
                     && crate::blocks::name(state) == "minecraft:note_block"
                 {
                     self.play_note(pos);
+                    use levitas_registry::{custom_stat, stat_type};
+                    self.stat(id, stat_type::CUSTOM, custom_stat::PLAY_NOTEBLOCK, 1);
                 }
                 if is_air(state) {
                     // Nothing to do.

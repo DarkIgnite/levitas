@@ -174,3 +174,77 @@ fn sulfur_cubes_swallow_blocks_and_give_them_back() {
     assert!(dropped(&w, "minecraft:tnt"));
     assert_eq!(w.players[&id].inventory.slots[slot].damage, 1);
 }
+
+fn custom(w: &World, id: i32, stat: i32) -> i32 {
+    let kind = levitas_registry::stat_type::CUSTOM;
+    w.players[&id].stats.get(kind, stat)
+}
+
+#[test]
+fn jumps_are_not_flights_but_falls_count_once_landed() {
+    use levitas_registry::custom_stat::{FALL_ONE_CM, FLY_ONE_CM, JUMP};
+    let (mut w, id, _frames) = world_with_player();
+    w.players.get_mut(&id).unwrap().on_ground = true;
+    let go = |w: &mut World, x: f64, y: f64, ground: bool| {
+        w.move_player(id, Some([4.5 + x, -60.0 + y, 4.5]), None, ground);
+    };
+    for (x, y) in [(0.2, 0.42), (0.4, 1.0), (0.6, 1.0), (0.8, 0.5)] {
+        go(&mut w, x, y, false);
+    }
+    go(&mut w, 1.0, 0.0, true);
+    assert_eq!(custom(&w, id, JUMP), 1);
+    assert_eq!(custom(&w, id, FALL_ONE_CM), 0);
+    assert!(custom(&w, id, FLY_ONE_CM) <= 40);
+    let before = custom(&w, id, FLY_ONE_CM);
+    // Off a tower of five blocks.
+    w.players.get_mut(&id).unwrap().pos = [4.5, -55.0, 4.5];
+    w.players.get_mut(&id).unwrap().fall_distance = 0.0;
+    for step in 1..5 {
+        go(&mut w, f64::from(step) * 0.3, 5.0 - f64::from(step), false);
+    }
+    go(&mut w, 1.5, 0.0, true);
+    assert_eq!(custom(&w, id, FALL_ONE_CM), 500);
+    assert!(custom(&w, id, FLY_ONE_CM) >= before + 90);
+}
+
+#[test]
+fn rides_count_for_what_is_ridden() {
+    use levitas_registry::custom_stat::{HORSE_ONE_CM, PIG_ONE_CM};
+    let (mut w, id, _frames) = world_with_player();
+    let pig = next_entity_id();
+    let mob = Mob::new(MobKind::Pig, [4.5, -60.0, 4.5], &mut w.rng);
+    w.mobs.insert(pig, mob);
+    w.players.get_mut(&id).unwrap().riding = Some(pig);
+    w.tick_stats();
+    for _ in 0..10 {
+        w.mobs.get_mut(&pig).unwrap().pos[0] += 0.25;
+        w.tick_stats();
+    }
+    assert_eq!(custom(&w, id, PIG_ONE_CM), 250);
+    assert_eq!(custom(&w, id, HORSE_ONE_CM), 0);
+}
+
+#[test]
+fn a_cake_is_eaten_slice_by_slice_and_notes_and_talks_count() {
+    use levitas_registry::custom_stat as stat;
+    let (mut w, id, _frames) = world_with_player();
+    let pos = BlockPos::new(4, -60, 6);
+    w.set_block(pos, state("minecraft:cake"));
+    w.players.get_mut(&id).unwrap().food = 4;
+    for n in 0..7 {
+        assert!(w.block(pos) != block::AIR, "{n}");
+        w.use_item_on(id, 0, pos, 1, [0.5; 3], n);
+    }
+    assert_eq!(w.block(pos), block::AIR);
+    assert_eq!(w.players[&id].food, 18);
+    assert_eq!(custom(&w, id, stat::EAT_CAKE_SLICE), 7);
+    w.set_block(pos, state("minecraft:note_block"));
+    w.use_item_on(id, 0, pos, 1, [0.5; 3], 9);
+    assert_eq!(custom(&w, id, stat::TUNE_NOTEBLOCK), 1);
+    w.set_block(pos, state("minecraft:campfire"));
+    w.block_entities
+        .insert(pos, BlockEntity::for_block(state("minecraft:campfire")).unwrap());
+    hold(&mut w, id, stack("minecraft:beef"));
+    w.use_item_on(id, 0, pos, 1, [0.5; 3], 10);
+    assert_eq!(custom(&w, id, stat::INTERACT_WITH_CAMPFIRE), 1);
+}

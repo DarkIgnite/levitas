@@ -1675,6 +1675,7 @@ async fn joining_players_get_the_command_tree() {
             "op",
             "pardon",
             "playsound",
+            "recipe",
             "save-all",
             "say",
             "seed",

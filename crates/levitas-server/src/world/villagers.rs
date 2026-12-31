@@ -1417,6 +1417,8 @@ impl World {
         };
         self.close_container(id);
         let p = self.players.get_mut(&id).expect("player exists");
+        p.stats
+            .custom(levitas_registry::custom_stat::TALKED_TO_VILLAGER, 1);
         p.next_window = p.next_window % MAX_WINDOW_ID + 1;
         let window = p.next_window;
         p.open = Some(Open {
