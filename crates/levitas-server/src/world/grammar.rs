@@ -1537,6 +1537,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_long_line_is_completed_by_where_it_got_to() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let line = format!("execute {}as ", "as @a ".repeat(50));
+        TREE.complete(&line, 4, &|path, _| {
+            seen.borrow_mut().push(path.to_owned());
+            Vec::new()
+        });
+        let last = seen.borrow().last().cloned();
+        assert_eq!(last.as_deref(), Some("execute as targets"));
+    }
+
     /// Counts the nodes below a node of the report.
     fn count(json: &Value) -> usize {
         let children = json["children"].as_object();
