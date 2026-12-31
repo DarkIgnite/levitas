@@ -24,6 +24,8 @@ use tokio::io::{AsyncRead, ReadBuf};
 use crate::connection::invalid;
 
 const SESSION_SERVER: &str = "https://sessionserver.mojang.com/session/minecraft/hasJoined";
+const PROFILES: &str = "https://sessionserver.mojang.com/session/minecraft/profile";
+const NAMES: &str = "https://api.mojang.com/users/profiles/minecraft";
 
 pub type Encryptor = cfb8::Encryptor<Aes128>;
 pub type Decryptor = cfb8::Decryptor<Aes128>;
@@ -132,22 +134,66 @@ pub fn server_hash(secret: &[u8], public_der: &[u8]) -> String {
     }
 }
 
-/// Asks Mojang whether `name` joined with `hash`; their UUID, exact name and
-/// properties if so.
-pub async fn has_joined(
-    name: &str,
-    hash: &str,
-) -> io::Result<Option<(u128, String, Vec<Property>)>> {
+/// A player's UUID, exact name and properties.
+pub type Known = (u128, String, Vec<Property>);
+
+fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| {
+    CLIENT.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
         reqwest::Client::new()
-    });
+    })
+}
+
+/// What a server of Mojang answers; `None` if it knows nobody of that name or UUID.
+async fn ask_mojang(url: String) -> io::Result<Option<String>> {
+    let failed = |e: reqwest::Error| io::Error::other(format!("Mojang did not answer: {e}"));
+    let response = client()
+        .get(url)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(failed)?;
+    match response.status() {
+        reqwest::StatusCode::NO_CONTENT | reqwest::StatusCode::NOT_FOUND => Ok(None),
+        s if s.is_success() => response.text().await.map(Some).map_err(failed),
+        s => Err(io::Error::other(format!("Mojang answered {s}"))),
+    }
+}
+
+/// The profile of the player with a UUID, whether they play here or not.
+pub async fn profile_by_id(uuid: u128) -> io::Result<Option<Known>> {
+    let url = format!("{PROFILES}/{uuid:032x}?unsigned=false");
+    match ask_mojang(url).await? {
+        Some(text) => profile_from_reply(&text, ""),
+        None => Ok(None),
+    }
+}
+
+/// The same for the player of a name.
+pub async fn profile_by_name(name: &str) -> io::Result<Option<Known>> {
+    // Player names need no escaping, but nothing else gets into the URL.
+    let sound = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if name.is_empty() || name.len() > 16 || !sound {
+        return Ok(None);
+    }
+    let Some(text) = ask_mojang(format!("{NAMES}/{name}")).await? else {
+        return Ok(None);
+    };
+    match profile_from_reply(&text, name)? {
+        Some((uuid, _, _)) => profile_by_id(uuid).await,
+        None => Ok(None),
+    }
+}
+
+/// Asks Mojang whether `name` joined with `hash`; their UUID, exact name and
+/// properties if so.
+pub async fn has_joined(name: &str, hash: &str) -> io::Result<Option<Known>> {
     // Player names and hashes need no escaping, but nothing else gets into the URL.
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Ok(None);
     }
-    let response = client
+    let response = client()
         .get(format!("{SESSION_SERVER}?username={name}&serverId={hash}"))
         .send()
         .await
@@ -163,7 +209,7 @@ pub async fn has_joined(
 }
 
 /// The UUID, exact name and properties in a session server reply.
-fn profile_from_reply(text: &str, name: &str) -> io::Result<Option<(u128, String, Vec<Property>)>> {
+fn profile_from_reply(text: &str, name: &str) -> io::Result<Option<Known>> {
     let json: serde_json::Value = serde_json::from_str(text)
         .map_err(|e| invalid(format!("session server reply is not JSON: {e}")))?;
     let Some(uuid) = json["id"]

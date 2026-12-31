@@ -24,18 +24,7 @@ use crate::text::{Text, COLORS};
 
 /// Commands left out of the tree: debugging tools, those of a single player world, and
 /// those of things Levitas does not have (dialogs, post effects, the locator bar).
-const LEFT_OUT: [&str; 10] = [
-    "debug",
-    "dialog",
-    "fetchprofile",
-    "jfr",
-    "perf",
-    "posteffect",
-    "publish",
-    "test",
-    "unpublish",
-    "waypoint",
-];
+const LEFT_OUT: [&str; 6] = ["debug", "jfr", "perf", "publish", "test", "unpublish"];
 
 /// Short forms beside vanilla's, tried when vanilla's do not fit. `<x:y>` is the argument
 /// `x` of the kind the command `y`'s argument of that name has.

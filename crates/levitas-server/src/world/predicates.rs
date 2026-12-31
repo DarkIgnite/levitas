@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use levitas_nbt::Tag;
 use serde_json::{json, Value};
 
-use super::conditions::{Asked, Subject};
+use super::conditions::{Asked, Late};
 use super::*;
 
 /// How deep predicates and numbers may refer to others.
@@ -68,6 +68,27 @@ pub(super) fn json_of(tag: &Tag) -> Value {
     }
 }
 
+/// The same for loot tables and item modifiers: what goes on into items keeps the types
+/// JSON has no word for.
+pub(super) fn loot_json_of(tag: &Tag) -> Value {
+    match tag {
+        Tag::Compound(c) => {
+            let field = |(key, v): (&str, &Tag)| {
+                let data = matches!(key, "components" | "tag" | "predicates" | "nbt")
+                    && matches!(v, Tag::Compound(_));
+                let v = match data {
+                    true => crate::item_text::kept(v),
+                    false => loot_json_of(v),
+                };
+                (key.to_owned(), v)
+            };
+            Value::Object(c.iter().map(field).collect())
+        }
+        Tag::List(l) => Value::Array(l.iter().map(loot_json_of).collect()),
+        other => json_of(other),
+    }
+}
+
 /// The NBT some JSON stands for.
 pub(super) fn tag_of(json: &Value) -> Tag {
     match json {
@@ -102,9 +123,9 @@ fn random() -> f64 {
 
 /// What commands can ask about: an entity and a place.
 fn asked<T>(w: &World, id: Option<i32>, pos: [f64; 3], question: impl FnOnce(&Asked) -> T) -> T {
-    let this: Option<Subject> = id.and_then(|id| w.subject(id));
+    let late = id.map(|id| Late::new(w, id));
     question(&Asked {
-        this: this.as_ref(),
+        late: late.as_ref(),
         origin: Some(pos),
         dice: Cell::new(random().to_bits()),
         ..Asked::default()

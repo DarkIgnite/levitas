@@ -263,7 +263,7 @@ pub(super) fn armor_points(p: &Player) -> f32 {
     let points: f32 = worn
         .iter()
         .filter(|s| !s.is_empty())
-        .filter_map(|s| ItemInfo::get(s.item))
+        .filter_map(|s| s.info())
         .map(|i| i.armor)
         .sum();
     let id = levitas_registry::attribute::ARMOR;

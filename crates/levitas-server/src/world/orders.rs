@@ -356,6 +356,10 @@ impl World {
 
     /// Puts items into an inventory; what does not fit falls at the player's feet.
     pub(super) fn hand_out(&mut self, id: i32, stack: Stack, count: i32) -> i64 {
+        // An empty stack (air) is nothing to hand out.
+        if stack.item == 0 {
+            return i64::from(count);
+        }
         let Some(p) = self.players.get_mut(&id) else {
             return 0;
         };
@@ -368,9 +372,7 @@ impl World {
         for update in updates {
             self.send(id, update);
         }
-        let most = ItemInfo::get(stack.item)
-            .map_or(64, |i| i.max_stack as i32)
-            .max(1);
+        let most = stack.max_stack().max(1);
         while left > 0 {
             let some = left.min(most);
             self.scatter_item([pos[0], pos[1] + 0.5, pos[2]], stack.with_count(some));

@@ -436,6 +436,10 @@ impl World {
         };
         if done {
             self.set_tags(id, tags);
+            match super::waypoints::read_icon(&nbt) {
+                Some(icon) => self.crossing.icons.insert(id, icon),
+                None => self.crossing.icons.remove(&id),
+            };
         }
         done
     }
@@ -450,7 +454,7 @@ impl World {
 
     /// Forgets the tags of entities that are gone.
     pub(super) fn prune_tags(&mut self) {
-        if self.crossing.tags.is_empty() {
+        if self.crossing.tags.is_empty() && self.crossing.icons.is_empty() {
             return;
         }
         let mut there = HashSet::new();
@@ -458,6 +462,7 @@ impl World {
             there.insert(s.id);
         });
         self.crossing.tags.retain(|id, _| there.contains(id));
+        self.crossing.icons.retain(|id, _| there.contains(id));
     }
 }
 
@@ -582,6 +587,7 @@ impl Still {
         self.nbt = nbt.clone();
         self.nbt.insert("id", kind);
         self.nbt.remove("Tags");
+        self.nbt.remove(super::waypoints::ICON);
     }
 
     fn seen(&self, id: i32) -> Seen<'_> {

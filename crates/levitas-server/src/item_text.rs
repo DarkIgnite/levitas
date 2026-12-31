@@ -93,11 +93,22 @@ pub fn simple(tag: &Tag) -> Tag {
     }
 }
 
+/// The only key of JSON that stands for NBT as it is, written out.
+const KEPT: &str = "\0nbt";
+
+/// NBT as JSON that [`from_json`] makes the very same NBT of.
+pub fn kept(tag: &Tag) -> serde_json::Value {
+    serde_json::json!({ KEPT: crate::snbt::write(tag) })
+}
+
 /// JSON as NBT, for texts and item components written that way.
 pub fn from_json(value: &serde_json::Value) -> Tag {
     use serde_json::Value;
     match value {
         Value::Object(o) => {
+            if let Some(tag) = o.get(KEPT).and_then(Value::as_str) {
+                return crate::snbt::parse(tag).unwrap_or_else(|_| Compound::new().into());
+            }
             let mut c = Compound::new();
             for (k, v) in o {
                 c.insert(k.as_str(), from_json(v));

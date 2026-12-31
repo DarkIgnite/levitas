@@ -156,7 +156,7 @@ impl Tuned {
         self.base.is_empty() && self.added.is_empty()
     }
 
-    fn touches(&self, id: i32) -> bool {
+    pub(super) fn touches(&self, id: i32) -> bool {
         self.base.contains_key(&id) || self.added.contains_key(&id)
     }
 

@@ -24,7 +24,7 @@ pub struct Ways {
     /// The highest point of the fall they are in.
     falling: Option<[f64; 3]>,
     blast: Option<Blast>,
-    levitating: Option<([f64; 3], u64)>,
+    pub(super) levitating: Option<([f64; 3], u64)>,
     lava_ride: Option<[f64; 3]>,
 }
 
@@ -140,7 +140,7 @@ impl World {
 
     /// Levitation and rides through lava, once a tick.
     pub(super) fn tick_ways(&mut self) {
-        let now = self.tick;
+        let now = self.now();
         let mut floats: Vec<(i32, [f64; 3], u64)> = Vec::new();
         let mut rides: Vec<(i32, i32)> = Vec::new();
         for (&id, p) in &mut self.players {

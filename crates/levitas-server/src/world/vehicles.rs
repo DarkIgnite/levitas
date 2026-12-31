@@ -361,6 +361,7 @@ impl World {
         };
         let nbt = self.tagged(id, nbt);
         self.crossing.tags.remove(&id);
+        self.crossing.icons.remove(&id);
         self.take_away(id);
         Some((chunk, nbt))
     }

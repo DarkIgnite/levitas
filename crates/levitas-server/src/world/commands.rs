@@ -492,6 +492,9 @@ pub(super) async fn carry_out(a: Args<'_>) -> Parsed<i32> {
         "data" | "item" | "loot" => super::command_data::run(a, first).await,
         "advancement" => super::command_players::advancement(a).await,
         "recipe" => super::command_players::recipe(a).await,
+        "dialog" | "posteffect" | "waypoint" | "fetchprofile" => {
+            super::command_screen::run(a, first).await
+        }
         _ => super::admin::run(a, first).await,
     }
 }
@@ -615,6 +618,7 @@ impl World {
                 },
                 "loot_table" => self.loot.names(),
                 "loot_predicate" => self.functions.predicate_names(),
+                "dialog" => self.functions.dialog_names(),
                 "swizzle" => ["x", "xy", "xyz", "xz", "y", "yz", "z"]
                     .map(str::to_owned)
                     .to_vec(),

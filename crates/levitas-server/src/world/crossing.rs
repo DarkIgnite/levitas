@@ -88,6 +88,7 @@ pub struct Traveller {
     pub(super) riders: Vec<Arrival>,
     pub(super) cooldown: u32,
     pub(super) tags: Vec<String>,
+    pub(super) icon: Option<Compound>,
 }
 
 /// Who waits for the chunks they come out in.
@@ -109,6 +110,8 @@ pub(super) struct Crossings {
     rests: HashMap<i32, Rest>,
     /// The tags `/tag` gave entities other than players.
     pub(super) tags: HashMap<i32, Vec<String>>,
+    /// How their waypoints look, where a command says so (`waypoints.rs`).
+    pub(super) icons: HashMap<i32, Compound>,
     /// Chunks kept loaded, until which tick.
     kept: HashMap<(i32, i32), u64>,
     waiting: Vec<Party>,
@@ -159,6 +162,10 @@ impl Crossings {
             let tags: Vec<Tag> = tags.iter().map(|t| t.as_str().into()).collect();
             nbt.insert("Tags", tags);
         }
+        nbt.remove(super::waypoints::ICON);
+        if let Some(icon) = self.icons.get(&id) {
+            nbt.insert(super::waypoints::ICON, icon.clone());
+        }
         Tag::Compound(nbt)
     }
 
@@ -170,6 +177,9 @@ impl Crossings {
             .collect();
         if !tags.is_empty() {
             self.tags.insert(id, tags);
+        }
+        if let Some(icon) = super::waypoints::read_icon(nbt) {
+            self.icons.insert(id, icon);
         }
         let left = nbt.int(COOLDOWN_KEY).unwrap_or(0).clamp(0, 1200) as u32;
         if left > 0 {
@@ -565,6 +575,7 @@ impl World {
             return false;
         };
         let tags = self.crossing.tags.remove(&id).unwrap_or_default();
+        let icon = self.crossing.icons.remove(&id);
         if !matches!(cargo, Cargo::Saved(_)) {
             self.broadcast(items::remove_entity(id), None);
         }
@@ -583,6 +594,7 @@ impl World {
                 riders,
                 cooldown,
                 tags,
+                icon,
             })),
         );
         for route in routes {
@@ -736,6 +748,9 @@ impl World {
         };
         if !t.tags.is_empty() {
             self.crossing.tags.insert(id, t.tags);
+        }
+        if let Some(icon) = t.icon {
+            self.crossing.icons.insert(id, icon);
         }
         if t.lead {
             if let Some(lead) = ItemInfo::id_of("minecraft:lead") {

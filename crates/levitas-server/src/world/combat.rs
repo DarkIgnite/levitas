@@ -87,7 +87,9 @@ impl World {
             return;
         }
         let own = f64::from(damage + p.attack_bonus());
-        let base_damage = p.attribute(levitas_registry::attribute::ATTACK_DAMAGE, own) as f32;
+        let base_damage = p.attribute(levitas_registry::attribute::ATTACK_DAMAGE, own);
+        // Weakness takes away no more than there is.
+        let base_damage = base_damage.max(0.0) as f32;
         let enchants = p.inventory.slots[slot].enchants;
         let mut damage = base_damage * (0.2 + (charge * charge) as f32 * 0.8)
             + self.enchant_damage(&enchants, target) * charge as f32;

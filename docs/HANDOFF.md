@@ -167,18 +167,32 @@ Workspace crates in `crates/`:
 - `world/farming.rs` – stems and fruit, cocoa, sweet berries, kelp, bamboo, vines,
   mushrooms, composters, trampling (called from `nature.rs`'s random ticks and bone
   meal, and from using blocks).
-- `world/commands_extra.rs` – player selectors (`World::targets`) and the commands that
-  use them (give, clear, tp, msg, setblock, fill, enchant, ...); `commands.rs` keeps the
-  older forms and the Brigadier tree sent for tab completion (add new commands to both).
+- Commands, each reading its line by vanilla's own tree:
+  - `world/grammar.rs` – the tree, built from the 26.3 command report, and the reading
+    and completing of lines by it. `LEFT_OUT` lists what is not there; a test compares.
+  - `world/commands.rs` – `carry_out`, where every command is sent on to its module, and
+    `Args`, what the line said. `command_runs.rs` – running one: a command is an async
+    function that goes from dimension to dimension (`cx.at`, `cx.on`, `cx.here`) as a
+    message, never waiting on another world.
+  - `command_players.rs`, `command_world.rs`, `command_data.rs`, `command_board.rs`,
+    `command_attributes.rs`, `command_screen.rs`, `progress_commands.rs`, `admin.rs`,
+    `execute.rs` – the commands themselves. `selectors.rs` – `@e[...]`; `orders.rs` –
+    who runs a command and what they are told.
+  - `world/functions.rs` – data packs: functions, tags, predicates, modifiers, dialogs.
+- `world/conditions.rs`, `numbers.rs`, `predicates.rs` – conditions and number providers,
+  the same for loot tables, advancements, selectors and commands.
+- `world/scoreboard.rs`, `teams.rs`, `bossbars.rs`, `gamemodes.rs`, `waypoints.rs` (the
+  locator bar).
+- `components.rs`, `item_extras.rs`, `item_syntax.rs`, `predicates.rs` – item components:
+  reading, checking, sending, what they change, and items as commands write them.
+  `snbt.rs`, `data_paths.rs`, `text.rs`, `dialogs.rs` – SNBT, NBT paths, texts, dialogs;
+  whatever a client could not read is refused there, since it would leave over it.
 - `world/tablist.rs` – the server-wide player list (one `TabList` shared by the three
   dimension worlds): add on login, remove on leaving the game, never on changing
   dimension. Cross-dimension messages go through `Event::Announce` (everyone) and
   `Event::Direct` (one player by name).
 - `world/maps.rs` – filled maps: grid squares, drawing while held, `map_<id>.dat`, the
   shared map ID counter, cartography locking and zooming.
-- `world/commands.rs` – `/gamemode`, `/give`, `/kill`, `/time`, `/weather`, and the
-  Brigadier tree sent on join for tab completion: **add every new command to
-  `command_tree()` too**, or the client shows it as unknown.
 - `blocks/` – pure block rules: placement orientation (`place.rs`), support/survival,
   connections (fences, walls, stairs), `fluid.rs` (fluid states and rules).
 - `click.rs` – server-side container click simulation (compared with the client).
@@ -238,16 +252,11 @@ will need their own importers.
 
 ## 7. What to do next
 
-The owner's standing request is to keep going until the world plays like vanilla. The
-open items, with what each still lacks, are in [ROADMAP.md](ROADMAP.md); the progress
-table in the README shows where the most is missing. Recently done: the move to 26.3,
-the blocks new in 26.3, special crafting recipes (repairing, leather dyeing, transmute,
-tipped arrows), status effects on mobs, maps drawn as players carry them
-(`world/maps.rs`), compasses, cartography tables, spyglasses, lingering clouds, beacons,
-conduits, raids, wandering traders and zombie villagers. Good next candidates for a
-playable world: more advancement triggers (Phase 11), the rest of Phase 5's mobs,
-storage and TNT minecarts, and the Phase 13 plugin API and economy the owner wants for
-their server.
+Phases 1 to 12 are done. What is left is Phase 13 in [ROADMAP.md](ROADMAP.md): the plugin
+API and the economy the owner wants for their server, and the infrastructure items. Each
+finished phase lists its known gaps there. Before Phase 13, an evening with a real 26.3
+client on what Phase 11 brought would be worth more than any further test: item components,
+dialogs, the locator bar, scoreboards and spectators were never seen by one.
 
 ## 8. Known gaps and pitfalls
 
@@ -413,6 +422,20 @@ their server.
   - Open: `PumpkinTerrain::structure_near` never finds End cities. The saved keys `ender_pearls` and
     `ender_pearl_dimension` in player data are from memory; check them against a real 26.3 world. Dragon speeds,
     heights and part sizes are our own.
+
+- Everything else (2026-12-31, Phase 11 done). Pitfalls:
+  - `self.tick` stands still while the game is frozen. Whatever goes on for players
+    (cooldowns, digging, advancements, the locator bar) counts by `World::now()` and is
+    also called from `still_tick`.
+  - A condition Levitas does not know never holds; do not make it hold "to be safe".
+    What asks for `this` in commands is looked up only when asked (`conditions::Late`),
+    so a predicate in `@e[...]` stays cheap.
+  - Loot tables and modifiers may come from players now: `loot.rs` rolls within a budget
+    (`Work`, `spend`), and `snbt.rs` limits its depth everywhere, arrays included.
+  - NBT that goes through JSON on its way into an item loses its types unless it is
+    wrapped by `item_text::kept`.
+  - Air is an item to commands (`/item replace ... with air`) and an empty stack to all else.
+  - Worn items are looked at every 4 ticks (`tick_attributes`).
 
 ## 9. Testing pattern
 

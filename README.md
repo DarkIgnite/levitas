@@ -11,7 +11,7 @@
   <img alt="Java Edition 26.3" src="https://img.shields.io/badge/Java%20Edition-26.3-f74c00">
   <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-b7410e?logo=rust">
   <img alt="License: GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-blue">
-  <img alt="Progress: about 94%" src="https://img.shields.io/badge/progress-~94%25-orange">
+  <img alt="Progress: about 97%" src="https://img.shields.io/badge/progress-~97%25-orange">
 </p>
 
 # Levitas
@@ -26,7 +26,7 @@ needs, with a plugin API for survival-economy servers on top.
 > **Status: playable.** You can join a generated world and play survival: mine, craft,
 > farm, fight monsters, enchant, brew, build redstone, trade with villagers, and go to
 > the Nether and the End to fight the dragon, fish, and tame wolves and cats. Plugins
-> and the economy are still to come. Overall progress: **about 94%** of the [roadmap](docs/ROADMAP.md).
+> and the economy are still to come. Overall progress: **about 97%** of the [roadmap](docs/ROADMAP.md).
 >
 > **Now on 26.3.** The server speaks Minecraft 26.3 (protocol 777), saves worlds in the
 > 26.3 layout, upgrades 1.21.8 worlds when it opens them, and the blocks new in 26.3
@@ -53,11 +53,11 @@ what is missing in each one.
 | 8. Progression (enchanting, brewing, ...) | 100% | `██████████` |
 | 9. Dimensions (Nether, End) | 100% | `██████████` |
 | 10. Villagers and raids | 100% | `██████████` |
-| 11. Everything else (commands, config, ...) | 71% | `███████░░░` |
+| 11. Everything else (commands, config, ...) | 100% | `██████████` |
 | 12. World generation | 100% | `██████████` |
 | 13. Plugins and economy | 0% | `░░░░░░░░░░` |
 | Infrastructure (CI, parallel ticking, benchmarks) | 33% | `███▎░░░░░░` |
-| **Overall** | **~94%** | `█████████▍` |
+| **Overall** | **~97%** | `█████████▋` |
 
 ## What works today
 
@@ -86,14 +86,20 @@ what is missing in each one.
 - **Nether and End:** portals that link as in vanilla and carry mobs, items and vehicles
   too, respawn anchors, the dragon fight with its breath, crystals and return, gateways to
   the outer islands, End cities with elytra, and the credits.
-- **Commands:** selectors such as `@e[type=cow,distance=..10]`, `/execute` and
-  `/worldborder`, reaching players and entities in every dimension.
+- **Commands:** vanilla's own, completed as you type, in game and at the console: selectors
+  such as `@e[type=cow,distance=..10]`, `/execute`, `/data`, `/item`, `/loot` and the rest,
+  reaching players and entities in every dimension. Only debugging ones are left out.
+- **Scoreboards and data packs:** objectives, teams, boss bars and titles; functions,
+  predicates, loot tables, item modifiers, advancements and dialogs of data packs.
+- **Advancements, statistics and the recipe book**, saved as vanilla saves them.
+- **Game modes:** survival, creative, adventure and spectator; and the locator bar.
 - **Saving:** everything is stored the way vanilla 26.3 stores it (Anvil regions under
   `dimensions/minecraft/`, `players/data/`, `data/minecraft/`, `level.dat`), so vanilla
   can open Levitas worlds; worlds saved by 1.21.8 builds are upgraded when opened.
 
-Not there yet: scoreboards, some commands and advancements, and plugins. See the [roadmap](docs/ROADMAP.md) for the
-full list.
+Not there yet: plugins and the economy. The newest parts (commands, item components, the
+locator bar) are covered by tests but have not all been tried with a real client. See the
+[roadmap](docs/ROADMAP.md) for the known gaps.
 
 ## Playing
 
@@ -114,7 +120,8 @@ Settings, through environment variables:
 | `LEVITAS_SEED` | Seed of a new world (default random) |
 | `LEVITAS_WORLD_TYPE=flat` | A superflat test world instead of generated terrain |
 
-Commands: `/gamemode`, `/give`, `/kill`, `/time`, `/weather`, `/summon`, `/xp`, `/help`.
+Commands are those of vanilla (`/help` lists them). Make yourself an operator with
+`op <name>` at the console first.
 
 ## Building
 

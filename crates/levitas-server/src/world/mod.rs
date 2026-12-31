@@ -40,6 +40,7 @@ mod command_board;
 mod command_data;
 mod command_players;
 mod command_runs;
+mod command_screen;
 #[cfg(test)]
 mod command_tests;
 mod command_world;
@@ -208,6 +209,7 @@ mod vibrations;
 mod village_life;
 mod villagers;
 mod wardens;
+mod waypoints;
 mod ways;
 mod weather;
 mod withers;
@@ -243,6 +245,7 @@ use crate::rng::Rng;
 use crate::terrain::{default_workers, Generated, GenerationPool, Terrain};
 use crate::text::{Text, WriteText};
 use containers::{BlockEntity, Open};
+pub use functions::is_macro;
 use items::ItemEntity;
 use levitas_pumpkin::PumpkinTerrain;
 pub use maps::MAX_SCALE as MAX_MAP_SCALE;
@@ -758,6 +761,9 @@ struct Player {
     attributes: command_attributes::Tuned,
     /// What the items they hold and wear change (`item_attributes.rs`).
     item_modifiers: Vec<(i32, attributes::Modifier)>,
+    /// What their locator bar shows, and the effects over all they see.
+    waypoints: waypoints::Waypoints,
+    post_effects: Vec<String>,
     /// Tick the attack charge last started over (after an attack or switching items).
     attack_reset: u64,
     /// Hand and start tick of a bow being drawn.
@@ -898,6 +904,8 @@ impl Player {
             sent_attributes: None,
             attributes: Default::default(),
             item_modifiers: Vec::new(),
+            waypoints: Default::default(),
+            post_effects: Vec::new(),
             attack_reset: 0,
             drawing: None,
             xp_level: 0,
@@ -2480,6 +2488,7 @@ impl World {
         player_looks::tick(self);
         self.tick_stats();
         self.tick_board();
+        self.tick_waypoints();
         self.tell_news();
         self.keep_house();
     }
@@ -2596,6 +2605,7 @@ impl World {
         self.tick_vaults();
         self.tick_redstone();
         self.tick_board();
+        self.tick_waypoints();
         self.tell_news();
         self.keep_house();
     }

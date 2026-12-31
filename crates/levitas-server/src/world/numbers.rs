@@ -10,7 +10,7 @@ use crate::components::full_id;
 use crate::data_paths::Path;
 
 /// The most trials of a binomial number.
-const MAX_TRIALS: i64 = 100_000;
+const MAX_TRIALS: i64 = 10_000;
 
 impl World {
     /// What a number provider provides: a number, or one by its `type`. `level` is that of

@@ -346,7 +346,9 @@ fn tidy_compound(c: &Compound, depth: usize) -> Result<Compound, String> {
                 value.clone()
             }
             "player" => tidy_profile(value).ok_or_else(bad)?,
-            "click_event" => Tag::Compound(tidy_click(value).ok_or_else(bad)?),
+            "click_event" => {
+                Tag::Compound(value.as_compound().and_then(click_event).ok_or_else(bad)?)
+            }
             "hover_event" => Tag::Compound(tidy_hover(value, depth)?),
             // `type`, `source` and `object` follow from the rest, and a wrong one would throw
             // the reader out. What the game does not know nobody has to see.
@@ -410,8 +412,7 @@ pub fn is_color(name: &str) -> bool {
 }
 
 /// A click event with everything its action needs; the client refuses others by leaving.
-fn tidy_click(tag: &Tag) -> Option<Compound> {
-    let c = tag.as_compound()?;
+pub fn click_event(c: &Compound) -> Option<Compound> {
     let action = c.str("action")?;
     let out = Compound::new().with("action", action);
     Some(match action {
@@ -430,7 +431,14 @@ fn tidy_click(tag: &Tag) -> Option<Compound> {
         "run_command" | "suggest_command" => out.with("command", c.str("command")?),
         "change_page" => out.with("page", c.int("page").filter(|&p| p > 0)? as i32),
         "copy_to_clipboard" => out.with("value", c.str("value")?),
-        "show_dialog" => out.with("dialog", snbt::full_id(c.str("dialog")?)?),
+        "show_dialog" => match c.get("dialog")? {
+            Tag::String(name) => {
+                let name = snbt::full_id(name)?;
+                crate::dialogs::id_of(&name)?;
+                out.with("dialog", name)
+            }
+            whole => out.with("dialog", crate::dialogs::checked(whole)?),
+        },
         "custom" => {
             let out = out.with("id", snbt::full_id(c.str("id")?)?);
             match c.get("payload") {

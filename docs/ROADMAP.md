@@ -33,8 +33,7 @@ disagreed, a throwaway vanilla 26.3 server settled it (see
 - [x] Loot tables (`condition`, `modifier`, named predicates) and recipes as 26.3 has them
 - [x] Game rules as 26.3 has them: its 59 rules by their new names
       (`minecraft:keep_inventory`), saved as typed values; a 1.21.8 world's rules carry
-      over under the new names (`disableRaids` becomes `raids`, inverted). Advancements
-      are still to come (Phase 11)
+      over under the new names (`disableRaids` becomes `raids`, inverted)
 - [x] Terrain: Pumpkin's 26.x blocks and biomes used as they are (dappled forests and
       sulfur caves included); the 1.21.8 fallbacks are gone
 - [x] New 26.3 blocks behave. Their hardness, blast resistance, light and collision
@@ -808,45 +807,36 @@ Fireballs and rockets in flight are not saved.
 
 ## Phase 11: Everything else
 
-- [ ] Advancements and statistics. Advancements (`world/advancements.rs`): the 126 of
-      26.3's data (the recipe-unlocking ones wait for a recipe book), laid out as trees,
-      shown as vanilla shows them (a tab once its root is done, then two levels ahead),
-      with toasts, chat announcements (`show_advancement_messages`) and experience
-      rewards, saved in `players/advancements/<uuid>.json` in vanilla's format. Criteria
-      met: inventory changes, location (biome, dimension), killing mobs, eating and
-      drinking, breeding, changing dimension, enchanting, sleeping, trading, curing
-      zombie villagers, Hero of the Village, building iron golems, filling buckets.
-      Conditions are matched for items, tags, counts, entity types, biomes and
-      dimensions; anything else never matches, so those criteria wait (structures such
-      as fortresses, damage sources, block placement, taming, totems, and the rest of
-      the 50 or so triggers). Statistics (`world/stats.rs`): blocks mined, items
-      crafted (grid, stonecutter, smithing), used (blocks placed, food, bows, tools),
-      broken, picked up and dropped, mobs and players killed and killed by, and the
-      custom ones: play and world time, time since death and rest, sneaking time,
-      distances walked, sprinted, crouched, swum, climbed, flown and fallen, jumps,
-      deaths, kills, damage dealt, taken and absorbed, beds and straw beds, trades,
-      enchanting, breeding, drops, leaving, and opening chests, barrels, ender chests,
-      shulker boxes and every workstation. Sent when the statistics screen asks, saved
-      in `players/stats/<uuid>.json` as vanilla saves them (both checked against a
-      vanilla 26.3 server). Missing: recipe advancements, `/advancement`, the other
-      advancement triggers, and riding, boating and fishing statistics.
-- [ ] Brigadier command tree with suggestions; console commands. The built-in commands
-      are declared to the client (`commands::command_tree`) for tab completion; there is
-      no command framework or console input yet.
-- [ ] Vanilla commands: /tp, /time, /weather, /gamerule, /give with components,
-      /effect, /enchant, /summon, /setblock, /fill, /kill, /clear, /spawnpoint, ...
-      Working: /gamemode, /give, /kill, /clear, /tp (coordinates, players, to players),
-      /time, /weather, /gamerule, /difficulty, /effect, /xp, /summon, /enchant (the
-      item in hand, with the level and compatibility rules), /setblock and /fill
-      (`world/commands_extra.rs`; block states like `oak_stairs[facing=north]`;
-      destroy, keep, replace, hollow and outline; limited by `max_block_modifications`
-      and to loaded chunks), /msg, /tell, /w and /me (for everyone), /setworldspawn,
-      /seed, /save-all, and the console commands (op, ban, whitelist, ...). Players and
-      entities are picked by name, UUID or selector in every dimension (see Phase 9), and
-      all of it is offered for tab-completion. Missing: the selector arguments tag, team,
-      scores, nbt, advancements and predicate, /gamemode beyond survival and creative,
-      colour and format in /tellraw and /title (text only) (/title works with plain text, quoted strings and {"text":..} only), the rest of
-      /execute, /data, /locate, /fillbiome, /clone, /scoreboard.
+Done on 2026-12-31. All of it is covered by tests, most of it by the wiki and vanilla's
+data; nothing of it was tried with a real 26.3 client yet.
+
+- [x] Advancements and statistics. All of 26.3's advancements, those that unlock recipes
+      included (`world/advancements.rs`), and those of data packs, with every trigger the
+      game's data uses (`doings.rs`, `ways.rs`), conditions as loot tables and predicates have them
+      (`conditions.rs`, `numbers.rs`), rewards (experience, loot, recipes, functions),
+      toasts and announcements, saved in vanilla's format. The recipe book is kept and
+      sent, and `limited_crafting` heeds it. Statistics (`world/stats.rs`) count what
+      vanilla counts, riding, boating and fishing included, and are saved as vanilla
+      saves them
+- [x] Brigadier command tree with suggestions; console commands. The tree clients get is
+      vanilla's own from the 26.3 command report (`grammar.rs`); lines are read by it, so
+      errors stand where vanilla shows them and everything is completed. The console takes
+      every command there is, with or without `/`
+- [x] Vanilla commands: all of 26.3's but `/debug`, `/jfr`, `/perf`, `/publish`,
+      `/unpublish` and `/test`, which are left out on purpose. Among them `/execute` whole,
+      `/data`, `/item`, `/loot`, `/scoreboard`, `/team`, `/trigger`, `/bossbar`,
+      `/function`, `/schedule`, `/return`, `/clone`, `/fillbiome`, `/locate`, `/place`,
+      `/particle`, `/playsound`, `/attribute`, `/advancement`, `/recipe`, `/tick`, `/ride`,
+      `/rotate`, `/damage`, `/random`, `/forceload`, `/spreadplayers`, `/transfer`,
+      `/datapack`, `/reload`, `/dialog`, `/waypoint`, `/posteffect` and `/fetchprofile`.
+      Selectors take every argument (`nbt`, `scores`, `team`, `predicate`, `advancements`,
+      ...). Data packs give functions (with macros, and the `load` and `tick` tags),
+      predicates, item modifiers, loot tables, advancements, dialogs and tags of functions
+- [x] Game modes: survival, creative, adventure (with `can_break` and `can_place_on`) and
+      spectator, flying and going through walls included
+- [x] Locator bar (`waypoints.rs`): each player sees where the others of their dimension
+      are unless those sneak, are invisible or wear a head; ranges come from the two
+      waypoint attributes, colours from teams or `/waypoint`
 - [x] Game rules and difficulty. Every 26.3 game rule is kept and saved in
       `data/minecraft/game_rules.dat` as vanilla saves it (`rules.rs`), set with
       `/gamerule` in game or at the console (with or without `minecraft:`). Enforced:
@@ -860,10 +850,38 @@ Fireballs and rockets in flight are not saved.
       `/difficulty`: monsters hit softer on Easy and harder on Hard, starving stops
       at 5 hearts on Easy and kills on Hard, fire spreads more readily the harder
       the game, and Peaceful has no monsters and no hunger.
-- [ ] Scoreboards, teams, boss bars, titles
-- [ ] Item components on the network (enchantments, names, damage, ...). Damage,
-      enchantments, stored enchantments, repair cost, custom names, armor trims and
-      potion contents are kept, saved and sent; other components are dropped.
+- [x] Scoreboards, teams, boss bars, titles. Objectives of every criterion, the sidebar,
+      list and name displays with their number formats, teams with colours, prefixes,
+      friendly fire and name tags, custom boss bars, and titles, all with texts of every
+      kind (selectors, scores and NBT resolved)
+- [x] Item components: all of 26.3's are read, checked, kept, saved and written, sent to
+      clients (but for the few listed below), and set with `/give` and `/item`. They do
+      what they say: food and consumables, tools, weapons, equipment, durability,
+      cooldowns, blocking, attribute modifiers, containers, locks, books, profiles, ...
+
+Known gaps, all small:
+
+- `/place` knows no jigsaws and structures, and of the features only trees and huge
+  mushrooms; `/ride` only vehicles and horse-like mobs; `/summon` no mannequin, wither
+  skull, fishing bobber and ender dragon; what is in flight cannot be sent to another
+  dimension; `/setworldspawn` works in the overworld only; `/playsound` reaches only its
+  own dimension.
+- Whether team members push each other is only told to clients. Of what dies, only mobs
+  leave their scores and team.
+- Loot tables have no random sequences; `copy_custom_data` and `fill_player_head` do
+  nothing; number providers of data packs cannot be named.
+- Kept but not sent to clients: `pot_decorations`, `compostable`, `cooking_fuel`,
+  `brewing_fuel`, `provides_pottery_pattern`, `intangible_projectile`, `lock`,
+  `container_loot`, `debug_stick_state` and `recipes`. `attack_range` and
+  `piercing_weapon` do nothing, `damage_type` counts against mobs only, and locks and
+  loot only in containers like chests.
+- Some attributes of players (gravity, block break speed, ...) are told to clients but
+  not checked, and armour stands have none.
+- A frozen game (`/tick freeze`) also stops what players ride.
+- Guessed, for want of a source: the layouts of a few particles, `chunk_tickets.dat` and
+  what is added to `world_clocks.dat`, the names of some messages (`/stopwatch`,
+  `/compute`, `/swing`), and from where on the locator bar tells only the direction.
+
 - [x] Online mode (encryption and Mojang session check), compression. Compression
       works (zlib above `network-compression-threshold`, 256 by default). With
       `online-mode=true` (`auth.rs`) the server sends its RSA key and a token, takes

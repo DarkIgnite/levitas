@@ -73,6 +73,7 @@ struct Library {
     tags: BTreeMap<String, Vec<String>>,
     predicates: BTreeMap<String, Arc<Tag>>,
     modifiers: BTreeMap<String, Arc<Value>>,
+    dialogs: BTreeMap<String, Arc<Tag>>,
     schedule: Vec<Scheduled>,
     stopwatches: BTreeMap<String, Stopwatch>,
 }
@@ -348,6 +349,15 @@ impl Functions {
         self.lock().predicates.get(id).cloned()
     }
 
+    /// A dialog of a data pack, checked.
+    pub fn dialog(&self, id: &str) -> Option<Arc<Tag>> {
+        self.lock().dialogs.get(id).cloned()
+    }
+
+    pub fn dialog_names(&self) -> Vec<String> {
+        self.lock().dialogs.keys().cloned().collect()
+    }
+
     pub fn modifier(&self, id: &str) -> Option<Arc<Value>> {
         self.lock().modifiers.get(id).cloned()
     }
@@ -507,6 +517,7 @@ impl Library {
         self.tags.clear();
         self.predicates.clear();
         self.modifiers.clear();
+        self.dialogs.clear();
         let mut texts: BTreeMap<String, String> = BTreeMap::new();
         for name in self.enabled() {
             let file = name.trim_start_matches("file/");
@@ -569,6 +580,14 @@ impl Library {
             if let Some(json) = json() {
                 let tag = super::predicates::tag_of(&json);
                 self.predicates.insert(name, Arc::new(tag));
+            }
+        } else if let Some(name) = named("dialog/", ".json") {
+            let Some(json) = json() else { return };
+            match crate::dialogs::checked(&crate::item_text::from_json(&json)) {
+                Some(d) => {
+                    self.dialogs.insert(name, Arc::new(d));
+                }
+                None => tracing::error!("{file} is not a dialog clients can show"),
             }
         } else if let Some(name) = named("item_modifier/", ".json") {
             if let Some(json) = json() {
@@ -721,6 +740,11 @@ fn body_of(name: &str, text: &str) -> Result<Body, String> {
 }
 
 /// Splits `say $(what)!` at its arguments.
+/// Whether a line can be filled in as a macro.
+pub fn is_macro(line: &str) -> bool {
+    pieces(line).is_ok()
+}
+
 fn pieces(line: &str) -> Result<Vec<(String, Option<String>)>, String> {
     let mut out = Vec::new();
     let mut rest = line;

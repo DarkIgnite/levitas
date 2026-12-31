@@ -23,8 +23,11 @@ pub struct ItemInput {
 }
 
 impl ItemInput {
-    /// A stack of `count` of it.
+    /// A stack of `count` of it; of air there is none.
     pub fn stack(&self, count: i32) -> Stack {
+        if self.item == 0 {
+            return Stack::EMPTY;
+        }
         let mut nbt = Compound::new()
             .with("id", ItemInfo::get(self.item).map_or("", |i| i.name))
             .with("count", count);
@@ -218,7 +221,7 @@ impl Parser<'_> {
     fn item(&mut self) -> Parsed<i32> {
         let start = self.0.at;
         let name = self.0.id()?;
-        ItemInfo::id_of(&name).filter(|&i| i != 0).ok_or_else(|| {
+        ItemInfo::id_of(&name).ok_or_else(|| {
             Fail::new(
                 "argument.item.id.invalid",
                 "Unknown item '%s'",

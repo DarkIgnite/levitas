@@ -594,3 +594,195 @@ fn loot_of_commands_asks_the_world() {
     let said = run(&mut w, a, &table("lucky"));
     assert_eq!(diamonds(&w), 1, "{said}");
 }
+
+#[test]
+fn weakness_makes_a_blow_harmless_and_no_more() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let b = join(&mut w, "Ben", [A[0] + 1.0, A[1], A[2]]);
+    script(&mut w, a, &[("effect give @s weakness 100 1", "Applied")]);
+    ticks(&mut w, 30);
+    let before = w.players[&b].health;
+    w.attack(a, b);
+    let p = &w.players[&b];
+    assert_eq!((p.absorption, p.health), (0.0, before));
+}
+
+#[test]
+fn items_given_past_a_full_inventory_fall_in_their_own_stacks() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    script(&mut w, a, &[("give @s dirt 2304", "Gave")]);
+    let there = w.items.len();
+    script(&mut w, a, &[("give @s stone[max_stack_size=1] 5", "Gave")]);
+    assert_eq!(w.items.len() - there, 5);
+}
+
+#[test]
+fn modifiers_and_tables_of_commands_keep_the_types_of_their_data() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let hand = "execute if items entity @s weapon.mainhand";
+    let modify = "item modify entity @s weapon.mainhand";
+    let give = "loot replace entity @s weapon.mainhand loot";
+    script(
+        &mut w,
+        a,
+        &[
+            ("item replace entity @s weapon.mainhand with stick", ""),
+            (
+                &format!("{modify} {{function:set_custom_data,tag:{{type:\"wand\",a:5b,l:[1,'x'],i:[I;1,2]}}}}"),
+                "",
+            ),
+            (&format!("{hand} *[custom_data={{type:\"wand\",a:5b,l:[1,'x'],i:[I;1,2]}}]"), "passed"),
+            (&format!("{hand} *[custom_data~{{a:5}}]"), "failed"),
+            (
+                &format!("{give} {{pools:[{{rolls:1,entries:[{{type:item,name:stone,functions:[{{function:set_components,components:{{custom_data:{{b:2s}}}}}}]}}]}}]}}"),
+                "",
+            ),
+            (&format!("{hand} stone[custom_data={{b:2s}}]"), "passed"),
+            (
+                &format!("{modify} {{function:filtered,item_filter:{{predicates:{{custom_data:{{b:2s}}}}}},on_pass:{{function:set_count,count:7}}}}"),
+                "",
+            ),
+            (&format!("{hand} stone[count=7]"), "passed"),
+            // The least is above the most.
+            (&format!("{modify} {{function:limit_count,limit:{{min:5,max:2}}}}"), ""),
+            (&format!("{hand} stone[count=2]"), "passed"),
+        ],
+    );
+}
+
+#[test]
+fn tables_without_end_come_to_one() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let begun = std::time::Instant::now();
+    let many = "rolls:2000000000,entries:[{type:item,name:stone}]";
+    let twice = format!(
+        "{{pools:[{{rolls:2000000000,entries:[{{type:loot_table,value:{{pools:[{{{many}}}]}}}}]}}]}}"
+    );
+    run(
+        &mut w,
+        a,
+        &format!("loot give @s loot {{pools:[{{{many}}}]}}"),
+    );
+    run(&mut w, a, &format!("loot give @s loot {twice}"));
+    run(
+        &mut w,
+        a,
+        "loot give @s loot {pools:[{rolls:1,entries:[{type:item,name:stone,functions:[{function:set_count,count:{type:binomial,n:2000000000,p:0.5}}]}]}]}",
+    );
+    assert!(begun.elapsed() < Duration::from_secs(20));
+    pack(
+        &mut w,
+        &[(
+            "data/t/loot_table/me.json",
+            r#"{"pools":[{"rolls":1,"entries":[{"type":"loot_table","value":"t:me"}]}]}"#,
+        )],
+    );
+    run(&mut w, a, "loot give @s loot t:me");
+}
+
+#[test]
+fn nobody_knows_the_light_where_nothing_is_loaded() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let dark = "predicate:{light:{light:{max:15}}}";
+    script(
+        &mut w,
+        a,
+        &[
+            (
+                &format!("execute if predicate {{condition:location_check,{dark}}}"),
+                "passed",
+            ),
+            (
+                &format!("execute if predicate {{condition:location_check,offsetX:100000,{dark}}}"),
+                "failed",
+            ),
+            (
+                "execute if predicate {condition:entity_properties,entity:this,predicate:{player:{gamemode:[survival]},type_specific:{}}}",
+                "passed",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn looking_into_a_chest_as_a_spectator_does_not_open_it() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let pos = BlockPos::new(1, -60, 0);
+    script(
+        &mut w,
+        a,
+        &[("setblock 1 -60 0 chest", ""), ("gamemode spectator", "")],
+    );
+    let mut chest = crate::world::containers::BlockEntity::for_block(w.block(pos)).unwrap();
+    if let BlockEntity::Chest(c) = &mut chest {
+        c.unopened = Some("minecraft:chests/simple_dungeon".into());
+    }
+    w.block_entities.insert(pos, chest);
+    for (mode, left) in [("spectator", true), ("survival", false)] {
+        run(&mut w, a, &format!("gamemode {mode}"));
+        w.players.get_mut(&a).unwrap().open = None;
+        w.use_item_on(a, 0, pos, 1, [0.5; 3], 1);
+        assert!(w.players[&a].open.is_some(), "{mode}");
+        let Some(BlockEntity::Chest(c)) = w.block_entities.get(&pos) else {
+            panic!("a chest");
+        };
+        assert_eq!(c.unopened.is_some(), left, "{mode}");
+    }
+}
+
+#[test]
+fn the_armour_score_counts_what_the_items_have_of_their_own() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let wear = "item replace entity @s armor.chest with diamond_chestplate";
+    run(&mut w, a, wear);
+    ticks(&mut w, 2);
+    assert_eq!(survival::armor_points(&w.players[&a]), 8.0);
+    run(&mut w, a, &format!("{wear}[attribute_modifiers=[]]"));
+    ticks(&mut w, 2);
+    assert_eq!(survival::armor_points(&w.players[&a]), 0.0);
+}
+
+#[test]
+fn time_goes_on_for_who_floats_in_a_frozen_game() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let every = "execute if predicate {condition:entity_properties,entity:this,predicate:{periodic_tick:2}}";
+    w.still += 1;
+    let one = run(&mut w, a, every);
+    w.still += 1;
+    let other = run(&mut w, a, every);
+    assert_ne!(one, other);
+    run(&mut w, a, "effect give @s levitation 100");
+    w.tick_ways();
+    let (_, since) = w.players[&a].ways.levitating.unwrap();
+    assert_eq!(since, w.now());
+}
+
+#[test]
+fn air_empties_a_slot() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let hand = "item replace entity @s weapon.mainhand with";
+    script(
+        &mut w,
+        a,
+        &[
+            (&format!("{hand} stone 3"), "Replaced"),
+            (&format!("{hand} air"), "Replaced"),
+            ("execute if items entity @s weapon.mainhand *", "failed"),
+            ("give @s air 5", "Gave"),
+            ("clear @s", "No items"),
+            ("give @s nothing_known", "Unknown item"),
+        ],
+    );
+    let p = &w.players[&a];
+    assert!(p.inventory.slots.iter().all(|s| s.count == 0));
+    assert!(w.items.is_empty());
+}

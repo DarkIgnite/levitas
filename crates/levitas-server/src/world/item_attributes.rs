@@ -4,7 +4,7 @@
 //! the modifiers of everything else a data pack or command put on an item, which count
 //! while it is held or worn. Only stacks with components of their own have any, so
 //! players with ordinary gear cost nothing. The knockback resistance of netherite armour
-//! is the one exception.
+//! is one exception, heads and carved pumpkins, which hide their wearer, the other.
 
 use levitas_nbt::Tag;
 use levitas_registry::attribute;
@@ -54,7 +54,9 @@ pub(super) fn of_equipment(p: &Player) -> Vec<(i32, Modifier)> {
         if stack.is_empty() {
             continue;
         }
-        if stack.extra.is_none() {
+        // Heads and carved pumpkins hide their wearer from locator bars.
+        let hides = slot == "head" && stack.info().is_some_and(|i| i.armor == 0.0);
+        if stack.extra.is_none() && !hides {
             let netherite = |i: &ItemInfo| i.name.starts_with("minecraft:netherite_");
             if !matches!(slot, "mainhand" | "offhand") && stack.info().is_some_and(netherite) {
                 let name = format!("minecraft:armor.{slot}");

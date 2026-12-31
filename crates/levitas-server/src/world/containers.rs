@@ -788,10 +788,12 @@ impl World {
         {
             return true;
         }
-        for (part, _) in view.parts() {
+        // Looking in as a spectator is not opening it.
+        let unseen = self.players.get(&id).is_some_and(Player::is_spectator);
+        for (part, _) in view.parts().into_iter().filter(|_| !unseen) {
             self.container_first_opened(id, part);
         }
-        if let Some(stat) = super::stats::opened(BlockInfo::of(state).name) {
+        if let Some(stat) = super::stats::opened(BlockInfo::of(state).name).filter(|_| !unseen) {
             self.stat(id, levitas_registry::stat_type::CUSTOM, stat, 1);
         }
         // A container named at an anvil shows its name.

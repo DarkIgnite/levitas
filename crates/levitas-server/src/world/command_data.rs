@@ -512,6 +512,9 @@ fn counted(a: &Args) -> Parsed<Stack> {
             vec![name.into(), stack.max_stack().into()],
         ));
     }
+    if stack.is_empty() {
+        return Ok(Stack::EMPTY);
+    }
     Ok(stack.with_count(count))
 }
 
@@ -521,7 +524,7 @@ async fn modifier(a: &Args<'_>) -> Parsed<Option<std::sync::Arc<serde_json::Valu
         return Ok(None);
     };
     if text.starts_with(['{', '[']) {
-        let json = super::predicates::json_of(&snbt::parse(text)?);
+        let json = super::predicates::loot_json_of(&snbt::parse(text)?);
         return Ok(Some(std::sync::Arc::new(json)));
     }
     let id = super::selectors::full_name(text);
@@ -722,13 +725,12 @@ impl World {
                     true => tool.enchants.level_of("minecraft:luck_of_the_sea") as i32,
                     false => 0,
                 },
-                in_open_water: fishing,
                 judge: Some(&|c| self.passes(c, &asked)),
                 ..EntityProps::default()
             },
         };
         if table.starts_with('{') {
-            let json = super::predicates::json_of(&snbt::parse(table).ok()?);
+            let json = super::predicates::loot_json_of(&snbt::parse(table).ok()?);
             return Some(self.loot.inline(json, &mut ctx));
         }
         self.loot

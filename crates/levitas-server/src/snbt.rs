@@ -326,7 +326,7 @@ impl<'a> Cursor<'a> {
                         ahead.skip_space();
                         if ahead.eat(";") {
                             *self = ahead;
-                            return self.array(kind);
+                            return self.array(kind, depth);
                         }
                     }
                 }
@@ -348,7 +348,7 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    fn array(&mut self, kind: char) -> Parsed<Tag> {
+    fn array(&mut self, kind: char, depth: usize) -> Parsed<Tag> {
         let mut out: Vec<i64> = Vec::new();
         loop {
             self.skip_space();
@@ -356,7 +356,7 @@ impl<'a> Cursor<'a> {
                 break;
             }
             let start = self.at;
-            let element = self.value(MAX_DEPTH)?;
+            let element = self.value(depth + 1)?;
             let whole = matches!(
                 element,
                 Tag::Byte(_) | Tag::Short(_) | Tag::Int(_) | Tag::Long(_)
@@ -738,6 +738,8 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert!(parse(&"[".repeat(100_000)).is_err());
+        assert!(parse(&"[I;".repeat(100_000)).is_err());
+        assert!(parse(&"[L;bool(".repeat(100_000)).is_err());
     }
 
     #[test]

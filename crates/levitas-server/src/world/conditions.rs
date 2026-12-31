@@ -11,7 +11,7 @@
 //! What a predicate asks that Levitas does not know fails, so nothing is granted by
 //! mistake.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 
 use levitas_nbt::Tag;
@@ -277,11 +277,33 @@ pub struct Harm {
     pub blocked: bool,
 }
 
+/// An entity that is looked up once it is asked about.
+pub(super) struct Late<'a> {
+    world: &'a World,
+    id: i32,
+    found: OnceCell<Option<Subject>>,
+}
+
+impl<'a> Late<'a> {
+    pub(super) fn new(world: &'a World, id: i32) -> Late<'a> {
+        let found = OnceCell::new();
+        Late { world, id, found }
+    }
+
+    /// Without who rides it and what it rides, which are looked up where they are asked for.
+    fn get(&self) -> Option<&Subject> {
+        let find = || self.world.lone_subject(self.id);
+        self.found.get_or_init(find).as_ref()
+    }
+}
+
 /// What a condition can ask about, as far as there is any. The rest fails.
 #[derive(Default)]
 pub struct Asked<'a> {
     /// The entities by their names in conditions.
     pub this: Option<&'a Subject>,
+    /// `this` where it is only looked up if a condition is about it.
+    pub(super) late: Option<&'a Late<'a>>,
     pub attacker: Option<&'a Subject>,
     pub direct_attacker: Option<&'a Subject>,
     pub killed_by_player: Option<&'a Subject>,
@@ -307,7 +329,7 @@ impl Asked<'_> {
 
     pub(super) fn entity(&self, name: &str) -> Option<&Subject> {
         match name {
-            "this" => self.this,
+            "this" => self.this.or_else(|| self.late?.get()),
             "attacker" | "killer" => self.attacker,
             "direct_attacker" | "direct_killer" => self.direct_attacker,
             "attacking_player" | "killer_player" => self.killed_by_player,
@@ -403,7 +425,7 @@ impl World {
         all.filter_map(|id| self.lone_subject(id)).collect()
     }
 
-    fn lone_subject(&self, id: i32) -> Option<Subject> {
+    pub(super) fn lone_subject(&self, id: i32) -> Option<Subject> {
         if let Some(p) = self.players.get(&id) {
             let mut s = Subject::player(id, p);
             // The latest step, if they still move.
@@ -469,7 +491,7 @@ impl World {
         let Some(kind) = c.str("type").or_else(|| c.str("condition")).map(full_id) else {
             // A bare entity predicate, as old packs have them.
             return asked
-                .this
+                .entity("this")
                 .is_some_and(|s| self.entity_passes(condition, s, asked.origin));
         };
         let terms = |any: bool| match c.get("terms") {
@@ -669,7 +691,7 @@ impl World {
                 }
                 "periodic_tick" => value
                     .as_f64()
-                    .is_some_and(|n| n >= 1.0 && self.tick.is_multiple_of(n as u64)),
+                    .is_some_and(|n| n >= 1.0 && self.now().is_multiple_of(n as u64)),
                 "slots" => {
                     c.is_some_and(|c| c.iter().all(|(slot, test)| self.slots_pass(slot, test, s)))
                 }
@@ -703,7 +725,8 @@ impl World {
                         .int("Size")
                         .is_some_and(|size| in_range(c, "size", size as f64 + 1.0))
                 }),
-                "type_specific/player" => c.is_some_and(|c| self.player_passes(c, s.id)),
+                "type_specific" => c.is_some_and(|c| c.is_empty()),
+                "player" | "type_specific/player" => c.is_some_and(|c| self.player_passes(c, s.id)),
                 _ => false,
             }
         })
@@ -876,6 +899,8 @@ impl World {
             }),
             "light" => value
                 .as_compound()
+                // Where nothing is loaded nobody knows how light it is.
+                .filter(|c| c.get("light").is_none() || self.loaded_block(pos).is_some())
                 .is_some_and(|c| in_range(c, "light", f64::from(self.light_level(pos)))),
             "smokey" => value
                 .as_f64()

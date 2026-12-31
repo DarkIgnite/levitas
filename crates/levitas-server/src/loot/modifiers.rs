@@ -206,7 +206,9 @@ impl LootTables {
             "minecraft:sequence" => self.modify_all(&f["functions"], stack, ctx),
             "minecraft:filtered" => {
                 let filter = &f["item_filter"];
-                if filter["predicates"].get("minecraft:map_id").is_some() {
+                let filter = from_json(filter);
+                let asks = filter.as_compound().and_then(|f| f.compound("predicates"));
+                if asks.is_some_and(|p| p.get("minecraft:map_id").is_some()) {
                     // Whether a map shows anything is known when it is drawn; those that
                     // are never drawn go.
                     if !crate::world::is_explorer_map(stack.item) && stack.map_id.is_none() {
@@ -214,7 +216,7 @@ impl LootTables {
                     }
                     return true;
                 }
-                let passes = crate::predicates::item(&from_json(filter), stack);
+                let passes = crate::predicates::item(&filter, stack);
                 let then = if passes { "on_pass" } else { "on_fail" };
                 self.modify_all(&f[then], stack, ctx);
             }

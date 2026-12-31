@@ -5,6 +5,7 @@
 
 mod modifiers;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -245,6 +246,7 @@ impl LootTables {
         };
         let whole = serde_json::json!({ "modifier": list });
         let whole = normalize(whole, &serde_json::Map::new());
+        let _work = Work::begin();
         for function in array(&whole["functions"]) {
             if conditions(function, ctx) {
                 self.apply_to(function, &mut stack, ctx);
@@ -302,17 +304,28 @@ impl LootTables {
     }
 
     fn roll(&self, table: &Value, ctx: &mut LootContext, drops: &mut Vec<Stack>) {
+        let _work = Work::begin();
+        // Tables that lead to themselves would never come to an end.
+        if WORK.get().0 > MAX_DEPTH {
+            return;
+        }
         for pool in array(&table["pools"]) {
             if !conditions(pool, ctx) {
                 continue;
             }
             let rolls = int_number(&pool["rolls"], ctx.rng);
+            let entries = array(&pool["entries"]).len() as i64;
             for _ in 0..rolls {
+                if spend(1 + entries) <= entries || drops.len() >= MAX_DROPS {
+                    break;
+                }
                 let mut candidates = Vec::new();
                 for entry in array(&pool["entries"]) {
                     expand(entry, ctx, &mut candidates);
                 }
-                let total: u32 = candidates.iter().map(|(_, w)| w).sum();
+                let total: u32 = candidates
+                    .iter()
+                    .fold(0, |sum, (_, w)| sum.saturating_add(*w));
                 if total == 0 {
                     continue;
                 }
@@ -357,6 +370,7 @@ impl LootTables {
                             self.apply_to(function, &mut stack, ctx);
                         }
                     }
+                    stack.count = spend(i64::from(stack.count)) as i32;
                     if stack.count > 0 {
                         drops.push(stack);
                     }
@@ -576,7 +590,7 @@ fn normalize(value: Value, predicates: &serde_json::Map<String, Value>) -> Value
                         out.insert(key, entity_predicate(normalize(v, predicates)));
                     }
                     // Not the tables' own: what is in there is kept as it is written.
-                    "components" => {
+                    "components" | "tag" | "predicates" | "nbt" => {
                         out.insert(key, v);
                     }
                     "type" | "function" if v.is_string() => {
@@ -601,7 +615,11 @@ fn normalize(value: Value, predicates: &serde_json::Map<String, Value>) -> Value
 
 /// An ID with its namespace, which hand-written tables may leave out.
 fn full_name(id: &Value) -> Value {
-    crate::components::full_id(id.as_str().unwrap_or_default()).into()
+    let id = id.as_str().unwrap_or_default();
+    match id.strip_prefix('#') {
+        Some(tag) => format!("#{}", crate::components::full_id(tag)).into(),
+        None => crate::components::full_id(id).into(),
+    }
 }
 
 /// One condition in the older shape, keyed `condition`.
@@ -905,7 +923,7 @@ fn apply(name: &str, function: &Value, count: i32, ctx: &mut LootContext) -> i32
         "minecraft:set_count" => {
             let n = int_number(&function["count"], rng);
             if function["add"].as_bool() == Some(true) {
-                count + n
+                count.saturating_add(n)
             } else {
                 n
             }
@@ -917,25 +935,27 @@ fn apply(name: &str, function: &Value, count: i32, ctx: &mut LootContext) -> i32
                 let p = function["parameters"]["probability"]
                     .as_f64()
                     .unwrap_or(0.0);
-                count + (0..extra).filter(|_| rng.f64() < p).count() as i32
+                count + (0..spend(extra)).filter(|_| rng.f64() < p).count() as i32
             }
             // Fortune multiplies ore drops by 1 to level + 1, favouring 1.
             "minecraft:ore_drops" if level > 0 => {
                 let bonus = rng.below(level + 2) as i32 - 1;
-                count * (bonus.max(0) + 1)
+                count.saturating_mul(bonus.max(0) + 1)
             }
             "minecraft:uniform_bonus_count" => {
                 let multiplier = function["parameters"]["bonusMultiplier"]
                     .as_u64()
                     .unwrap_or(1) as u32;
-                count + rng.below(multiplier * level + 1) as i32
+                count.saturating_add(
+                    rng.below(multiplier.saturating_mul(level).saturating_add(1)) as i32,
+                )
             }
             _ => count,
         },
         // Looting: each level adds up to the given count.
         "minecraft:enchanted_count_increase" if level > 0 => {
             let per = number(&function["count"], rng);
-            let more = count + (per * f64::from(level)).round() as i32;
+            let more = count.saturating_add((per * f64::from(level)).round() as i32);
             match function["limit"].as_i64() {
                 Some(limit) if limit > 0 => more.min(limit as i32),
                 _ => more,
@@ -948,10 +968,52 @@ fn apply(name: &str, function: &Value, count: i32, ctx: &mut LootContext) -> i32
             }
             let min = limit.get("min").map_or(i32::MIN, |v| number(v, rng) as i32);
             let max = limit.get("max").map_or(i32::MAX, |v| number(v, rng) as i32);
-            count.clamp(min, max)
+            count.max(min).min(max)
         }
         _ => count,
     }
+}
+
+/// How deep tables may refer to others.
+const MAX_DEPTH: u32 = 32;
+/// The most stacks one table gives.
+const MAX_DROPS: usize = 10_000;
+/// How many entries are looked at and dice thrown for one table or modifier in all, with
+/// everything it refers to: no table of the game comes near.
+const MAX_WORK: i64 = 200_000;
+
+thread_local! {
+    /// How deep in tables the one being rolled is, and how much work is left.
+    static WORK: Cell<(u32, i64)> = const { Cell::new((0, MAX_WORK)) };
+}
+
+/// A table being rolled, for as long as this is kept.
+struct Work;
+
+impl Work {
+    fn begin() -> Work {
+        let (depth, left) = WORK.get();
+        WORK.set((depth + 1, if depth == 0 { MAX_WORK } else { left }));
+        Work
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let (depth, left) = WORK.get();
+        // What is asked outside of tables has all of it again.
+        WORK.set((depth - 1, if depth == 1 { MAX_WORK } else { left }));
+    }
+}
+
+/// Takes `n` from the work left. Returns how much of it there was.
+fn spend(n: i64) -> i64 {
+    let (depth, left) = WORK.get();
+    let n = n.clamp(0, left);
+    if depth > 0 {
+        WORK.set((depth, left - n));
+    }
+    n
 }
 
 /// A number provider read as a whole number, as vanilla does for counts, rolls and
@@ -964,7 +1026,8 @@ fn int_number(value: &Value, rng: &mut Rng) -> i32 {
         return if max <= min {
             min
         } else {
-            min + rng.below((max - min + 1) as u32) as i32
+            // Not as whole numbers: the two may be further apart than one can say.
+            (f64::from(min) + (rng.f64() * (f64::from(max) - f64::from(min) + 1.0)).floor()) as i32
         };
     }
     number(value, rng).floor() as i32
@@ -984,7 +1047,7 @@ fn number(value: &Value, rng: &mut Rng) -> f64 {
         "minecraft:binomial" => {
             let n = number(&value["n"], rng) as i64;
             let p = number(&value["p"], rng);
-            (0..n).filter(|_| rng.f64() < p).count() as f64
+            (0..spend(n)).filter(|_| rng.f64() < p).count() as f64
         }
         _ => value["value"].as_f64().unwrap_or(0.0),
     }

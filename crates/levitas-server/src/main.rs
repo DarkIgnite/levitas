@@ -10,6 +10,7 @@ mod components;
 mod config;
 mod connection;
 mod data_paths;
+mod dialogs;
 mod enchanting;
 mod fireworks;
 mod flat;

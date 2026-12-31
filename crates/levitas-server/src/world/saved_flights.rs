@@ -151,6 +151,7 @@ impl World {
                 riders: Vec::new(),
                 cooldown: 1,
                 tags: Vec::new(),
+                icon: None,
             });
             if to == self.dimension {
                 self.entity_comes(traveller);
