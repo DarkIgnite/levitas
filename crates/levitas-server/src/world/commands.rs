@@ -12,7 +12,7 @@ use levitas_nbt::{Compound, Tag};
 
 use super::command_runs::Cx;
 use super::grammar::{Command, Kind, Node, Part, TREE};
-use super::orders::{ReplyTo, Source};
+use super::orders::Source;
 use super::selectors::{Found, Selector};
 use super::*;
 use crate::data_paths::Path;
@@ -646,8 +646,7 @@ fn may_use(src: &Source, command: &Command) -> Parsed<()> {
     Ok(())
 }
 
-/// Whether a message came from this player.
+/// Whether a command is run as this player.
 pub(super) fn is_from(src: &Source, who: &Found) -> bool {
-    matches!(&src.reply, ReplyTo::Player { id, .. } if *id == who.id)
-        && src.who.is_some_and(|(id, _)| id == who.id)
+    src.who.is_some_and(|(id, _)| id == who.id)
 }

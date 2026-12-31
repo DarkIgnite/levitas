@@ -191,7 +191,7 @@ impl World {
 
     /// The breath of the dragon perched on its portal.
     pub(super) fn spawn_breath(&mut self, pos: [f64; 3], radius: f32, ticks: i32) -> i32 {
-        self.add_breath(AreaEffectCloud::new_dragon_breath(
+        self.show_cloud(AreaEffectCloud::new_dragon_breath(
             pos,
             BREATH_HARM,
             (radius, 0.0),
@@ -202,7 +202,7 @@ impl World {
 
     /// What a dragon fireball leaves where it bursts.
     pub(super) fn spawn_fireball_cloud(&mut self, pos: [f64; 3]) -> i32 {
-        self.add_breath(AreaEffectCloud::new_dragon_breath(
+        self.show_cloud(AreaEffectCloud::new_dragon_breath(
             pos,
             FIREBALL_HARM,
             (DEFAULT_RADIUS, FIREBALL_GROWTH),
@@ -211,7 +211,7 @@ impl World {
         ))
     }
 
-    fn add_breath(&mut self, cloud: AreaEffectCloud) -> i32 {
+    pub(super) fn show_cloud(&mut self, cloud: AreaEffectCloud) -> i32 {
         let id = next_entity_id();
         self.broadcast(spawn_packet(id, &cloud), None);
         self.broadcast(data_packet(id, &cloud), None);

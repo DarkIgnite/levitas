@@ -471,7 +471,8 @@ impl Villager {
             .copied()
             .unwrap_or("minecraft:plains");
         let mut v = Villager::new(kind);
-        v.profession = Profession::from_name(data.and_then(|d| d.str("profession")).unwrap_or(""));
+        let profession = data.and_then(|d| d.str("profession")).unwrap_or("");
+        v.profession = Profession::from_name(&super::selectors::full_name(profession));
         v.level = data.and_then(|d| d.int("level")).unwrap_or(1).clamp(1, 5) as i32;
         v.xp = nbt.int("Xp").unwrap_or(0) as i32;
         v.gossips = nbt

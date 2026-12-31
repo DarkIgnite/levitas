@@ -470,6 +470,28 @@ impl World {
         &mut self,
         kind: &str,
         pos: [f64; 3],
+        mut nbt: Option<Compound>,
+    ) -> Parsed<selectors::Found> {
+        // Who rides it comes along, one after the other: the data may nest deeply.
+        let mut waiting: Vec<(i32, Compound)> = Vec::new();
+        let riders = riders_of(nbt.as_mut());
+        let made = self.summon_one(kind, pos, nbt)?;
+        waiting.extend(riders.into_iter().map(|r| (made.id, r)));
+        while let Some((under, mut rider)) = waiting.pop() {
+            let kind = super::selectors::full_name(rider.str("id").unwrap_or_default());
+            let riders = riders_of(Some(&mut rider));
+            if let Ok(up) = self.summon_one(&kind, pos, Some(rider)) {
+                self.seat(up.id, under);
+                waiting.extend(riders.into_iter().map(|r| (up.id, r)));
+            }
+        }
+        Ok(made)
+    }
+
+    fn summon_one(
+        &mut self,
+        kind: &str,
+        pos: [f64; 3],
         nbt: Option<Compound>,
     ) -> Parsed<selectors::Found> {
         let failed = || fail("commands.summon.failed", "Unable to summon entity", vec![]);
@@ -537,6 +559,11 @@ impl World {
                 }
                 _ => {}
             }
+            if let Some(state) = nbt.compound("BlockState") {
+                let name = super::selectors::full_name(state.str("Name").unwrap_or_default());
+                let state = state.clone().with("Name", name);
+                nbt.insert("BlockState", state);
+            }
             if let Some(mob) = mobs::MobKind::from_name(kind) {
                 // What the data leaves out is as in any new one.
                 let (health, _) = (nbt.get("Health").is_some(), custom);
@@ -548,7 +575,17 @@ impl World {
                 crate::data_paths::merge(&mut fresh, &nbt);
                 nbt = fresh;
             }
-            self.load_entity(&nbt, cell.chunk());
+            if !self.summon_flying(kind, pos, &nbt) {
+                let kept = |w: &World| w.kept_entities.get(&cell.chunk()).map_or(0, Vec::len);
+                let before = kept(self);
+                self.load_entity(&nbt, cell.chunk());
+                // What Levitas does not know is not left in the world's files.
+                if kept(self) > before {
+                    if let Some(k) = self.kept_entities.get_mut(&cell.chunk()) {
+                        k.truncate(before);
+                    }
+                }
+            }
         }
         let mut found = None;
         self.each_entity(false, &mut |s| {
@@ -558,6 +595,49 @@ impl World {
         });
         let id = found.map(|s| s.id).ok_or_else(failed)?;
         self.found(id).ok_or_else(failed)
+    }
+
+    /// Fireballs, rockets and clouds, which are not kept in the world's files. A fireball
+    /// without a motion goes down.
+    fn summon_flying(&mut self, kind: &str, pos: [f64; 3], nbt: &Compound) -> bool {
+        let motion = saved_entities::triple_of(nbt, "Motion")
+            .filter(|m| m.iter().all(|v| v.is_finite()) && m.iter().any(|v| v.abs() > 1e-6));
+        let dir = motion.unwrap_or([0.0, -1.0, 0.0]);
+        match kind {
+            "minecraft:small_fireball" => self.shoot_fireball(0, "Small Fireball", pos, dir, false),
+            "minecraft:fireball" => self.shoot_fireball(0, "Fireball", pos, dir, true),
+            "minecraft:dragon_fireball" => self.shoot_dragon_fireball(0, pos, dir),
+            "minecraft:firework_rocket" => {
+                let item = nbt.compound("FireworksItem").map(Stack::from_nbt);
+                let stack = item.filter(|s| !s.is_empty()).unwrap_or_else(|| {
+                    Stack::new(ItemInfo::id_of("minecraft:firework_rocket").unwrap_or(0), 1)
+                });
+                let angled = nbt.int("ShotAtAngle").unwrap_or(0) != 0;
+                let vel = motion.unwrap_or([0.0, 0.05, 0.0]);
+                self.launch_rocket(stack, pos, vel, None, None, angled);
+            }
+            "minecraft:area_effect_cloud" => {
+                let potion = nbt
+                    .compound("potion_contents")
+                    .and_then(|p| p.str("potion"));
+                let potion = potion.map(super::selectors::full_name);
+                let potion = potion.and_then(|p| crate::potions::id(&p));
+                let mut cloud = clouds::AreaEffectCloud::new_lingering(pos, potion, None);
+                let float = |key: &str, now: f32| {
+                    nbt.float(key)
+                        .map_or(now, |v| (v as f32).clamp(-32.0, 32.0))
+                };
+                cloud.radius = float("Radius", cloud.radius).max(0.0);
+                cloud.radius_on_use = float("RadiusOnUse", cloud.radius_on_use);
+                cloud.radius_per_tick = float("RadiusPerTick", cloud.radius_per_tick);
+                let int = |key: &str, now: i32| nbt.int(key).map_or(now, |v| v as i32);
+                cloud.duration = int("Duration", cloud.duration);
+                cloud.wait_time = int("WaitTime", cloud.wait_time);
+                self.show_cloud(cloud);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The nearest block of a kind within reach that is loaded.
@@ -1015,6 +1095,16 @@ fn nearest_structure(
         }
     }
     best.map(|(_, kind, at)| (kind, at))
+}
+
+/// Takes the riders out of an entity's data.
+fn riders_of(nbt: Option<&mut Compound>) -> Vec<Compound> {
+    let riders = nbt.and_then(|n| n.remove("Passengers"));
+    riders
+        .iter()
+        .flat_map(|r| r.as_list().unwrap_or_default())
+        .filter_map(|r| r.as_compound().cloned())
+        .collect()
 }
 
 async fn summon(a: Args<'_>) -> Parsed<i32> {

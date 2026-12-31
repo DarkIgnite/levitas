@@ -201,7 +201,7 @@ fn enchanting_the_item_in_hand() {
         3
     );
     assert!(run(&mut w, a, "enchant sharpness 9").contains("higher than the maximum level of 5"));
-    assert!(run(&mut w, a, "enchant Alice nonsense").contains("Unknown enchantment"));
+    assert!(run(&mut w, a, "enchant Alice nonsense").contains("find element"));
     // Smite does not go with sharpness.
     assert!(run(&mut w, a, "enchant Alice smite 1").contains("cannot support"));
 }
@@ -274,44 +274,4 @@ fn spawnpoint_sets_a_respawn_that_needs_no_bed() {
     p.load_nbt(&nbt);
     assert!(p.respawn_forced);
     assert_eq!(p.respawn, Some(BlockPos::new(10, -60, 12)));
-}
-
-// TEMPORARY
-#[tokio::test]
-async fn explore() {
-    let Ok(path) = std::env::var("LINES") else {
-        return;
-    };
-    let mut realm = super::crossing_tests::Realm::new(super::crossing_tests::temp_dir(), 4096);
-    let (_a, mut fa, _) = realm.player(Dimension::Overworld, "Anna", [0.5, -60.0, 0.5]);
-    let (_b, mut fb, _) = realm.player(Dimension::Overworld, "Ben", [3.5, -60.0, 0.5]);
-    let id = _a;
-    for i in [_a, _b] {
-        realm
-            .at(Dimension::Overworld)
-            .players
-            .get_mut(&i)
-            .unwrap()
-            .level = 4;
-    }
-    for line in std::fs::read_to_string(path).unwrap().lines() {
-        if let Some(n) = line.strip_prefix('#') {
-            realm.tick(n.trim().parse().unwrap()).await;
-            println!(
-                "-- {n} ticks; Anna: {:?}; Ben: {:?}",
-                told(&mut fa),
-                told(&mut fb)
-            );
-            continue;
-        }
-        told(&mut fa);
-        told(&mut fb);
-        realm.at(Dimension::Overworld).command(id, line);
-        realm.deliver().await;
-        println!("> {line}\n{}", told(&mut fa).trim_end());
-        let b = told(&mut fb);
-        if !b.is_empty() {
-            println!("   Ben hears: {}", b.trim_end());
-        }
-    }
 }

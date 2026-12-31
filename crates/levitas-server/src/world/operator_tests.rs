@@ -341,6 +341,19 @@ fn execute_goes_through_its_parts_one_by_one() {
             ),
             ("ride Ben dismount", "stopped riding"),
             (
+                "summon pig 5 -60 5 {Passengers:[{id:\"zombie\",Tags:[\"up\"]}]}",
+                "Summoned new Pig",
+            ),
+            (
+                "execute as @e[tag=up] on vehicle run say oink",
+                "[Pig] oink",
+            ),
+            (
+                "summon area_effect_cloud 5 -60 5 {Tags:[\"cl\"],Radius:1f}",
+                "Summoned",
+            ),
+            ("summon mannequin", "Unable to summon"),
+            (
                 "execute store result storage t:t a.b double 0.5 run scoreboard players get #n x",
                 "has 2",
             ),
