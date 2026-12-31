@@ -157,6 +157,7 @@ impl World {
     /// Hits something that is neither a mob nor a player. Returns whether it is one.
     pub(super) fn hit_thing(&mut self, attacker: i32, target: i32) -> bool {
         self.deflect_fireball(attacker, target)
+            || super::breezes::deflect_charge(self, attacker, target)
             || self.hit_bullet(target)
             || self.hit_boat(attacker, target)
             || self.hit_cart(attacker, target)

@@ -853,14 +853,22 @@ impl World {
                 tenths,
             );
         }
-        let kind = if player.is_some() {
+        let kind_name = if player.is_some() {
             "minecraft:player_attack"
         } else {
             "minecraft:explosion"
         };
         let kind = SyncedRegistry::get("minecraft:damage_type")
-            .and_then(|r| r.id_of(kind))
+            .and_then(|r| r.id_of(kind_name))
             .unwrap_or(0);
+        let victim = super::conditions::Subject {
+            id: d.id,
+            ..super::conditions::Subject::of(entity_type::ENDER_DRAGON, d.pos)
+        };
+        if let Some(p) = player {
+            let harm = self.harm(kind_name, player, amount, damage);
+            self.hurt_entity(p, &victim, &harm);
+        }
         let cause = player.map_or(0, |p| p + 1);
         self.tell_fight_viewers(
             Writer::packet(clientbound::DAMAGE_EVENT)
@@ -880,9 +888,9 @@ impl World {
             d.enter(Phase::Dying);
             // A bed or crystal finishing it off counts for who hurt it just before.
             if let Some((p, _)) = d.hunter {
-                let kind = entity_type::ENDER_DRAGON;
-                self.stat(p, stat_type::KILLED, kind, 1);
-                self.advance(p, super::advancements::Trigger::KilledEntity(kind));
+                self.stat(p, stat_type::KILLED, entity_type::ENDER_DRAGON, 1);
+                let harm = self.harm(kind_name, player, amount, damage);
+                self.killed_entity(p, victim, harm);
             }
         } else if d.phase.is_sitting() {
             d.sitting_damage += damage;

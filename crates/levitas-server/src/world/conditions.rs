@@ -263,7 +263,7 @@ impl Subject {
 #[derive(Clone, Default)]
 pub struct Harm {
     /// The damage type (`minecraft:arrow`, ...).
-    pub kind: &'static str,
+    pub kind: String,
     /// What hit (an arrow) and who is behind it (the archer).
     pub direct: Option<Subject>,
     pub source: Option<Subject>,
@@ -980,7 +980,7 @@ impl World {
                             return false;
                         };
                         let tag = format!("#{}", id.trim_start_matches('#'));
-                        let has = set_contains("minecraft:damage_type", &Tag::String(tag), h.kind);
+                        let has = set_contains("minecraft:damage_type", &Tag::String(tag), &h.kind);
                         has == (t.int("expected").unwrap_or(1) != 0)
                     })
                 })

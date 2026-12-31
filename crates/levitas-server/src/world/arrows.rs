@@ -52,6 +52,8 @@ pub struct Shot {
     pub trident: Option<Stack>,
     /// A spectral arrow (its glow is the `hit_effect`).
     pub spectral: bool,
+    /// What shot it: a bow or crossbow.
+    pub weapon: Option<Box<Stack>>,
 }
 
 pub struct Arrow {
@@ -77,6 +79,9 @@ pub struct Arrow {
     pub(super) returning: bool,
     /// Whether a trident already hit something (it then drops away).
     pub(super) dealt: bool,
+    /// What a player shot it with, and what it has killed so far.
+    weapon: Option<Box<Stack>>,
+    victims: Vec<super::conditions::Subject>,
 }
 
 /// Who an arrow hits.
@@ -106,6 +111,7 @@ impl World {
             pierce,
             trident,
             spectral,
+            weapon,
         } = shot;
         let length = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
             .sqrt()
@@ -139,6 +145,8 @@ impl World {
             spectral,
             returning: false,
             dealt: false,
+            weapon,
+            victims: Vec::new(),
         };
         for packet in arrow_spawn(id, &arrow) {
             self.broadcast(packet, None);
@@ -184,7 +192,8 @@ impl World {
                 continue;
             }
             let burning = arrow.flaming;
-            let hit = self.fly(&mut arrow);
+            let missile = arrow.missile(id);
+            let hit = self.with_missile(missile, |w| w.fly(&mut arrow));
             if arrow.flaming && !burning {
                 // The dragon threw it back alight.
                 self.broadcast(
@@ -204,7 +213,10 @@ impl World {
                     self.arrows.insert(id, arrow);
                 }
                 Some(Hit::Block) => {
-                    self.projectile_landed(arrow.pos, arrow.vel, true, arrow.shooter);
+                    let missile = arrow.missile(id);
+                    self.with_missile(missile, |w| {
+                        w.projectile_landed(arrow.pos, arrow.vel, true, arrow.shooter);
+                    });
                     self.shoot_flower(arrow.pos, arrow.vel);
                     arrow.stuck = Some(0);
                     arrow.vel = [0.0; 3];
@@ -238,7 +250,7 @@ impl World {
                             arrow.pos[2] - arrow.vel[2] * 4.0,
                         ];
                         if self.shield_faces(pid, from) {
-                            self.arrow_hits(&arrow, hit);
+                            self.arrow_hits(id, &mut arrow, hit);
                             arrow.vel = arrow.vel.map(|v| v * -0.1);
                             arrow.pos = [
                                 arrow.pos[0] + arrow.vel[0] * 5.0,
@@ -253,7 +265,8 @@ impl World {
                     // A trident falls away from what it hit; it stays to be picked up.
                     if arrow.trident.is_some() {
                         if !arrow.dealt {
-                            self.trident_hits(&mut arrow, hit);
+                            let missile = arrow.missile(id);
+                            self.with_missile(missile, |w| w.trident_hits(&mut arrow, hit));
                         }
                         self.arrows.insert(id, arrow);
                         continue;
@@ -261,14 +274,14 @@ impl World {
                     // Piercing: on through the mob, to the next.
                     if let Hit::Mob(mid) = hit {
                         if arrow.pierce > 0 {
-                            self.arrow_hits(&arrow, hit);
+                            self.arrow_hits(id, &mut arrow, hit);
                             arrow.pierce -= 1;
                             arrow.pierced.push(mid);
                             self.arrows.insert(id, arrow);
                             continue;
                         }
                     }
-                    self.arrow_hits(&arrow, hit);
+                    self.arrow_hits(id, &mut arrow, hit);
                     self.broadcast(items::remove_entity(id), None);
                 }
             }
@@ -372,7 +385,30 @@ impl World {
         None
     }
 
-    fn arrow_hits(&mut self, arrow: &Arrow, hit: Hit) {
+    /// An arrow hits something, and what it kills is remembered: more may follow.
+    fn arrow_hits(&mut self, id: i32, arrow: &mut Arrow, hit: Hit) {
+        let missile = arrow.missile(id);
+        let target = match hit {
+            Hit::Player(id) | Hit::Mob(id) => id,
+            Hit::Block | Hit::Gone => return,
+        };
+        let lives = |w: &World| match w.players.get(&target) {
+            Some(p) => p.alive,
+            None => w.mobs.get(&target).is_some_and(|m| m.alive()),
+        };
+        let shooter = arrow.shooter;
+        let victim = (arrow.by_player && self.awaits(shooter, "minecraft:killed_by_arrow"))
+            .then(|| self.subject(target).filter(|_| lives(self)))
+            .flatten();
+        self.with_missile(missile, |w| w.arrow_strikes(arrow, hit));
+        if let Some(victim) = victim.filter(|_| !lives(self)) {
+            arrow.victims.push(victim);
+            let weapon = arrow.weapon.as_deref().copied().unwrap_or(Stack::EMPTY);
+            self.killed_by_arrow(shooter, &arrow.victims, weapon);
+        }
+    }
+
+    fn arrow_strikes(&mut self, arrow: &Arrow, hit: Hit) {
         let speed = arrow.vel.iter().map(|v| v * v).sum::<f64>().sqrt();
         let mut damage = (speed * arrow.base_damage).ceil();
         if arrow.critical {
@@ -709,6 +745,20 @@ impl Arrow {
         self.pos
     }
 
+    /// It, as what strikes something.
+    fn missile(&self, id: i32) -> super::deeds::Missile {
+        super::deeds::Missile {
+            id,
+            name: self.entity_name(),
+            pos: self.pos,
+            kind: if self.trident.is_some() {
+                "minecraft:trident"
+            } else {
+                "minecraft:arrow"
+            },
+        }
+    }
+
     /// The type of entity it is.
     pub(super) fn entity_name(&self) -> &'static str {
         if self.trident.is_some() {
@@ -756,6 +806,9 @@ impl Arrow {
         if self.trident.is_some() {
             nbt.insert("DealtDamage", self.dealt);
         }
+        if let Some(weapon) = &self.weapon {
+            nbt.insert("weapon", weapon.to_nbt());
+        }
         nbt
     }
 
@@ -792,6 +845,10 @@ impl Arrow {
             trident: trident.then_some(item).filter(|s| !s.is_empty()),
             returning: false,
             dealt: nbt.int("DealtDamage").unwrap_or(0) != 0,
+            weapon: nbt
+                .compound("weapon")
+                .map(|w| Box::new(Stack::from_nbt(w))),
+            victims: Vec::new(),
         })
     }
 
@@ -860,8 +917,10 @@ mod tests {
             spectral: false,
             returning: false,
             dealt: false,
+            weapon: None,
+            victims: Vec::new(),
         };
-        w.arrow_hits(&arrow, Hit::Player(id));
+        w.arrow_strikes(&arrow, Hit::Player(id));
         let effect = w.players[&id]
             .effect(levitas_registry::mob_effect::SPEED)
             .expect("swiftness");
@@ -891,8 +950,10 @@ mod tests {
             spectral: false,
             returning: false,
             dealt: false,
+            weapon: None,
+            victims: Vec::new(),
         };
-        w.arrow_hits(&arrow, Hit::Player(id));
+        w.arrow_strikes(&arrow, Hit::Player(id));
         let slow = w.players[&id]
             .effect(levitas_registry::mob_effect::SLOWNESS)
             .expect("slowness");
@@ -904,7 +965,7 @@ mod tests {
         };
         w.players.get_mut(&id).unwrap().health = 20.0;
         w.clear_effects(id);
-        w.arrow_hits(&plain, Hit::Player(id));
+        w.arrow_strikes(&plain, Hit::Player(id));
         assert!(w.players[&id]
             .effect(levitas_registry::mob_effect::SLOWNESS)
             .is_none());
@@ -939,8 +1000,10 @@ mod tests {
             spectral: false,
             returning: false,
             dealt: false,
+            weapon: None,
+            victims: Vec::new(),
         };
-        w.arrow_hits(&arrow, Hit::Mob(mob_id));
+        w.arrow_strikes(&arrow, Hit::Mob(mob_id));
         let effect = w.mobs[&mob_id]
             .effect(levitas_registry::mob_effect::SLOWNESS)
             .expect("slowness");

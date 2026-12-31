@@ -527,6 +527,7 @@ impl World {
         self.players.get_mut(&id).expect("checked").riding = Some(target);
         self.broadcast(passengers(target, Some(id)), None);
         self.move_player(id, Some(at), None, true);
+        self.boarded(id);
     }
 
     /// A rider gets off their horse, beside it. Returns whether they were on one.

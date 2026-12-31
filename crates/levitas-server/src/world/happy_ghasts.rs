@@ -856,6 +856,7 @@ fn mount(w: &mut World, player: i32, id: i32, mob: &mut Mob) {
     w.broadcast(passengers(id, riders.as_slice()), None);
     let at = seat(mob, riders.len - 1);
     w.move_player(player, Some(at), None, true);
+    w.boarded(player);
 }
 
 /// Puts a player who came through a portal on the happy ghast `id` back in a seat.

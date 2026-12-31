@@ -824,6 +824,9 @@ impl World {
                 }
                 self.block_entities.insert(pos, entity);
                 if rolled {
+                    if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(&pos) {
+                        c.unopened = nbt.str("LootTable").map(Box::from);
+                    }
                     self.draw_loot_maps(pos);
                 }
                 rolled

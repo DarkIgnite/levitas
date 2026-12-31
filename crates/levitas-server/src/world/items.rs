@@ -35,6 +35,8 @@ pub struct ItemEntity {
     pickup_delay: u32,
     /// The player who threw it, to blame for the noise it makes.
     thrower: Option<i32>,
+    /// The mob that threw it: an allay bringing it.
+    pub(super) brought_by: Option<i32>,
     /// Players who have it shown: those with its chunk loaded.
     pub(super) viewers: HashSet<i32>,
 }
@@ -51,6 +53,11 @@ impl ItemEntity {
     /// Whether its pickup delay is over.
     pub(super) fn can_be_picked_up(&self) -> bool {
         self.pickup_delay == 0
+    }
+
+    /// The player who threw it, if one did since the server started.
+    pub(super) fn thrower(&self) -> Option<i32> {
+        self.thrower
     }
 
     #[cfg(test)]
@@ -113,6 +120,7 @@ impl ItemEntity {
             age: nbt.int("Age").unwrap_or(0) as i32,
             pickup_delay: nbt.int("PickupDelay").unwrap_or(0).max(0) as u32,
             thrower: None,
+            brought_by: None,
             viewers: HashSet::new(),
         })
     }
@@ -185,6 +193,7 @@ impl World {
             age: 0,
             pickup_delay,
             thrower: None,
+            brought_by: None,
             viewers: HashSet::new(),
         };
         item.viewers = self.watchers_of(chunk_of(pos));
@@ -477,6 +486,9 @@ impl World {
         );
         for update in updates {
             self.send(player_id, update);
+        }
+        if let Some(by) = item.brought_by {
+            self.player_takes(player_id, item.stack, by);
         }
         if left == 0 {
             self.broadcast(remove_entity(id), None);

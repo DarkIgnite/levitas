@@ -37,6 +37,16 @@ impl Thrown {
         self.owner = Some(uuid);
     }
 
+    /// It, as what strikes something.
+    fn missile(&self) -> super::deeds::Missile {
+        super::deeds::Missile {
+            id: 0,
+            name: self.kind.name(),
+            pos: self.pos,
+            kind: "minecraft:thrown",
+        }
+    }
+
     pub(super) fn is_pearl(&self) -> bool {
         self.kind == ThrownKind::EnderPearl
     }
@@ -214,19 +224,21 @@ impl World {
     /// Throws what player `id` holds in `hand`, if it is something thrown. Returns
     /// whether it was.
     pub(super) fn throw_held(&mut self, id: i32, hand: i32) -> bool {
-        let tick = self.tick;
         let Some(p) = self.players.get(&id) else {
             return false;
         };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
+        if stack.is_named("minecraft:wind_charge") {
+            return self.throw_wind_charge(id, slot);
+        }
         let Some(kind) = stack.info().and_then(|i| ThrownKind::of_item(i.name)) else {
             return false;
         };
         if !p.alive || stack.is_empty() {
             return true;
         }
-        if kind == ThrownKind::EnderPearl && tick < p.pearl_ready {
+        if self.on_cooldown(id, &stack) {
             return true;
         }
         let (eye, look, _) = p.eye_ray();
@@ -254,17 +266,7 @@ impl World {
             let update = p.inventory.set_slot_packet(slot);
             self.send(id, update);
         }
-        if kind == ThrownKind::EnderPearl {
-            let p = self.players.get_mut(&id).expect("player exists");
-            p.pearl_ready = tick + PEARL_COOLDOWN;
-            // Greys the pearl out in the hotbar for the second it cannot be thrown.
-            self.send(
-                id,
-                Writer::packet(clientbound::COOLDOWN)
-                    .string("minecraft:ender_pearl")
-                    .varint(PEARL_COOLDOWN as i32),
-            );
-        }
+        self.start_cooldown(id, &stack);
         true
     }
 
@@ -465,7 +467,9 @@ impl World {
                 } else {
                     0.001
                 };
-                self.hit_mob(id, damage, thrower, away, "minecraft:thrown");
+                self.with_missile(t.missile(), |w| {
+                    w.hit_mob(id, damage, thrower, away, "minecraft:thrown")
+                });
             }
             (ThrownKind::Snowball | ThrownKind::Egg, Hit::Player(id)) => {
                 self.push_player(id, [away[0] * 0.2, 0.1, away[1] * 0.2]);

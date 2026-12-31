@@ -868,7 +868,11 @@ fn harmless_bolt(w: &mut World, at: [f64; 3]) {
             .varint(0),
         None,
     );
-    w.bolts.push((id, w.tick + BOLT_TICKS));
+    let bolt = super::conditions::Subject {
+        id,
+        ..super::conditions::Subject::named("minecraft:lightning_bolt", at)
+    };
+    w.bolts.push((bolt, w.tick + BOLT_TICKS));
     let pitch = 0.8 + w.rng.f64() as f32 * 0.2;
     w.weather_sound(
         "minecraft:entity.lightning_bolt.thunder",

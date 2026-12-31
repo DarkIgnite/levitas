@@ -527,6 +527,16 @@ impl World {
                 tool.enchants.level_of("minecraft:silk_touch") > 0,
             )
         });
+        let (inside, tool) = (
+            match self.block_entities.get(&pos) {
+                Some(BlockEntity::Beehive(h)) => h.bees.len(),
+                _ => 0,
+            },
+            self.players
+                .get(&id)
+                .map_or(Stack::EMPTY, |p| p.inventory.held(p.held)),
+        );
+        self.nest_destroyed(id, state, tool, inside);
         let has_bees = matches!(
             self.block_entities.get(&pos),
             Some(BlockEntity::Beehive(h)) if !h.bees.is_empty()

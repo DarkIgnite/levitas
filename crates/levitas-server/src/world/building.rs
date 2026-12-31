@@ -17,6 +17,16 @@ const SOUND_CATEGORY_BLOCKS: i32 = 4;
 const WOODEN_BUTTON_TICKS: u64 = 30;
 const STONE_BUTTON_TICKS: u64 = 20;
 
+/// What came of using an item on a block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Used {
+    /// The item did something to the block, or was placed.
+    Item,
+    /// The block was used, whatever was held: a door, a chest.
+    Block,
+    Nothing,
+}
+
 impl World {
     pub(super) fn use_item_on(
         &mut self,
@@ -30,39 +40,70 @@ impl World {
         let Some(p) = self.players.get(&id) else {
             return;
         };
+        let held = p.inventory.slots[p.hand_slot(hand)];
+        let before = self.block(pos);
+        if self.on_cooldown(id, &held) {
+            self.resync_around(id, pos);
+            return self.ack(id, sequence);
+        }
+        let used = self.use_on_block(id, hand, pos, face, cursor);
+        self.ack(id, sequence);
+        match used {
+            Used::Item => self.item_used_on(id, pos, before, held),
+            Used::Block => self.block_clicked(id, pos, held),
+            Used::Nothing => {}
+        }
+    }
+
+    /// Uses what a player holds on a block, or the block itself.
+    fn use_on_block(
+        &mut self,
+        id: i32,
+        hand: i32,
+        pos: BlockPos,
+        face: i32,
+        cursor: [f32; 3],
+    ) -> Used {
+        let Some(p) = self.players.get(&id) else {
+            return Used::Nothing;
+        };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
         let (alive, survival) = (p.alive, p.survival());
         let (yaw, pitch, sneaking) = (p.yaw, p.pitch, p.sneaking);
         let Some(face) = Dir::from_face(face).filter(|_| alive) else {
-            return self.ack(id, sequence);
+            return Used::Nothing;
         };
 
         if self.is_off_limits(id, pos) {
             self.resync_around(id, offset(pos, face));
-            return self.ack(id, sequence);
+            return Used::Nothing;
         }
 
         // Using a container or a door works unless sneaking with something in hand.
         let clicked = self.block(pos);
         let may_use = hand == 0 && !(sneaking && !stack.is_empty());
         if hand == 0 && self.use_bell(id, pos, clicked, face, cursor[1]) {
-            return self.ack(id, sequence);
+            return Used::Block;
         }
         if hand == 0 && self.use_fence(id, pos, clicked) {
-            return self.ack(id, sequence);
+            return Used::Block;
         }
         if self.use_hive(id, slot, pos, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
         if hand == 0 && super::kin::block_used(self, id, slot, pos, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
+        }
+        if may_use
+            && (self.open_container(id, pos, clicked)
+                || self.use_dragon_egg(pos, clicked)
+                || self.interact(id, pos, clicked))
+        {
+            return Used::Block;
         }
         if may_use
             && (self.use_sign(id, slot, pos, clicked)
-                || self.open_container(id, pos, clicked)
-                || self.use_dragon_egg(pos, clicked)
-                || self.interact(id, pos, clicked)
                 || self.use_farm_block(id, slot, pos, clicked)
                 || self.use_decorated_pot(id, slot, pos, clicked)
                 || self.use_shelf(id, slot, pos, clicked, face, cursor)
@@ -72,7 +113,7 @@ impl World {
                 || self.use_flower_pot(id, slot, pos, clicked)
                 || self.use_respawn_anchor(id, slot, pos, clicked))
         {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
 
         if self.place_minecart(id, slot, pos)
@@ -80,16 +121,16 @@ impl World {
             || self.place_armor_stand(id, slot, pos, face)
             || self.place_crystal(id, slot, pos)
         {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
         if self.use_rocket_on(id, slot, pos, face) {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
         if !stack.is_empty() && self.start_brushing(id, hand, pos, face, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
         if !stack.is_empty() && self.use_tool_on_block(id, slot, pos, face, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
 
         let block_state = stack.info().map_or(block::AIR, |i| i.block);
@@ -134,6 +175,7 @@ impl World {
                         self.sign_placed(id, q);
                         self.try_build_golem(q);
                         super::kin::block_placed(self, id, q, placed);
+                        self.placed_block(id, q, stack);
                     }
                     let used = self.players[&id].inventory.slots[slot].item;
                     self.stat(id, levitas_registry::stat_type::USED, used, 1);
@@ -143,12 +185,13 @@ impl World {
                         let update = p.inventory.set_slot_packet(slot);
                         self.send(id, update);
                     }
+                    return Used::Item;
                 }
                 // Undo whatever the client predicted around the click.
                 _ => self.resync_around(id, offset(pos, face)),
             }
         }
-        self.ack(id, sequence);
+        Used::Nothing
     }
 
     /// Whether any of the blocks would overlap a player.

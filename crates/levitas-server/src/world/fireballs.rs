@@ -184,7 +184,17 @@ impl World {
                     self.projectile_landed(before, f.vel, false, f.shooter);
                     self.shoot_flower(before, f.vel);
                 }
-                self.fireball_hits(&f, before, hit);
+                let missile = super::deeds::Missile {
+                    id,
+                    name: match (f.dragon, f.large) {
+                        (true, _) => "minecraft:dragon_fireball",
+                        (_, true) => "minecraft:fireball",
+                        _ => "minecraft:small_fireball",
+                    },
+                    pos: f.pos,
+                    kind: "minecraft:fireball",
+                };
+                self.with_missile(missile, |w| w.fireball_hits(&f, before, hit));
                 continue;
             }
             // Speeding up along the flight, as clients also do.

@@ -54,6 +54,8 @@ pub struct Lowered {
     since: u64,
     /// What it struck lately, and when.
     struck: Vec<(i32, u64)>,
+    /// The mobs and players this charge has hurt.
+    speared: Vec<i32>,
     shown: u64,
 }
 
@@ -360,6 +362,7 @@ pub(super) fn lower(w: &mut World, id: i32, hand: i32) -> bool {
             item: p.inventory.slots[p.hand_slot(hand)].item,
             since: tick,
             struck: Vec::new(),
+            speared: Vec::new(),
             shown: 0,
         }));
         w.play_sound_at(k.sound, at, 1.0, 1.0, None);
@@ -451,7 +454,12 @@ fn strike(w: &mut World, id: i32, l: &mut Lowered, k: Kinetic, t: u32) {
             throws,
             away,
         };
-        hit |= super::spears::land(w, victim, &blow);
+        let landed = super::spears::land(w, victim, &blow);
+        hit |= landed;
+        if landed && !l.speared.contains(&victim) {
+            l.speared.push(victim);
+            w.speared(id, l.speared.len());
+        }
     }
     if pushes {
         hit |= super::spears::push_tnt(w, &mut l.struck, range, from, dir, away);

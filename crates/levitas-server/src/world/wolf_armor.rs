@@ -158,6 +158,7 @@ impl World {
                 self.send_to_viewers(mob, armor_packet(id, Stack::EMPTY));
                 self.play_sound_at("minecraft:item.armor.unequip_wolf", mob.pos, 1.0, 1.0, None);
                 self.scatter_item(mob.pos, armor);
+                self.sheared_off(player, super::conditions::Subject::mob(id, mob), armor);
                 if survival {
                     self.damage_item(player, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
                 }

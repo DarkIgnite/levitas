@@ -92,6 +92,7 @@ impl World {
             }
             "minecraft:target" => {
                 if let Some(Who::Player(id)) = owner {
+                    self.target_hit(id, strength(hit, pos));
                     self.stat(
                         id,
                         levitas_registry::stat_type::CUSTOM,

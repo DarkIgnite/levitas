@@ -190,6 +190,22 @@ struct Charge {
     age: u32,
 }
 
+impl Charge {
+    /// It, as what strikes something at `at`.
+    fn missile(&self, id: i32, at: [f64; 3]) -> super::deeds::Missile {
+        super::deeds::Missile {
+            id,
+            name: if self.small {
+                "minecraft:wind_charge"
+            } else {
+                "minecraft:breeze_wind_charge"
+            },
+            pos: at,
+            kind: "minecraft:wind_charge",
+        }
+    }
+}
+
 /// The wind charges in flight, by entity ID.
 #[derive(Default)]
 struct Charges(HashMap<i32, Charge>);
@@ -395,6 +411,27 @@ pub(super) fn shoot_small_charge(w: &mut World, shooter: i32, from: [f64; 3], ve
     super::vibrations::shot(w, shooter, from);
 }
 
+/// A player hits a wind charge: it flies on the way they look, as theirs. Returns whether
+/// `target` is one.
+pub(super) fn deflect_charge(w: &mut World, player: i32, target: i32) -> bool {
+    let Some(look) = w.players.get(&player).map(|p| p.eye_ray().1) else {
+        return false;
+    };
+    if !w.kin_state.contains_key(STATE_KEY) {
+        return false;
+    }
+    let Some(c) = charges(w).0.get_mut(&target) else {
+        return false;
+    };
+    let speed = distance(c.vel, [0.0; 3]).max(CHARGE_SPEED);
+    c.vel = look.map(|v| v * speed);
+    c.shooter = player;
+    c.age = 0;
+    let sync = charge_sync(target, c);
+    w.broadcast(sync, None);
+    true
+}
+
 fn charges(w: &mut World) -> &mut Charges {
     let entry = w
         .kin_state
@@ -519,7 +556,40 @@ pub(super) fn ticks_randomly(_state: u16) -> bool {
     false
 }
 
+/// How fast a player throws a wind charge, in blocks a tick, and how wildly.
+const THROW_SPEED: f64 = 1.5;
+const THROW_SPREAD: f64 = 0.0172;
+
 impl World {
+    /// A player throws a wind charge from `slot`, once every ten ticks. Returns true: it
+    /// is used up either way.
+    pub(super) fn throw_wind_charge(&mut self, id: i32, slot: usize) -> bool {
+        let Some(p) = self.players.get(&id) else {
+            return true;
+        };
+        let stack = p.inventory.slots[slot];
+        if !p.alive || self.on_cooldown(id, &stack) {
+            return true;
+        }
+        let (eye, look, _) = p.eye_ray();
+        let survival = p.survival();
+        let mut dir = look;
+        for v in &mut dir {
+            *v += (self.rng.f64() - 0.5) * 2.0 * THROW_SPREAD;
+        }
+        shoot_small_charge(self, id, eye, dir.map(|v| v * THROW_SPEED));
+        self.stat(id, levitas_registry::stat_type::USED, stack.item, 1);
+        self.start_cooldown(id, &stack);
+        if survival {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.inventory.take(slot, 1);
+                let update = p.inventory.set_slot_packet(slot);
+                self.send(id, update);
+            }
+        }
+        true
+    }
+
     /// A breeze's turn: choosing a target, shooting, hopping and moving.
     fn tick_breeze(&mut self, id: i32, mob: &mut Mob, b: &mut Breeze) {
         mob.target = None;
@@ -891,7 +961,10 @@ impl World {
             match hit {
                 Some(target) => {
                     if target.is_none() {
-                        self.projectile_landed(at, c.vel, false, c.shooter);
+                        let missile = c.missile(cid, at);
+                        self.with_missile(missile, |w| {
+                            w.projectile_landed(at, c.vel, false, c.shooter);
+                        });
                         self.shoot_flower(at, c.vel);
                     }
                     self.wind_burst(cid, &c, at, target);
@@ -918,8 +991,8 @@ impl World {
         let player = self
             .players
             .iter()
-            .find(|(_, pl)| {
-                pl.alive && pl.mode != GAME_MODE_SPECTATOR && inside(pl.pos, PLAYER_SIZE)
+            .find(|(&pid, pl)| {
+                pid != shooter && pl.alive && pl.mode != GAME_MODE_SPECTATOR && inside(pl.pos, PLAYER_SIZE)
             })
             .map(|(&pid, _)| Foe::Player(pid));
         player.or_else(|| {
@@ -946,15 +1019,24 @@ impl World {
         };
         let horizontal = c.vel[0].hypot(c.vel[2]).max(1e-9);
         let away = [c.vel[0] / horizontal, c.vel[2] / horizontal];
+        let missile = c.missile(cid, at);
+        let before = self.missile.replace(missile);
+        let by_player = self.players.contains_key(&c.shooter).then_some(c.shooter);
         match target {
             Some(Foe::Player(pid)) => {
-                self.damage_from(pid, DIRECT_DAMAGE, Damage::Mob("Breeze"), Some(c.shooter));
+                let kind = if by_player.is_some() {
+                    Damage::WindCharge("a player")
+                } else {
+                    Damage::WindCharge("Breeze")
+                };
+                self.damage_from(pid, DIRECT_DAMAGE, kind, Some(c.shooter));
             }
             Some(Foe::Mob(mid)) => {
-                self.hit_mob(mid, DIRECT_DAMAGE, None, away, "minecraft:wind_charge");
+                self.hit_mob(mid, DIRECT_DAMAGE, by_player, away, "minecraft:wind_charge");
             }
             None => {}
         }
+        self.missile = before;
         // Everything near is thrown away from the burst, by how close its feet are,
         // in the direction of its eyes.
         let push_from = |feet: [f64; 3], eye: [f64; 3]| -> Option<[f64; 3]> {
@@ -979,6 +1061,9 @@ impl World {
                     pushed.push((pid, v));
                 }
             }
+        }
+        for &(pid, _) in &pushed {
+            self.blown_up(pid, at, Some(missile), c.small);
         }
         for (&mid, m) in &mut self.mobs {
             if mid == c.shooter

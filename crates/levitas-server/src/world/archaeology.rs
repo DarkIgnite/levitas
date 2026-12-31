@@ -258,6 +258,7 @@ impl World {
             let seed = e.seed;
             let mut rolled = [Stack::EMPTY; 1];
             self.loot.fill(&table, seed, &mut rolled);
+            self.loot_generated(id, &table);
             if let Some(BlockEntity::Brushable(e)) = self.block_entities.get_mut(&b.pos) {
                 e.item = rolled[0];
             }

@@ -355,6 +355,7 @@ impl World {
         self.players.get_mut(&id).expect("checked above").riding = Some(target);
         self.broadcast(packet, None);
         self.move_player(id, Some(at), None, true);
+        self.boarded(id);
         true
     }
 

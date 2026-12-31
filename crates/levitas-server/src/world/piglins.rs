@@ -38,6 +38,7 @@
 //! within 7 blocks unless already attacking, and baby hoglins run when hurt.
 
 use super::equipment::{self, MAIN_HAND, OFF_HAND};
+use super::conditions::Subject;
 use super::mobs::{Mob, MobKind};
 use super::monsters::{horizontal_distance, yaw_towards};
 use super::*;
@@ -706,6 +707,7 @@ impl World {
         let Some((iid, mut stack, pork)) = found else {
             return;
         };
+        self.mob_takes(iid, || Subject::mob(id, mob));
         self.take_one_item(iid, id);
         stack.count = 1;
         mob.persistent = true;
@@ -782,6 +784,7 @@ impl World {
         let s = state(mob);
         s.seek = None;
         s.seek_ticks = 0;
+        self.mob_takes(iid, || Subject::mob(id, mob));
         self.take_one_item(iid, id);
         stack.count = 1;
         mob.persistent = true;

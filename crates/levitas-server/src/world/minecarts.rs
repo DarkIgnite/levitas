@@ -521,6 +521,7 @@ impl World {
         self.players.get_mut(&id).expect("checked above").riding = Some(target);
         self.broadcast(passengers(target, Some(id)), None);
         self.move_player(id, Some(at), None, true);
+        self.boarded(id);
         true
     }
 
@@ -613,6 +614,9 @@ impl World {
     /// Opens a chest minecart's 27 slots.
     fn open_cart_chest(&mut self, id: i32, cart_id: i32) {
         if let Some(mut cart) = self.carts.remove(&cart_id) {
+            if let Some((table, _)) = &cart.loot {
+                self.loot_generated(id, table);
+            }
             self.roll_cart_loot(&mut cart);
             self.carts.insert(cart_id, cart);
         }

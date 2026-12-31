@@ -48,10 +48,12 @@ mod crossing;
 #[cfg(test)]
 mod crossing_tests;
 mod crystals;
+mod cooldowns;
 mod deeds;
 mod devices;
 pub mod dimension;
 mod dispensing;
+mod doings;
 mod dolphins;
 mod dragon;
 mod dragon_egg;
@@ -161,6 +163,7 @@ mod vibrations;
 mod village_life;
 mod villagers;
 mod wardens;
+mod ways;
 mod weather;
 mod withers;
 mod wolf_armor;
@@ -671,12 +674,11 @@ struct Player {
     /// Ticks spent standing in a portal, and ticks until one may take them again.
     portal_ticks: u32,
     portal_cooldown: u32,
-    /// The tick from which an ender pearl can be thrown again.
-    pearl_ready: u64,
+    /// What cannot be used again yet.
+    cooldowns: cooldowns::Cooldowns,
+    ways: ways::Ways,
     /// Whether they are watching the credits, on their way out of the End.
     credits: bool,
-    /// The tick from which chorus fruit can be eaten again.
-    chorus_ready: u64,
     /// The boat or minecart the player sits in.
     riding: Option<i32>,
     /// Whether the player holds the forward key (to push a minecart).
@@ -790,9 +792,9 @@ impl Player {
             op: false,
             portal_ticks: 0,
             portal_cooldown: 0,
-            pearl_ready: 0,
+            cooldowns: Default::default(),
+            ways: Default::default(),
             credits: false,
-            chorus_ready: 0,
             riding: None,
             forward: false,
             input: 0,
@@ -897,6 +899,8 @@ struct World {
     mobs: HashMap<i32, mobs::Mob>,
     /// The mob whose turn it is: `tick_mobs` takes it out of `mobs` meanwhile.
     acting: Option<mobs::Acting>,
+    /// The projectile that hits right now, while its damage is dealt (`deeds.rs`).
+    missile: Option<deeds::Missile>,
     /// What the acting mob gets back for its blows, once its turn is over.
     retaliations: Vec<mobs::Retaliation>,
     /// The cats, ocelots and wolves other mobs keep away from, listed anew every tick
@@ -948,7 +952,7 @@ struct World {
     /// Fishing bobbers out, by entity ID.
     bobbers: HashMap<i32, fishing::Bobber>,
     /// Lightning bolts on show: their entity IDs and the tick they go.
-    bolts: Vec<(i32, u64)>,
+    bolts: Vec<(conditions::Subject, u64)>,
     /// Where structures are, as far as anyone asked (`conditions.rs`).
     structure_spots: std::cell::RefCell<conditions::StructureSpots>,
     pub area_effect_clouds: HashMap<i32, clouds::AreaEffectCloud>,
@@ -1076,6 +1080,7 @@ impl World {
             scarers: Vec::new(),
             fox_defences: Vec::new(),
             acting: None,
+            missile: None,
             retaliations: Vec::new(),
             arrows: HashMap::new(),
             orbs: HashMap::new(),
@@ -1773,6 +1778,7 @@ impl World {
                 p.stats.moved(&movement, sneaking, sprinting);
             }
         }
+        let caught = p.fall_distance == 0.0 && p.survival();
         let fallen = if on_ground {
             std::mem::take(&mut p.fall_distance)
         } else {
@@ -1824,6 +1830,7 @@ impl World {
             };
             self.trample(soil, fallen);
         }
+        let fallen = self.softened(id, fallen);
         // Landing on a shelf mushroom counts half the fall.
         let fallen = if [at_feet, at_ground]
             .iter()
@@ -1852,6 +1859,9 @@ impl World {
             if fallen > safe && !slow {
                 self.damage(id, (fallen - safe).ceil() as f32, survival::Damage::Fall);
             }
+        }
+        if let Some((_, dy)) = moved {
+            self.way_went(id, dy, on_ground, caught);
         }
     }
 
@@ -2116,6 +2126,7 @@ impl World {
         if amount == 0 {
             return;
         }
+        self.durability_changed(id, stack, amount);
         let p = self.players.get_mut(&id).expect("player exists");
         stack.damage += amount;
         let broke = stack.damage >= max;
@@ -2303,6 +2314,7 @@ impl World {
         };
         p.pos = pos;
         p.moved = true;
+        p.ways = Default::default();
         p.fall_distance = 0.0;
         p.center = (
             (pos[0] / 16.0).floor() as i32,

@@ -238,6 +238,12 @@ impl World {
         }
         let full = 5.0 + 2.0 * stars as f64;
         let at = r.pos;
+        let missile = super::deeds::Missile {
+            id: 0,
+            name: "minecraft:firework_rocket",
+            pos: at,
+            kind: "minecraft:fireworks",
+        };
         let dist = |p: [f64; 3]| {
             let d = [p[0] - at[0], p[1] + 0.9 - at[1], p[2] - at[2]];
             (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
@@ -253,7 +259,9 @@ impl World {
         for (pid, d) in players {
             let damage = (full * ((BLAST_RANGE - d) / BLAST_RANGE).sqrt()) as f32;
             if damage > 0.0 {
-                self.damage_from(pid, damage, Damage::Explosion("Firework"), None);
+                self.with_missile(missile, |w| {
+                    w.damage_from(pid, damage, Damage::Explosion("Firework"), None)
+                });
             }
         }
         let mobs: Vec<(i32, f64)> = self
@@ -267,7 +275,9 @@ impl World {
             let damage = (full * ((BLAST_RANGE - d) / BLAST_RANGE).sqrt()) as f32;
             if damage > 0.0 {
                 let by = r.shooter.filter(|s| self.players.contains_key(s));
-                self.hit_mob(mid, damage, by, [0.0, 0.0], "minecraft:fireworks");
+                self.with_missile(missile, |w| {
+                    w.hit_mob(mid, damage, by, [0.0, 0.0], "minecraft:fireworks")
+                });
             }
         }
     }

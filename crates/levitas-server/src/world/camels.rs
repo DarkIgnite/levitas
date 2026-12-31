@@ -587,6 +587,7 @@ impl World {
         self.mobs.insert(target, mob);
         self.broadcast(packet, None);
         self.move_player(player, Some(at), None, true);
+        self.boarded(player);
         true
     }
 

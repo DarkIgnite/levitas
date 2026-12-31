@@ -21,6 +21,7 @@
 //! villages. What else cats do (beds, chests, gifts, scaring creepers and phantoms) is
 //! in `cats.rs`; ocelots are in `ocelots.rs` and share the hunting here.
 
+use super::conditions::Subject;
 use super::mobs::{Mob, MobKind};
 use super::survival::Damage;
 use super::*;
@@ -715,26 +716,21 @@ impl World {
                 m.killed_by_player = true;
             }
         }
+        let before = owner
+            .and_then(|_| self.mobs.get(&prey))
+            .filter(|m| m.alive())
+            .map(|m| Subject::mob(prey, m));
         self.hit_mob(prey, damage, None, away, "minecraft:mob_attack");
-        let Some(kind) = self
-            .mobs
-            .get(&prey)
-            .filter(|m| !m.alive())
-            .map(|m| m.kind.entity_type())
+        let Some(victim) = before.filter(|_| self.mobs.get(&prey).is_some_and(|m| !m.alive()))
         else {
             return;
         };
-        let killer = owner.and_then(|uuid| {
-            self.players
-                .iter()
-                .find(|(_, p)| p.profile.uuid == uuid)
-                .map(|(&pid, _)| pid)
-        });
+        let killer = owner.and_then(|uuid| self.player_with(uuid));
         if let Some(pid) = killer {
-            use levitas_registry::{custom_stat, stat_type};
-            self.stat(pid, stat_type::KILLED, kind, 1);
-            self.stat(pid, stat_type::CUSTOM, custom_stat::MOB_KILLS, 1);
-            self.advance(pid, super::advancements::Trigger::KilledEntity(kind));
+            let mut harm = self.harm("minecraft:mob_attack", None, damage, damage);
+            harm.direct = Some(Subject::mob(0, mob));
+            harm.source = harm.direct.clone();
+            self.killed_mob(pid, victim, harm);
         }
     }
 

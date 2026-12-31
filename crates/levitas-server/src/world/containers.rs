@@ -70,7 +70,12 @@ pub struct Chest {
     pub cooldown: u32,
     /// The name its item had, shown as the title.
     pub name: Option<&'static str>,
+    /// The loot table it was filled from, until a player opens it.
+    pub unopened: Option<Box<str>>,
 }
+
+/// Where a container no player opened yet keeps the loot table it was filled from.
+const UNOPENED: &str = "levitas:unopened_loot";
 
 /// Slots of a hopper, and of a dropper or dispenser.
 pub const HOPPER_SLOTS: usize = 5;
@@ -159,6 +164,9 @@ impl BlockEntity {
         if let BlockEntity::Chest(c) = self {
             if let Some(name) = c.name {
                 nbt.insert("CustomName", name);
+            }
+            if let Some(table) = &c.unopened {
+                nbt.insert(UNOPENED, &**table);
             }
         }
         if let BlockEntity::Shelf(s) = self {
@@ -309,6 +317,7 @@ impl BlockEntity {
             }
         }
         if let BlockEntity::Chest(c) = &mut entity {
+            c.unopened = nbt.str(UNOPENED).map(Box::from);
             c.name = nbt
                 .get("CustomName")
                 .and_then(|n| crate::names::intern(&crate::names::plain_text(n)));
@@ -350,6 +359,7 @@ impl BlockEntity {
                 viewers: HashSet::new(),
                 cooldown: 0,
                 name: None,
+                unopened: None,
             }))
         };
         let chest = |kind| store(kind, CHEST_SLOTS);
@@ -728,6 +738,9 @@ impl World {
             ),
             _ => return false,
         };
+        for (part, _) in view.parts() {
+            self.container_first_opened(id, part);
+        }
         if let Some(stat) = super::stats::opened(BlockInfo::of(state).name) {
             self.stat(id, levitas_registry::stat_type::CUSTOM, stat, 1);
         }
@@ -1139,6 +1152,13 @@ impl World {
         }
         self.store_window(id, view, &slots);
         self.has_crafted(id, crafted);
+        if let View::Brewing(_) = view {
+            for (old, new) in before.iter().zip(&slots).take(3) {
+                if old.potion.is_some() && !old.same_kind(new) {
+                    self.potion_taken(id, *old);
+                }
+            }
+        }
         for stack in thrown {
             self.throw_from_player(id, stack);
         }

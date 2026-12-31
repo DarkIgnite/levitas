@@ -565,6 +565,13 @@ impl World {
         };
         let stand_in = Mob::new(mob.kind, mob.pos, &mut self.rng);
         self.mobs.insert(shooter, std::mem::replace(mob, stand_in));
+        let missile = super::deeds::Missile {
+            id: 0,
+            name: "minecraft:llama_spit",
+            pos: self.mobs[&shooter].pos,
+            kind: "minecraft:spit",
+        };
+        let before = self.missile.replace(missile);
         for (hit, away) in hits {
             match hit {
                 Hit::Player(pid) => {
@@ -585,6 +592,7 @@ impl World {
                 Hit::Block => {}
             }
         }
+        self.missile = before;
         if let Some(real) = self.mobs.remove(&shooter) {
             *mob = real;
         }

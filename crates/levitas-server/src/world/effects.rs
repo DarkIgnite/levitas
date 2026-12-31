@@ -172,6 +172,7 @@ impl World {
             self.send_absorption(id);
         }
         self.broadcast(effect_packet(id, &new, ambient), None);
+        self.effects_changed(id, None);
     }
 
     /// Takes an effect away.
@@ -189,6 +190,7 @@ impl World {
             self.send_absorption(id);
         }
         self.broadcast(remove_packet(id, effect), None);
+        self.effects_changed(id, None);
         true
     }
 

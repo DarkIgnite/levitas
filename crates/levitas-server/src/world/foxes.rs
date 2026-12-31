@@ -868,6 +868,7 @@ fn pick_up(w: &mut World, id: i32, mob: &Mob, f: &mut Fox, iid: i32) {
     f.item = None;
     f.heading = None;
     drop_held(w, mob, f);
+    w.mob_takes(iid, || super::conditions::Subject::mob(id, mob));
     w.take_one_item(iid, id);
     f.held = stack.with_count(1);
     f.holding = 0;

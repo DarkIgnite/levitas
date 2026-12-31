@@ -933,16 +933,6 @@ impl World {
         }
     }
 
-    /// A player killed `victim`, last hurt by `harm`.
-    pub(super) fn killed_entity(&mut self, id: i32, victim: Subject, harm: Harm) {
-        self.happened(id, "minecraft:player_killed_entity", |_| {
-            vec![
-                ("entity", Part::Entity(victim)),
-                ("killing_blow", Part::Blow(harm)),
-            ]
-        });
-    }
-
     /// A player used `stack` on the block at `pos`, which was `state` if it is not what
     /// it was any more.
     pub(super) fn used_on_block(
@@ -1098,6 +1088,8 @@ impl World {
 
     /// Checks inventories and positions against their criteria now and then.
     pub(super) fn tick_advancements(&mut self) {
+        self.tick_ways();
+        self.tick_items_in_use();
         if !self.tick.is_multiple_of(CHECK_TICKS) {
             return;
         }

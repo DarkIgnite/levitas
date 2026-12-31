@@ -10,6 +10,7 @@
 use levitas_registry::collision_boxes;
 
 use super::arrows::Shot;
+use super::conditions::Subject;
 use super::mobs::{Mob, MobKind};
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
@@ -898,7 +899,18 @@ impl World {
             super::foxes::totem(self, id, mob, damage_type);
         }
         if mob.health <= 0.0 {
+            // A player who hit it just before has killed it.
+            let killer = mob
+                .hit_by
+                .filter(|&(_, at)| {
+                    mob.dying.is_none() && self.tick.saturating_sub(at) <= deeds::KILL_CREDIT
+                })
+                .map(|(pid, _)| (pid, Subject::mob(id, mob)));
             self.kill_mob(id, mob);
+            if let Some((pid, victim)) = killer {
+                let harm = self.harm(damage_type, None, amount, amount);
+                self.killed_mob(pid, victim, harm);
+            }
         } else {
             if !absorbed {
                 let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(mob));
