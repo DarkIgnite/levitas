@@ -3216,10 +3216,6 @@ impl World {
         }
     }
 
-    /// Hurts a mob: it flinches, is knocked back along `away` (a horizontal unit
-    /// vector), and panics or, for a monster hit by a player, hunts them. A mob still
-    /// recovering from a hit only takes what a harder hit adds. Returns whether the hit
-    /// did anything.
     /// Whether a mob belongs to an entity type tag (`minecraft:undead`, ...).
     pub(super) fn mob_tagged(&self, id: i32, tag: &str) -> bool {
         let Some(mob) = self.mobs.get(&id) else {
@@ -3233,6 +3229,10 @@ impl World {
             .is_some_and(|t| t.members(tag).contains(&(kind as i64)))
     }
 
+    /// Hurts a mob: it flinches, is knocked back along `away` (a horizontal unit
+    /// vector), and panics or, for a monster hit by a player, hunts them. A mob still
+    /// recovering from a hit only takes what a harder hit adds. Returns whether the hit
+    /// did anything.
     pub(super) fn hit_mob(
         &mut self,
         target: i32,

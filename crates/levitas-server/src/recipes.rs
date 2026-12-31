@@ -82,8 +82,6 @@ pub struct Smelting {
     pub id: u16,
     pub result: Stack,
     pub cook_time: i32,
-    /// Experience each item cooked earns, paid out when the result is taken.
-    pub experience: f32,
 }
 
 /// The blocks that cook: furnaces cook everything, smokers food and blast furnaces ores
@@ -287,7 +285,6 @@ impl Recipes {
                     id,
                     result: result(&recipe["result"])?,
                     cook_time: (time / speed).max(1),
-                    experience: recipe["experience"].as_f64().unwrap_or(0.0) as f32,
                 };
                 for item in ingredient(&recipe["ingredient"])? {
                     self.cooking
@@ -320,6 +317,7 @@ impl Recipes {
     }
 
     /// The result of a square crafting grid (`size` 2 or 3, row-major), or an empty stack.
+    #[cfg(test)]
     pub fn craft(&self, grid: &[Stack], size: usize) -> Stack {
         self.find(grid, size).map_or(Stack::EMPTY, |(made, _)| made)
     }

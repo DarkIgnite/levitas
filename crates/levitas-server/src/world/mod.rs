@@ -255,6 +255,10 @@ const SWAP_HANDS: i32 = 6;
 const STAB: i32 = 7;
 const SPECTATOR: u8 = 3;
 /// Creative clients set this slot to drop an item from the inventory screen.
+/// How many items a player may throw from the creative inventory in this many ticks. The
+/// wiki has no number: more than anyone clicks.
+const CREATIVE_DROPS: u32 = 100;
+const CREATIVE_DROPS_TICKS: u64 = 100;
 const CREATIVE_DROP_SLOT: i16 = -1;
 
 /// A length-prefixed packet, shared by every player it is sent to.
@@ -423,7 +427,6 @@ pub enum Event {
         slot: i32,
         enabled: bool,
     },
-    /// One of a window's buttons, such as an enchanting table's slots.
     /// A recipe picked in the recipe book, once or as often as there is enough for.
     PlaceRecipe {
         id: i32,
@@ -747,7 +750,6 @@ struct Player {
     /// Which advancement criteria the player has met, and which they were shown.
     pub advancements: advancements::Progress,
     pub stats: stats::Stats,
-    /// The type of the last mob that hurt the player, for the killed-by statistics.
     /// The type of mob that last hurt the player, and when (for killed_by).
     pub hurt_by: Option<(i32, u64)>,
     /// The parrots on the left and right shoulder, saved whole as vanilla saves them.
@@ -756,6 +758,8 @@ struct Player {
     pub recipe_book: recipe_book::RecipeBook,
     /// The item scrolled to in a bundle: the bundle's window slot and the item's place.
     bundle_pick: Option<(usize, usize)>,
+    /// Since when, and how many, items were thrown from the creative inventory.
+    creative_drops: (u64, u32),
 }
 
 impl Player {
@@ -850,6 +854,7 @@ impl Player {
             shoulders: [None, None],
             recipe_book: recipe_book::RecipeBook::default(),
             bundle_pick: None,
+            creative_drops: (0, 0),
         }
     }
 
@@ -2205,7 +2210,8 @@ impl World {
         if p.mode != GAME_MODE_CREATIVE {
             return;
         }
-        if item.is_some_and(|i| i.get("components").is_some()) && !crate::item_extras::has_room() {
+        let own = item.and_then(|i| i.compound("components"));
+        if own.is_some_and(|c| !crate::item_extras::player_adds(c)) {
             let packet = p.inventory.content_packet();
             self.send(id, packet);
             return;
@@ -2221,7 +2227,13 @@ impl World {
             return;
         }
         if slot == CREATIVE_DROP_SLOT {
-            if !stack.is_empty() {
+            // A burst of these would fill the world with items.
+            let (since, thrown) = &mut p.creative_drops;
+            if self.tick >= *since + CREATIVE_DROPS_TICKS {
+                (*since, *thrown) = (self.tick, 0);
+            }
+            *thrown += 1;
+            if !stack.is_empty() && *thrown <= CREATIVE_DROPS {
                 self.throw_from_player(id, stack);
             }
         } else if let Some(s) = usize::try_from(slot).ok().filter(|&s| s < SLOTS) {

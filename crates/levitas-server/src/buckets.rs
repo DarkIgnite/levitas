@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use levitas_nbt::{Compound, Tag};
-use levitas_protocol::{Reader, Writer};
+use levitas_protocol::Writer;
 use levitas_registry::component;
 
 /// The components kept here.
@@ -57,9 +57,6 @@ pub const TROPICAL_PATTERNS: [&str; 12] = [
 ];
 
 const CAPACITY: usize = 1 << 16;
-/// The most entity data taken from a creative client, in bytes: a mob's few tags fit
-/// easily, and what is interned is never freed.
-const MAX_CLIENT_DATA: usize = 1024;
 
 struct Store {
     all: Vec<Compound>,
@@ -160,31 +157,6 @@ fn enums() -> [(&'static str, i32, &'static [&'static str]); 5] {
     ]
 }
 
-/// Reads one component a client sent (its ID and value) into `kept`, in saved form.
-/// Returns whether it is one of those kept here; one that makes no sense is dropped.
-pub fn read(id: i32, data: &[u8], kept: &mut Compound) -> bool {
-    if id == component::BUCKET_ENTITY_DATA {
-        if data.len() <= MAX_CLIENT_DATA {
-            if let Ok(Tag::Compound(c)) = levitas_nbt::from_network(data) {
-                kept.insert(ENTITY_DATA, c);
-            }
-        }
-        return true;
-    }
-    let Some((key, _, names)) = enums().into_iter().find(|e| e.1 == id) else {
-        return false;
-    };
-    let name = Reader::new(data)
-        .varint()
-        .ok()
-        .and_then(|v| usize::try_from(v).ok())
-        .and_then(|v| names.get(v));
-    if let Some(&name) = name {
-        kept.insert(key, name);
-    }
-    true
-}
-
 /// A component's value on the wire.
 enum Value {
     Nbt(Vec<u8>),
@@ -266,15 +238,14 @@ mod tests {
                 Value::Nbt(bytes) => bytes,
                 Value::Enum(v) => vec![v as u8],
             };
-            assert!(read(id, &data, &mut back));
+            let name = crate::components::name_of(id).unwrap();
+            back.insert(name, crate::components::decode(name, &data).unwrap());
         }
         assert_eq!(intern(back), intern(saved));
-        // Nonsense is dropped, and other components are left to others.
-        let mut none = Compound::new();
-        assert!(read(component::SALMON_SIZE, &[3], &mut none));
-        assert!(read(component::AXOLOTL_VARIANT, &[], &mut none));
-        assert!(read(component::BUCKET_ENTITY_DATA, &[99], &mut none));
-        assert!(!read(component::DAMAGE, &[1], &mut none));
-        assert!(none.is_empty());
+        // Nonsense is dropped.
+        let decode = crate::components::decode;
+        assert!(decode(SALMON_SIZE, &[3]).is_none());
+        assert!(decode(AXOLOTL_VARIANT, &[]).is_none());
+        assert!(decode(ENTITY_DATA, &[99]).is_none());
     }
 }

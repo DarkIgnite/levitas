@@ -18,7 +18,6 @@ const SAMPLE: f64 = 0.25;
 const SAFE_FROM_THROWER: u32 = 5;
 const LIFETIME: u32 = 1200;
 pub(super) const PEARL_DAMAGE: f32 = 5.0;
-const PEARL_COOLDOWN: u64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThrownKind {

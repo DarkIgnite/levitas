@@ -56,7 +56,6 @@ struct Record {
     fields: Option<Box<Stack>>,
     /// Whether anything here changes the item's properties.
     changes: bool,
-    unbreakable: bool,
     /// The properties of each item that carries this set.
     infos: RwLock<Vec<(i32, &'static ItemInfo)>>,
 }
@@ -99,6 +98,18 @@ fn store() -> &'static Mutex<Store> {
 /// Whether players may still add sets of their own (see [`PLAYER_LIMIT`]).
 pub fn has_room() -> bool {
     store().lock().expect("the component store").bytes < PLAYER_LIMIT
+}
+
+/// Counts components a player made up in creative mode against [`PLAYER_LIMIT`]: names,
+/// books and the like are kept elsewhere, for as long. Returns whether there is room.
+pub fn player_adds(components: &Compound) -> bool {
+    let size = levitas_nbt::to_bytes("", components).len();
+    let mut s = store().lock().expect("the component store");
+    if s.bytes >= PLAYER_LIMIT {
+        return false;
+    }
+    s.bytes += size * 4;
+    true
 }
 
 /// The default components of an item.
@@ -244,9 +255,6 @@ impl Record {
                 .filter(|_| parts.iter().any(|p| p.field))
                 .map(|s| Box::new(*s)),
             changes: parts.iter().any(|p| CHANGING.contains(&p.name)),
-            unbreakable: parts
-                .iter()
-                .any(|p| p.name == "minecraft:unbreakable" && !p.removed),
             parts,
             saved,
             infos: RwLock::default(),
@@ -254,19 +262,10 @@ impl Record {
     }
 }
 
-/// The components as they are saved.
-pub fn get(extra: Extra) -> Option<Compound> {
-    Some(extra.0.saved.clone())
-}
-
 impl Extra {
     /// The components as they are saved, without copying them.
     pub fn saved(self) -> &'static Compound {
         &self.0.saved
-    }
-
-    pub fn unbreakable(self) -> bool {
-        self.0.unbreakable
     }
 
     /// What of this set applies to `stack`, which has it.

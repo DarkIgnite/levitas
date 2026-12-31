@@ -1,11 +1,13 @@
 //! Advancements, from the 26.3 data and the Minecraft Wiki's "Advancement" and protocol
 //! pages: the tree shown on the advancements screen, criteria granted as players do
-//! things, toasts and chat announcements, experience rewards, and progress saved in
-//! `players/advancements/<uuid>.json` as vanilla saves it.
+//! things, toasts and chat announcements, rewards (experience, recipes and loot), and
+//! progress saved in `players/advancements/<uuid>.json` as vanilla saves it. Those that
+//! only teach recipes are in the same tree but never shown.
 //!
-//! Criteria conditions are matched for the common shapes: item predicates (items, tags,
-//! counts), entity types, biomes and dimensions. A condition Levitas does not understand
-//! is never met, so nothing is granted by mistake. Where an advancement sits on the
+//! Something that happens tells what took part ([`Part`]); the conditions of a criterion
+//! are looked up by name among those and tested by `conditions.rs` and `predicates.rs`.
+//! A condition Levitas does not understand is never met, so nothing is granted by
+//! mistake (`earning_tests.rs` proves that every shown one can be earned). Where an advancement sits on the
 //! screen is worked out here: one column per level of the tree, one row per leaf.
 
 use std::collections::{HashMap, HashSet};
@@ -38,8 +40,6 @@ pub enum Trigger {
     InventoryChanged,
     /// Checked now and then against where the player is.
     Location,
-    /// The player killed an entity of this type, of which nothing else is known.
-    KilledEntity(i32),
     ConsumeItem(Stack),
     /// The player reeled in this catch.
     FishingRodHooked(Stack),
@@ -109,7 +109,6 @@ impl Trigger {
         match self {
             Trigger::InventoryChanged => "minecraft:inventory_changed",
             Trigger::Location => "minecraft:location",
-            Trigger::KilledEntity(_) => "minecraft:player_killed_entity",
             Trigger::ConsumeItem(_) => "minecraft:consume_item",
             Trigger::FishingRodHooked(_) => "minecraft:fishing_rod_hooked",
             Trigger::ChangedDimension { .. } => "minecraft:changed_dimension",
@@ -131,7 +130,7 @@ impl Trigger {
             | Trigger::SleptInBed
             | Trigger::CuredZombieVillager
             | Trigger::HeroOfTheVillage => Vec::new(),
-            Trigger::KilledEntity(kind) | Trigger::SummonedEntity(kind) => {
+            Trigger::SummonedEntity(kind) => {
                 vec![("entity", Part::Entity(Subject::of(kind, at)))]
             }
             Trigger::EffectFrom(kind) => vec![
@@ -224,7 +223,7 @@ fn names(list: &Value) -> Vec<String> {
     list.as_array()
         .into_iter()
         .flatten()
-        .filter_map(|n| n.as_str().map(|n| full_id(n)))
+        .filter_map(|n| n.as_str().map(full_id))
         .collect()
 }
 
@@ -1421,7 +1420,7 @@ mod tests {
             .position(|&n| n == "minecraft:blaze")
             .unwrap() as i32;
         let zombie = entity_type::ZOMBIE;
-        w.advance(id, Trigger::KilledEntity(zombie));
+        w.killed_entity(id, Subject::of(zombie, [0.0; 3]), Harm::default());
         assert!(done(&w, id, "minecraft:adventure/kill_a_mob"));
         let kill_all = tree().index("minecraft:adventure/kill_all_mobs").unwrap();
         let has = |w: &World, name: &str| {
@@ -1433,7 +1432,7 @@ mod tests {
             w.players[&id].advancements.has(kill_all, c)
         };
         assert!(has(&w, "minecraft:zombie") && !has(&w, "minecraft:blaze"));
-        w.advance(id, Trigger::KilledEntity(blaze));
+        w.killed_entity(id, Subject::of(blaze, [0.0; 3]), Harm::default());
         assert!(has(&w, "minecraft:blaze"));
         // Changing dimension: only to where the criterion says.
         w.advance(

@@ -201,6 +201,7 @@ impl World {
         let mut player = *player;
         player.attack_reset = self.tick;
         player.shield_ready += self.tick;
+        player.creative_drops = (0, 0);
         player.cooldowns.unpacked(self.tick);
         player.in_dimension = self.dimension;
         // Operators may have changed while they were on the way.

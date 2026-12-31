@@ -82,7 +82,6 @@ pub struct Subject {
     pub on_ground: bool,
     pub flying: bool,
     pub gliding: bool,
-    pub age: u64,
     /// What it holds and wears, as [`WORN`] lists it.
     pub equipment: [Stack; 8],
     pub effects: Vec<super::effects::ActiveEffect>,

@@ -209,13 +209,6 @@ pub fn parse_snbt(text: &str) -> Parsed<Tag> {
     Ok(value)
 }
 
-/// Reads one SNBT value from the start of `text`; returns it and the length it took.
-pub fn snbt_prefix(text: &str) -> Parsed<(Tag, usize)> {
-    let mut p = Parser { text, at: 0 };
-    let value = p.value(0)?;
-    Ok((value, p.at))
-}
-
 /// How deep SNBT may nest, as NBT itself may.
 const MAX_DEPTH: usize = 512;
 

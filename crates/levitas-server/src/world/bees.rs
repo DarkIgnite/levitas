@@ -824,7 +824,7 @@ impl World {
 /// The state a block item places: its `minecraft:block_state` component (a hive's
 /// honey level, say) set on top of `state`.
 pub(super) fn placed_state(state: u16, stack: &Stack) -> u16 {
-    let Some(components) = stack.extra.and_then(crate::item_extras::get) else {
+    let Some(components) = stack.extra.map(crate::item_extras::Extra::saved) else {
         return state;
     };
     let Some(props) = components.compound("minecraft:block_state") else {
@@ -844,7 +844,7 @@ pub(super) fn fill_from_item(entity: &mut BlockEntity, stack: &Stack) {
     let BlockEntity::Beehive(hive) = entity else {
         return;
     };
-    let Some(components) = stack.extra.and_then(crate::item_extras::get) else {
+    let Some(components) = stack.extra.map(crate::item_extras::Extra::saved) else {
         return;
     };
     let bees = components

@@ -1220,7 +1220,7 @@ impl World {
         let mut client: Vec<Claim> = before.iter().map(|&s| s.into()).collect();
         for (s, stack) in changed {
             if let Some(s) = usize::try_from(s).ok().filter(|&s| s < client.len()) {
-                client[s] = stack.into();
+                client[s] = stack;
             }
         }
         let same = |a: &Claim, b: &Stack| *a == Claim::from(*b);

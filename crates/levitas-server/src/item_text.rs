@@ -148,11 +148,9 @@ fn compound(c: &Compound, depth: usize) -> Option<Compound> {
         }
     } else if let Some(key) = c.str("keybind") {
         out.insert("keybind", key);
-    } else if let Some(selector) = c.str("selector") {
-        // Names the server never resolved show as what was written.
-        out.insert("text", selector);
     } else {
-        return None;
+        // Names the server never resolved show as what was written.
+        out.insert("text", c.str("selector")?);
     }
     if let Some(color) = c.str("color") {
         let hex = color.strip_prefix('#');

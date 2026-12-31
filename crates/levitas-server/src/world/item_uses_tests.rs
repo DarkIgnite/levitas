@@ -172,3 +172,27 @@ fn anything_with_the_glider_component_glides() {
     w.players.get_mut(&id).unwrap().inventory.slots[6] = bare;
     assert!(!w.wears_elytra(id));
 }
+
+#[test]
+fn creative_players_cannot_flood_the_world_with_items() {
+    let (mut w, id, _frames) = world_with_player();
+    let dirt = levitas_nbt::Compound::new()
+        .with("id", "minecraft:dirt")
+        .with("count", 64);
+    w.creative_item(id, CREATIVE_DROP_SLOT, Some(&dirt));
+    assert!(w.items.is_empty(), "not in survival");
+    w.players.get_mut(&id).unwrap().mode = GAME_MODE_CREATIVE;
+    for _ in 0..1000 {
+        w.creative_item(id, CREATIVE_DROP_SLOT, Some(&dirt));
+    }
+    assert_eq!(w.items.len(), CREATIVE_DROPS as usize);
+    w.tick += CREATIVE_DROPS_TICKS;
+    w.creative_item(id, CREATIVE_DROP_SLOT, Some(&dirt));
+    assert_eq!(w.items.len(), CREATIVE_DROPS as usize + 1);
+}
+
+/// Stacks are copied all the time.
+#[test]
+fn a_stack_stays_small() {
+    assert!(std::mem::size_of::<Stack>() <= 208);
+}

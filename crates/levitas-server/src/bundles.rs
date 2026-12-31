@@ -7,7 +7,7 @@
 //! kept for the life of the server (`item_extras.rs`), so once players have filled that
 //! store nothing more goes into bundles.
 
-use levitas_nbt::{Compound, Tag};
+use levitas_nbt::Tag;
 use levitas_registry::item_has_tag;
 
 use crate::inventory::Stack;
@@ -98,19 +98,6 @@ pub fn take(bundle: &mut Stack, index: Option<usize>) -> Option<Stack> {
     let taken = items.remove(index);
     *bundle = with_contents(*bundle, &items);
     Some(taken)
-}
-
-/// Contents that are too much for a bundle, as a client may claim in creative mode.
-pub fn overfull(components: &Compound) -> bool {
-    let Some(items) = components.list(CONTENTS) else {
-        return false;
-    };
-    let items: Vec<Stack> = items
-        .iter()
-        .filter_map(Tag::as_compound)
-        .map(Stack::from_nbt)
-        .collect();
-    filled(&items, 0) > 1.0 + 1e-6
 }
 
 #[cfg(test)]

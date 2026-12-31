@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-use levitas_protocol::{Reader, Writer};
+use levitas_protocol::Writer;
 use levitas_registry::{ItemInfo, SyncedRegistry, TagRegistry, ENCHANTMENTS_JSON};
 use serde_json::Value;
 
@@ -72,7 +72,8 @@ impl Enchantments {
         packet
     }
 
-    pub fn read(r: &mut Reader<'_>) -> std::io::Result<Self> {
+    #[cfg(test)]
+    pub fn read(r: &mut levitas_protocol::Reader<'_>) -> std::io::Result<Self> {
         let mut e = Enchantments::NONE;
         for _ in 0..r.varint()?.clamp(0, 64) {
             let id = r.varint()?;

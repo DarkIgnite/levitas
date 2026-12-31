@@ -237,7 +237,7 @@ fn build(w: &mut World, condition: &Tag, tool: &mut Stack) {
 /// Moves the chunk players stand in along to one of this biome.
 fn go_to_biome(w: &mut World, id: i32, biome: &str) -> BlockPos {
     let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
-    let x = biomes.id_of(biome).expect(biome) as i32;
+    let x = biomes.id_of(biome).expect(biome);
     w.chunk(x, 0);
     let p = w.players.get_mut(&id).unwrap();
     p.pos = [f64::from(x * 16) + 4.5, 70.0, 4.5];
@@ -274,10 +274,7 @@ fn fires(trigger: &str, w: &mut World, id: i32, c: &Compound) {
             w.nest_destroyed(id, nest.default_state, item(), 3);
         }
         "bred_animals" => {
-            let child = match c.get("child") {
-                Some(test) => Some(entity_for(w, test, at)),
-                None => None,
-            };
+            let child = c.get("child").map(|test| entity_for(w, test, at));
             let parent = child.clone().unwrap_or_else(|| me(w));
             // Turtles and frogs lay eggs: the parents tell what they are.
             let parents = match c.get("parent") {
