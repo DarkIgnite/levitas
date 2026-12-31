@@ -9,6 +9,7 @@
 use levitas_registry::particle;
 
 use super::*;
+use crate::components::full_id;
 use crate::enchanting::Enchantments;
 use crate::world::survival::Damage;
 
@@ -80,6 +81,10 @@ impl World {
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
         let cooldown = p.attack_ticks(speed);
         let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
+        let needed = p.inventory.slots[slot].component("minecraft:minimum_attack_charge");
+        if needed.is_some_and(|n| charge < n.as_f64().unwrap_or(0.0)) {
+            return;
+        }
         let own = f64::from(damage + p.attack_bonus());
         let base_damage = p
             .with_items(levitas_registry::attribute::ATTACK_DAMAGE, own)
@@ -220,6 +225,16 @@ impl World {
         } else {
             (Damage::Player(attacker), "minecraft:player_attack")
         };
+        // An item may deal a kind of damage of its own (players take it as any blow).
+        let own = self
+            .players
+            .get(&attacker)
+            .filter(|_| !jab && !self.smashing)
+            .map(|p| p.inventory.slots[p.hand_slot(0)])
+            .filter(|held| held.extra.is_some())
+            .and_then(|held| held.component("minecraft:damage_type"));
+        let own = own.as_ref().and_then(|t| t.as_str()).map(full_id);
+        let by = own.as_deref().unwrap_or(by);
         let hit = match target {
             Target::Mob(id) => {
                 // `hit_mob` pushes by the base knockback along `away`.

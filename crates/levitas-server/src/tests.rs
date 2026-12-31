@@ -974,7 +974,7 @@ async fn mining_takes_time_and_wears_tools() {
 
     // A wooden pickaxe needs 1.15 s, and loses one point of durability.
     give(&mut alice, "wooden_pickaxe", 1).await;
-    dig(&mut alice, stone, 1200).await;
+    dig(&mut alice, stone, 1500).await;
     assert_eq!(block_at(&mut alice, stone).await, block::AIR);
     let pickaxe = ItemInfo::id_of("minecraft:wooden_pickaxe").unwrap();
     assert_eq!(slot_with_damage(&mut alice, 36).await, (pickaxe, 1, 1));

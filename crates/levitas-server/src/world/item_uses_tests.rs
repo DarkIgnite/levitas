@@ -193,6 +193,30 @@ fn creative_players_cannot_flood_the_world_with_items() {
 
 /// Stacks are copied all the time.
 #[test]
+fn weapons_may_need_charging_and_deal_damage_of_their_own() {
+    let (mut w, id, _frames) = world_with_player();
+    let mut hit = |weapon: &str, ready: bool| {
+        hold(&mut w, id, item(weapon));
+        w.tick += 100;
+        let tick = w.tick;
+        let p = w.players.get_mut(&id).unwrap();
+        p.attack_reset = if ready { 0 } else { tick };
+        let target = next_entity_id();
+        let mob = Mob::new(MobKind::Enderman, [4.5, -60.0, 6.0], &mut w.rng);
+        let full = mob.health;
+        w.mobs.insert(target, mob);
+        w.attack(id, target);
+        w.mobs.remove(&target).unwrap().health < full
+    };
+    let slow = "iron_sword[minimum_attack_charge=0.5]";
+    assert!(hit("iron_sword", false));
+    assert!(!hit(slow, false));
+    assert!(hit(slow, true));
+    // Endermen dodge whatever does the damage of arrows.
+    assert!(!hit("iron_sword[damage_type='arrow']", true));
+}
+
+#[test]
 fn a_stack_stays_small() {
     let size = std::mem::size_of::<Stack>();
     assert!(size <= 208, "{size}");
