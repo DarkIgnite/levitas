@@ -754,10 +754,12 @@ impl World {
     }
 
     /// Whether a campfire up to five blocks under the hive calms its bees.
-    fn campfire_below(&self, pos: BlockPos) -> bool {
+    pub(super) fn campfire_below(&self, pos: BlockPos) -> bool {
         (1..=5).any(|dy| {
             self.loaded_block(BlockPos::new(pos.x, pos.y - dy, pos.z))
-                .is_some_and(|s| blocks::name(s).ends_with("campfire"))
+                .is_some_and(|s| {
+                    blocks::name(s).ends_with("campfire") && blocks::prop(s, "lit") == Some("true")
+                })
         })
     }
 

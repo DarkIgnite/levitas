@@ -357,10 +357,7 @@ impl World {
                 mob.sitting = true;
                 self.send_to_viewers(&mob, entity_event(target, 7));
                 self.send_to_viewers(&mob, super::wolves::wolf_data(&mob, target));
-                self.advance(
-                    id,
-                    super::advancements::Trigger::TamedAnimal(mob.kind.entity_type()),
-                );
+                self.tamed(id, super::conditions::Subject::mob(target, &mob));
             } else {
                 self.send_to_viewers(&mob, entity_event(target, 6));
             }

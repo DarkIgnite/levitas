@@ -134,6 +134,16 @@ impl LootTables {
         out
     }
 
+    /// What any table gives by its full name (`minecraft:chests/igloo_chest`), as whole
+    /// stacks.
+    pub fn give(&self, name: &str, ctx: &mut LootContext) -> Vec<Stack> {
+        let mut out = Vec::new();
+        if let Some(table) = self.table(name) {
+            self.roll(table, ctx, &mut out);
+        }
+        out
+    }
+
     /// Items dropped by a mob of `entity` type (e.g. `minecraft:cow`) when it dies.
     pub fn entity_drops(&self, entity: &str, ctx: &mut LootContext) -> Vec<(i32, i32)> {
         if !crate::rules::bool("mob_drops") {

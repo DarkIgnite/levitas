@@ -451,7 +451,8 @@ impl World {
         }
         let wear = ((amount / 4.0).floor() as i32).max(1);
         for slot in ARMOR_SLOTS {
-            let worn = self.players[&id].inventory.slots[slot].info()
+            let worn = self.players[&id].inventory.slots[slot]
+                .info()
                 .is_some_and(|i| i.armor > 0.0);
             if worn {
                 // Break events 49 to 52 are the head, chest, legs and feet slots.
@@ -696,7 +697,8 @@ impl World {
             return;
         };
         let elytra = p.inventory.slots[6].is_named("minecraft:elytra")
-            && p.inventory.slots[6].info()
+            && p.inventory.slots[6]
+                .info()
                 .is_some_and(|i| p.inventory.slots[6].damage < i.max_damage - 1);
         // The client only asks while in the air; the server's view of the ground may be
         // a move behind, so it is not asked again.

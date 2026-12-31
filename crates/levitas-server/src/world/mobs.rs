@@ -1162,7 +1162,7 @@ pub struct Mob {
     pub(super) knockback: [f64; 2],
     pub yaw: f32,
     pub head_yaw: f32,
-    on_ground: bool,
+    pub(super) on_ground: bool,
     pub health: f32,
     pub(super) fall_distance: f64,
     pub(super) hurt_ticks: u32,

@@ -630,6 +630,20 @@ pub fn set_contains(registry: &str, set: &Tag, name: &str) -> bool {
     }
 }
 
+/// The IDs of all entries of a set, in the forms [`set_contains`] reads.
+pub fn members(registry: &str, set: &Tag) -> Vec<i32> {
+    match set {
+        Tag::String(s) => match s.strip_prefix('#') {
+            Some(tag) => TagRegistry::get(registry)
+                .map(|r| r.members(&full_id(tag)).iter().map(|&i| i as i32).collect())
+                .unwrap_or_default(),
+            None => entry_id(registry, s).into_iter().collect(),
+        },
+        Tag::List(l) => l.iter().flat_map(|t| members(registry, t)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn varint(out: &mut Vec<u8>, mut value: i32) {
     loop {
         let byte = (value & 0x7F) as u8;

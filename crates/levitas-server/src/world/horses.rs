@@ -615,10 +615,7 @@ impl World {
                 mob.owner = self.players.get(&rider).map(|p| p.profile.uuid);
                 self.send_to_viewers(mob, entity_event(id, ENTITY_EVENT_TAMED));
                 self.send_to_viewers(mob, horse_data(id, mob));
-                self.advance(
-                    rider,
-                    super::advancements::Trigger::TamedAnimal(kind.entity_type()),
-                );
+                self.tamed(rider, super::conditions::Subject::mob(id, mob));
             } else {
                 horse.temper = (temper + 5).min(MAX_TEMPER);
                 horse.rider = None;

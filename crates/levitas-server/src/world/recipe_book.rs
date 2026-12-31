@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use levitas_nbt::Tag;
 use levitas_registry::{slot_display, RECIPES_JSON};
 use serde_json::Value;
 
@@ -32,7 +33,10 @@ const HIGHLIGHT: u8 = 0x02;
 const SETTINGS: [(&str, &str); 4] = [
     ("isGuiOpen", "isFilteringCraftable"),
     ("isFurnaceGuiOpen", "isFurnaceFilteringCraftable"),
-    ("isBlastingFurnaceGuiOpen", "isBlastingFurnaceFilteringCraftable"),
+    (
+        "isBlastingFurnaceGuiOpen",
+        "isBlastingFurnaceFilteringCraftable",
+    ),
     ("isSmokerGuiOpen", "isSmokerFilteringCraftable"),
 ];
 
@@ -449,10 +453,7 @@ fn add_packet(recipes: &[(u16, u8)], replace: bool) -> Writer {
 
 /// Whether a stack is one the book may use up: not worn, enchanted or named.
 fn plain(stack: &Stack) -> bool {
-    !stack.is_empty()
-        && stack.damage == 0
-        && stack.enchants.is_empty()
-        && stack.name.is_none()
+    !stack.is_empty() && stack.damage == 0 && stack.enchants.is_empty() && stack.name.is_none()
 }
 
 /// For each cell, which kind of item fills it when every one takes `n`, if there is
@@ -613,11 +614,10 @@ impl World {
 
     /// The client opened or closed a book, or switched its filter.
     pub(super) fn recipe_book_settings(&mut self, id: i32, which: i32, open: bool, filter: bool) {
-        let settings = self.players.get_mut(&id).and_then(|p| {
-            p.recipe_book
-                .settings
-                .get_mut(usize::try_from(which).ok()?)
-        });
+        let settings = self
+            .players
+            .get_mut(&id)
+            .and_then(|p| p.recipe_book.settings.get_mut(usize::try_from(which).ok()?));
         if let Some(settings) = settings {
             *settings = (open, filter);
         }
@@ -649,7 +649,7 @@ impl World {
         };
         let Some(r) = u16::try_from(recipe)
             .ok()
-            .filter(|&r| p.recipe_book.known.has(r) && p.alive && p.mode != GAME_MODE_SPECTATOR)
+            .filter(|&r| p.recipe_book.known.has(r) && p.alive && p.mode != SPECTATOR)
         else {
             return;
         };
@@ -688,7 +688,11 @@ impl World {
             !slots[slot].is_empty() && c.binary_search(&slots[slot].item).is_ok()
         }) && (first..first + size)
             .all(|s| slots[s].is_empty() || cells.iter().any(|&(slot, _)| slot == s));
-        let least = cells.iter().map(|&(s, _)| slots[s].count).min().unwrap_or(0);
+        let least = cells
+            .iter()
+            .map(|&(s, _)| slots[s].count)
+            .min()
+            .unwrap_or(0);
         let wanted = match (all, laid) {
             (true, _) => 99,
             (false, true) => least + 1,

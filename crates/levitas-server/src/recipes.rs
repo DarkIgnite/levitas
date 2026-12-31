@@ -202,7 +202,7 @@ impl Recipes {
                     }
                 }
                 self.shaped.push(Shaped {
- id,
+                    id,
                     width,
                     height: pattern.len(),
                     cells,
@@ -218,7 +218,7 @@ impl Recipes {
                     _ => (1, 1),
                 };
                 self.transmute.push(Transmute {
- id,
+                    id,
                     input: ingredient(&recipe["input"])?,
                     material: ingredient(&recipe["material"])?,
                     result: recipe["result"]["id"].as_str().and_then(ItemInfo::id_of),
@@ -246,12 +246,12 @@ impl Recipes {
                 self.pot_sides = Some(ingredient(&recipe["back"])?);
             }
             "minecraft:crafting_dye" => self.dyeing.push(Dyeing {
- id,
+                id,
                 target: ingredient(&recipe["target"])?,
                 dye: ingredient(&recipe["dye"])?,
             }),
             "minecraft:crafting_imbue" => self.imbue.push(Imbue {
- id,
+                id,
                 source: ingredient(&recipe["source"])?,
                 material: ingredient(&recipe["material"])?,
                 result: result(&recipe["result"])?,
@@ -264,7 +264,7 @@ impl Recipes {
                     .map(ingredient)
                     .collect::<Option<_>>()?;
                 self.shapeless.push(Shapeless {
- id,
+                    id,
                     ingredients,
                     result: result(&recipe["result"])?,
                 });
@@ -283,7 +283,8 @@ impl Recipes {
                 };
                 let default_time = if cooker == Cooker::Campfire { 600 } else { 200 };
                 let time = recipe["cookingtime"].as_i64().unwrap_or(default_time) as i32;
-                let smelting = Smelting { id,
+                let smelting = Smelting {
+                    id,
                     result: result(&recipe["result"])?,
                     cook_time: (time / speed).max(1),
                     experience: recipe["experience"].as_f64().unwrap_or(0.0) as f32,
@@ -306,7 +307,7 @@ impl Recipes {
                     Outcome::Trim(recipe["pattern"].as_str()?.to_owned())
                 };
                 self.smithing.push(Smithing {
- id,
+                    id,
                     template: ingredient(&recipe["template"])?,
                     base: ingredient(&recipe["base"])?,
                     addition: ingredient(&recipe["addition"])?,

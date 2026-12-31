@@ -14,12 +14,16 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use levitas_registry::stat_type;
+use levitas_nbt::Tag;
+use levitas_registry::{stat_type, TagRegistry};
 
+use super::mobs::{Mob, MobKind};
 use super::*;
 use crate::components::{entry_id, entry_name, full_id, set_contains};
 use crate::predicates::{self, in_range, range};
 
+/// How wide and high a player is.
+const PLAYER_SIZE: (f64, f64) = (0.6, 1.8);
 /// How far a player's look reaches, for `looking_at`.
 const LOOK_RANGE: f64 = 100.0;
 /// The most chunk columns whose structures are remembered.
@@ -32,8 +36,22 @@ const WORN: [&str; 8] = [
 
 /// The dye colours, by number.
 const DYES: &[&str] = &[
-    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray",
-    "cyan", "purple", "blue", "brown", "green", "red", "black",
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
 ];
 
 /// Boxes of structure pieces near a chunk, by structure (see [`World::in_structure`]).
@@ -55,7 +73,7 @@ pub struct Subject {
     pub vel: [f64; 3],
     pub fall_distance: f64,
     pub baby: bool,
-    /// Whether its kind has babies: `is_baby` is not asked of others.
+    /// Whether it is a living thing: `is_baby` is not asked of others.
     pub ages: bool,
     pub on_fire: bool,
     pub sneaking: bool,
@@ -101,21 +119,21 @@ impl Subject {
         let gear = |slot| super::equipment::get(mob, slot);
         let held = match mob.kind {
             MobKind::Fox => super::foxes::held(mob),
-            _ => gear(super::equipment::MAINHAND),
+            _ => gear(super::equipment::MAIN_HAND),
         };
         Subject {
             id,
             kind: mob.kind.entity_type(),
             pos: mob.pos,
             vel: mob.vel,
-            fall_distance: f64::from(mob.fall_distance),
+            fall_distance: mob.fall_distance,
             baby: mob.age < 0,
-            ages: mob.kind.has_babies(),
+            ages: true,
             on_fire: mob.fire_ticks > 0,
             on_ground: mob.on_ground,
             equipment: [
                 held,
-                gear(super::equipment::OFFHAND),
+                gear(super::equipment::OFF_HAND),
                 gear(super::equipment::HEAD),
                 gear(super::equipment::CHEST),
                 gear(super::equipment::LEGS),
@@ -137,7 +155,11 @@ impl Subject {
     fn with_saved_gear(mut self) -> Subject {
         for (slot, name) in WORN.iter().enumerate() {
             if self.equipment[slot].is_empty() {
-                if let Some(saved) = self.nbt.compound("equipment").and_then(|e| e.compound(name)) {
+                if let Some(saved) = self
+                    .nbt
+                    .compound("equipment")
+                    .and_then(|e| e.compound(name))
+                {
                     self.equipment[slot] = Stack::from_nbt(saved);
                 }
             }
@@ -157,6 +179,7 @@ impl Subject {
             sneaking: p.sneaking,
             sprinting: p.sprinting,
             swimming: p.swimming,
+            ages: true,
             on_ground: p.on_ground,
             flying: p.flying || p.gliding,
             gliding: p.gliding,
@@ -209,17 +232,22 @@ impl Subject {
                     "RabbitType",
                 ),
             },
-            ("parrot", "variant") => {
-                named(&["red_blue", "blue", "green", "yellow_blue", "gray"], "Variant")
-            }
+            ("parrot", "variant") => named(
+                &["red_blue", "blue", "green", "yellow_blue", "gray"],
+                "Variant",
+            ),
             ("llama", "variant") => named(&["creamy", "white", "brown", "gray"], "Variant"),
-            ("axolotl", "variant") => {
-                named(&["lucy", "wild", "gold", "cyan", "blue"], "Variant")
-            }
+            ("axolotl", "variant") => named(&["lucy", "wild", "gold", "cyan", "blue"], "Variant"),
             ("horse", "variant") => {
                 let i = usize::try_from(n.int("Variant")? & 0xFF).ok()?;
                 let names = [
-                    "white", "creamy", "chestnut", "brown", "black", "gray", "dark_brown",
+                    "white",
+                    "creamy",
+                    "chestnut",
+                    "brown",
+                    "black",
+                    "gray",
+                    "dark_brown",
                 ];
                 Some(Tag::String((*names.get(i)?).to_owned()))
             }
@@ -320,9 +348,9 @@ pub fn state_passes(state: u16, want: &Tag) -> bool {
 
 /// The `blocks` and `state` of a block predicate.
 fn block_passes(p: &levitas_nbt::Compound, state: u16) -> bool {
-    p.get("blocks").is_none_or(|set| {
-        set_contains("minecraft:block", set, crate::blocks::name(state))
-    }) && p.get("state").is_none_or(|want| state_passes(state, want))
+    p.get("blocks")
+        .is_none_or(|set| set_contains("minecraft:block", set, crate::blocks::name(state)))
+        && p.get("state").is_none_or(|want| state_passes(state, want))
 }
 
 fn distance_passes(p: &levitas_nbt::Compound, from: [f64; 3], to: [f64; 3]) -> bool {
@@ -454,15 +482,17 @@ impl World {
             "all_of" => terms().iter().all(|t| self.passes(t, asked)),
             "any_of" => terms().iter().any(|t| self.passes(t, asked)),
             "inverted" => c.get("term").is_some_and(|t| !self.passes(t, asked)),
-            "entity_properties" => asked
-                .entity(c.str("entity").unwrap_or("this"))
-                .is_some_and(|s| {
-                    self.entity_passes(c.get("predicate").unwrap_or(&empty), s, asked.origin)
-                }),
+            "entity_properties" => {
+                asked
+                    .entity(c.str("entity").unwrap_or("this"))
+                    .is_some_and(|s| {
+                        self.entity_passes(c.get("predicate").unwrap_or(&empty), s, asked.origin)
+                    })
+            }
             "location_check" => asked.origin.is_some_and(|at| {
                 let by = |key: &str| c.int(key).unwrap_or(0);
                 let offset = [by("offsetX"), by("offsetY"), by("offsetZ")];
-                let at = [0, 1, 2].map(|i| at[i] + f64::from(offset[i]));
+                let at = [0, 1, 2].map(|i| at[i] + offset[i] as f64);
                 let state = asked.state.filter(|_| offset == [0; 3]);
                 self.place_passes(c.get("predicate").unwrap_or(&empty), at, state)
             }),
@@ -491,14 +521,12 @@ impl World {
             "survives_explosion" => asked
                 .explosion_radius
                 .is_none_or(|r| r <= 0.0 || asked.roll() <= f64::from(1.0 / r)),
-            "random_chance" => {
-                asked.roll() < c.get("chance").map_or(0.0, |n| number(n, asked, 0))
-            }
+            "random_chance" => asked.roll() < c.get("chance").map_or(0.0, |n| number(n, asked, 0)),
             "random_chance_with_enchanted_bonus" => {
                 let level = c.str("enchantment").map_or(0, |name| {
-                    asked.attacker.map_or(0, |a| {
-                        a.equipment[0].enchants.level_of(&full_id(name))
-                    })
+                    asked
+                        .attacker
+                        .map_or(0, |a| a.equipment[0].enchants.level_of(&full_id(name)))
                 });
                 let chance = if level == 0 {
                     c.float("unenchanted_chance").unwrap_or(0.0)
@@ -538,7 +566,8 @@ impl World {
             "float_value_check" | "int_value_check" | "value_check" => {
                 c.get("value").is_some_and(|v| {
                     let value = number(v, asked, 0);
-                    c.get("range").is_some_and(|r| number_range(r, value, asked))
+                    c.get("range")
+                        .is_some_and(|r| number_range(r, value, asked))
                 })
             }
             _ => false,
@@ -611,10 +640,9 @@ impl World {
                 "periodic_tick" => value
                     .as_f64()
                     .is_some_and(|n| n >= 1.0 && self.tick.is_multiple_of(n as u64)),
-                "slots" => c.is_some_and(|c| {
-                    c.iter()
-                        .all(|(slot, test)| self.slots_pass(slot, test, s))
-                }),
+                "slots" => {
+                    c.is_some_and(|c| c.iter().all(|(slot, test)| self.slots_pass(slot, test, s)))
+                }
                 "targeted_entity" => self
                     .mobs
                     .get(&s.id)
@@ -641,9 +669,9 @@ impl World {
                 }),
                 "type_specific/cube_mob" => c.is_some_and(|c| {
                     // Saved one lower than it is counted.
-                    s.nbt.int("Size").is_some_and(|size| {
-                        in_range(c, "size", f64::from(size) + 1.0)
-                    })
+                    s.nbt
+                        .int("Size")
+                        .is_some_and(|size| in_range(c, "size", size as f64 + 1.0))
                 }),
                 "type_specific/player" => c.is_some_and(|c| self.player_passes(c, s.id)),
                 _ => false,
@@ -770,16 +798,7 @@ impl World {
     /// The entity a player looks at: the nearest one their look meets before a block.
     pub(super) fn looked_at(&self, id: i32) -> Option<Subject> {
         let p = self.players.get(&id)?;
-        let eye = [p.pos[0], p.pos[1] + p.eye_height(), p.pos[2]];
-        let (yaw, pitch) = (
-            f64::from(p.yaw).to_radians(),
-            f64::from(p.pitch).to_radians(),
-        );
-        let d = [
-            -yaw.sin() * pitch.cos(),
-            -pitch.sin(),
-            yaw.cos() * pitch.cos(),
-        ];
+        let (eye, d, _) = p.eye_ray();
         let mut best: Option<(f64, i32)> = None;
         let mut meet = |id: i32, pos: [f64; 3], (width, height): (f64, f64)| {
             let half = width / 2.0;
@@ -795,7 +814,7 @@ impl World {
             meet(mid, m.pos, m.size());
         }
         for (&pid, other) in self.players.iter().filter(|(&pid, o)| pid != id && o.alive) {
-            meet(pid, other.pos, (0.6, PLAYER_HEIGHT));
+            meet(pid, other.pos, PLAYER_SIZE);
         }
         if let Some(dragon) = self.fight.as_ref().and_then(|f| f.dragon.as_ref()) {
             // As large as the whole dragon, wings and all.
@@ -837,7 +856,7 @@ impl World {
                 let Some(fluid) = fluid else {
                     return false;
                 };
-                let name = match (fluid.fluid, fluid.is_source()) {
+                let name = match (fluid.fluid, fluid.source) {
                     (Fluid::Water, true) => "minecraft:water",
                     (Fluid::Water, false) => "minecraft:flowing_water",
                     (Fluid::Lava, true) => "minecraft:lava",
@@ -846,9 +865,9 @@ impl World {
                 c.get("fluids")
                     .is_none_or(|set| set_contains("minecraft:fluid", set, name))
             }),
-            "light" => value.as_compound().is_some_and(|c| {
-                in_range(c, "light", f64::from(self.light_level(pos)))
-            }),
+            "light" => value
+                .as_compound()
+                .is_some_and(|c| in_range(c, "light", f64::from(self.light_level(pos)))),
             "smokey" => value
                 .as_f64()
                 .is_some_and(|want| (want != 0.0) == self.campfire_below(pos)),
@@ -926,7 +945,10 @@ impl World {
         let near: Pieces = pieces
             .into_iter()
             .filter(|[lo, hi]| {
-                lo[0] <= cx * 16 + 15 && hi[0] >= cx * 16 && lo[2] <= cz * 16 + 15 && hi[2] >= cz * 16
+                lo[0] <= cx * 16 + 15
+                    && hi[0] >= cx * 16
+                    && lo[2] <= cz * 16 + 15
+                    && hi[2] >= cz * 16
             })
             .collect();
         let found = inside(&near);

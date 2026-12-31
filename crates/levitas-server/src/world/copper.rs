@@ -19,7 +19,6 @@ use std::sync::LazyLock;
 
 use levitas_registry::{item_has_tag, STATE_BLOCK};
 
-use super::advancements::Trigger;
 use super::copper_golems::{split_copper, stage_prefix, OXIDIZED};
 use super::*;
 use crate::blocks::{self, prop};
@@ -207,7 +206,7 @@ impl World {
             if waxed {
                 return false;
             }
-            self.used_on_block(id, stack, clicked);
+            self.used_on_block(id, pos, stack, Some(clicked));
             self.set_copper(pos, clicked, true, stage);
             self.copper_event(LEVEL_EVENT_WAX_ON, pos, Some(id));
             if survival {
@@ -229,7 +228,7 @@ impl World {
         } else {
             (LEVEL_EVENT_SCRAPE, "minecraft:item.axe.scrape", stage - 1)
         };
-        self.used_on_block(id, stack, clicked);
+        self.used_on_block(id, pos, stack, Some(clicked));
         self.set_copper(pos, clicked, false, left);
         self.copper_event(event, pos, Some(id));
         // The player's own client shows and plays it itself.
@@ -293,12 +292,6 @@ impl World {
             }
         }
         None
-    }
-
-    /// Tells a player's advancements that `stack` was used on the block `state` (as it
-    /// was before).
-    pub(super) fn used_on_block(&mut self, id: i32, stack: Stack, state: u16) {
-        self.advance(id, Trigger::ItemUsedOnBlock { item: stack, state });
     }
 
     fn copper_event(&mut self, event: i32, pos: BlockPos, except: Option<i32>) {

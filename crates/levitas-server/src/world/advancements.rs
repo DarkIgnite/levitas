@@ -71,7 +71,10 @@ pub enum Part {
     Entity(Subject),
     /// Several, of which each of a list of conditions has to be met by one; by one of
     /// its own when `apart`.
-    Entities { all: Vec<Subject>, apart: bool },
+    Entities {
+        all: Vec<Subject>,
+        apart: bool,
+    },
     Item(Stack),
     /// Several, each asked-for item being one of its own.
     Items(Vec<Stack>),
@@ -92,7 +95,10 @@ pub enum Part {
     /// Damage of which only the type is asked: a killing blow.
     Blow(Harm),
     /// The way between two places.
-    Moved { from: [f64; 3], to: [f64; 3] },
+    Moved {
+        from: [f64; 3],
+        to: [f64; 3],
+    },
     Effects,
 }
 
@@ -144,7 +150,10 @@ impl Trigger {
                 ("levels", Part::Number(f64::from(levels))),
             ],
             Trigger::EnteredBlock(state) => {
-                vec![("blocks", Part::Block(state)), ("state", Part::Block(state))]
+                vec![
+                    ("blocks", Part::Block(state)),
+                    ("state", Part::Block(state)),
+                ]
             }
         }
     }
@@ -338,10 +347,7 @@ impl Tree {
             for (c, crit) in adv.criteria.iter().enumerate() {
                 if crit.trigger == "minecraft:recipe_unlocked" {
                     if let Some(recipe) = crit.conditions.str("recipe") {
-                        by_recipe
-                            .entry(full_id(recipe))
-                            .or_default()
-                            .push((a, c));
+                        by_recipe.entry(full_id(recipe)).or_default().push((a, c));
                         continue;
                     }
                 }
@@ -757,7 +763,9 @@ impl World {
                 .is_some_and(|w| each_by_its_own(w, all, &predicates::item)),
             Part::Number(n) => predicates::range(value, *n),
             Part::Name(name) => match value {
-                Tag::List(l) => l.iter().any(|v| v.as_str().map(full_id).as_deref() == Some(name)),
+                Tag::List(l) => l
+                    .iter()
+                    .any(|v| v.as_str().map(full_id).as_deref() == Some(name)),
                 v => v.as_str().map(full_id).as_deref() == Some(name),
             },
             Part::Place { at, state, tool } => self.passes(
@@ -819,12 +827,7 @@ impl World {
     /// Something happened that criteria of `trigger` may be about: grants player `id`
     /// what it meets. `parts` tells what is known about it, and is only asked when the
     /// player still has such criteria to meet.
-    pub(super) fn happened(
-        &mut self,
-        id: i32,
-        trigger: &str,
-        parts: impl FnOnce(&World) -> Parts,
-    ) {
+    pub(super) fn happened(&mut self, id: i32, trigger: &str, parts: impl FnOnce(&World) -> Parts) {
         if !self.awaits(id, trigger) {
             return;
         }
@@ -942,7 +945,13 @@ impl World {
 
     /// A player used `stack` on the block at `pos`, which was `state` if it is not what
     /// it was any more.
-    pub(super) fn used_on_block(&mut self, id: i32, pos: BlockPos, stack: Stack, state: Option<u16>) {
+    pub(super) fn used_on_block(
+        &mut self,
+        id: i32,
+        pos: BlockPos,
+        stack: Stack,
+        state: Option<u16>,
+    ) {
         self.happened(id, "minecraft:item_used_on_block", |_| {
             let at = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
             vec![(
@@ -1009,7 +1018,10 @@ impl World {
         }
         if let Some(function) = &adv.function {
             // Functions come with data packs, which Levitas does not load yet.
-            tracing::warn!("{} asks for the function {function}, which there is none of", adv.id);
+            tracing::warn!(
+                "{} asks for the function {function}, which there is none of",
+                adv.id
+            );
         }
     }
 
@@ -1176,9 +1188,8 @@ fn inventory_passes(conditions: &Compound, slots: &[Stack]) -> bool {
                 .all(|test| slots.iter().any(|s| predicates::item(test, s)))
         }),
         "slots" => value.as_compound().is_some_and(|c| {
-            let count = |test: &dyn Fn(&Stack) -> bool| {
-                slots.iter().filter(|s| test(s)).count() as f64
-            };
+            let count =
+                |test: &dyn Fn(&Stack) -> bool| slots.iter().filter(|s| test(s)).count() as f64;
             predicates::in_range(c, "empty", count(&|s| s.is_empty()))
                 && predicates::in_range(c, "occupied", count(&|s| !s.is_empty()))
                 && predicates::in_range(
@@ -1253,14 +1264,20 @@ mod tests {
         w.advance(alice, Trigger::Location); // sets the tracking up
         let stack = |name: &str| Stack::new(ItemInfo::id_of(name).unwrap(), 1);
         let state = |name: &str| BlockInfo::by_name(name).unwrap().default_state;
+        let at = BlockPos::new(0, -61, 0);
         let (comb, axe) = (stack("minecraft:honeycomb"), stack("minecraft:iron_axe"));
         let (on, off) = ("minecraft:husbandry/wax_on", "minecraft:husbandry/wax_off");
-        w.used_on_block(alice, comb, state("minecraft:stone"));
-        w.used_on_block(alice, axe, state("minecraft:exposed_copper"));
+        w.used_on_block(alice, at, comb, Some(state("minecraft:stone")));
+        w.used_on_block(alice, at, axe, Some(state("minecraft:exposed_copper")));
         assert!(!done(&w, alice, on) && !done(&w, alice, off));
-        w.used_on_block(alice, comb, state("minecraft:exposed_copper"));
+        w.used_on_block(alice, at, comb, Some(state("minecraft:exposed_copper")));
         assert!(done(&w, alice, on) && !done(&w, alice, off));
-        w.used_on_block(alice, axe, state("minecraft:waxed_exposed_copper"));
+        w.used_on_block(
+            alice,
+            at,
+            axe,
+            Some(state("minecraft:waxed_exposed_copper")),
+        );
         assert!(done(&w, alice, off));
     }
 

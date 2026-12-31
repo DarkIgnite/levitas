@@ -953,8 +953,7 @@ fn embed_json_dir(data: &Path, out_dir: &Path, dir: &str, name: &str, doc: &str,
     for entry in names {
         // The advancements that unlock recipes are a list of their own.
         let unlocks = entry.starts_with("minecraft:recipes/");
-        if name == "ADVANCEMENTS_JSON" && unlocks
-            || name == "RECIPE_ADVANCEMENTS_JSON" && !unlocks
+        if name == "ADVANCEMENTS_JSON" && unlocks || name == "RECIPE_ADVANCEMENTS_JSON" && !unlocks
         {
             continue;
         }

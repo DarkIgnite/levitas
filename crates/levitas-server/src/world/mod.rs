@@ -48,6 +48,7 @@ mod crossing;
 #[cfg(test)]
 mod crossing_tests;
 mod crystals;
+mod deeds;
 mod devices;
 pub mod dimension;
 mod dispensing;

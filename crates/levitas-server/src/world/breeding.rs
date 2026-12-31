@@ -239,14 +239,20 @@ impl World {
             );
             super::foxes::bred(self, &mut baby, coats, breeders);
         }
-        let child = baby.kind.entity_type();
+        let parents = [
+            super::conditions::Subject::mob(id, mob),
+            self.subject(pid).unwrap_or_default(),
+        ];
+        let mut child = None;
         if kind == MobKind::Turtle {
             // Turtles carry an egg home instead.
             self.turtle_bred(id, mob);
         } else if super::kin::bred(self, id, mob) {
             // Its module made what breeding brings (frogs lay frogspawn).
         } else {
-            self.mobs.insert(next_entity_id(), baby);
+            let born = next_entity_id();
+            child = Some(super::conditions::Subject::mob(born, &baby));
+            self.mobs.insert(born, baby);
         }
         mob.love = 0;
         mob.age = BREED_COOLDOWN;
@@ -267,7 +273,7 @@ impl World {
                 levitas_registry::custom_stat::ANIMALS_BRED,
                 1,
             );
-            self.advance(breeder, super::advancements::Trigger::BredAnimals(child));
+            self.bred_animals(breeder, &parents, child.as_ref());
         }
         // Animals give experience; villagers do not.
         if mob.kind != MobKind::Villager {

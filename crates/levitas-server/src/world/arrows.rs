@@ -709,15 +709,20 @@ impl Arrow {
         self.pos
     }
 
-    /// The arrow (or thrown trident) as vanilla saves it.
-    pub(super) fn to_nbt(&self, owner: Option<u128>) -> levitas_nbt::Compound {
-        let id = if self.trident.is_some() {
+    /// The type of entity it is.
+    pub(super) fn entity_name(&self) -> &'static str {
+        if self.trident.is_some() {
             "minecraft:trident"
         } else if self.spectral {
             "minecraft:spectral_arrow"
         } else {
             "minecraft:arrow"
-        };
+        }
+    }
+
+    /// The arrow (or thrown trident) as vanilla saves it.
+    pub(super) fn to_nbt(&self, owner: Option<u128>) -> levitas_nbt::Compound {
+        let id = self.entity_name();
         let item = self.trident.unwrap_or_else(|| {
             let name = if self.spectral {
                 "minecraft:spectral_arrow"

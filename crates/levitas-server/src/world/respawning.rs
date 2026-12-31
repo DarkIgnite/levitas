@@ -239,13 +239,7 @@ impl World {
             let survival = p.survival();
             let fuller = self.charge_anchor(pos, state);
             super::vibrations::changed(self, Some(id), pos);
-            self.advance(
-                id,
-                super::advancements::Trigger::ItemUsedOnBlock {
-                    item: stack,
-                    state: fuller,
-                },
-            );
+            self.used_on_block(id, pos, stack, Some(fuller));
             self.stat(id, levitas_registry::stat_type::USED, stack.item, 1);
             if survival {
                 let p = self.players.get_mut(&id).expect("player exists");

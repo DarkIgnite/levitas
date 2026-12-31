@@ -483,10 +483,7 @@ impl World {
                         mob.path.clear();
                         self.send_to_viewers(&mob, entity_event(target, ENTITY_EVENT_TAME_DONE));
                         self.send_to_viewers(&mob, wolf_data(&mob, target));
-                        self.advance(
-                            id,
-                            super::advancements::Trigger::TamedAnimal(mob.kind.entity_type()),
-                        );
+                        self.tamed(id, super::conditions::Subject::mob(target, &mob));
                     } else {
                         self.send_to_viewers(&mob, entity_event(target, ENTITY_EVENT_TAME_FAILED));
                     }

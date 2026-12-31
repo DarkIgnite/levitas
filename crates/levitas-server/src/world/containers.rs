@@ -562,7 +562,7 @@ pub enum View {
 
 impl View {
     /// Slots before the player inventory part of the window.
-    fn container_len(self) -> usize {
+    pub(super) fn container_len(self) -> usize {
         match self {
             View::Inventory => 0,
             View::Crafting => 10,
@@ -586,7 +586,7 @@ impl View {
     }
 
     /// The block entities shown in the window, each with its first window slot.
-    fn parts(self) -> Vec<(BlockPos, usize)> {
+    pub(super) fn parts(self) -> Vec<(BlockPos, usize)> {
         match self {
             View::Chest(pos, _)
             | View::ShulkerBox(pos)
@@ -825,7 +825,7 @@ impl World {
     }
 
     /// The server's view of every slot in a window.
-    fn window_slots(&self, id: i32, view: View) -> Vec<Stack> {
+    pub(super) fn window_slots(&self, id: i32, view: View) -> Vec<Stack> {
         let p = &self.players[&id];
         if let View::Lectern(pos) = view {
             // The lectern's screen holds the book alone.
@@ -1138,7 +1138,7 @@ impl World {
             p.inventory.slots[OFFHAND] = offhand;
         }
         self.store_window(id, view, &slots);
-        self.has_crafted(id, view, crafted);
+        self.has_crafted(id, crafted);
         for stack in thrown {
             self.throw_from_player(id, stack);
         }

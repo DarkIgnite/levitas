@@ -1322,7 +1322,7 @@ impl World {
             .map_or("", |i| i.name);
         let at = centre(pos);
         if held == "minecraft:honeycomb" && !waxed {
-            self.used_on_block(player, stack, state);
+            self.used_on_block(player, pos, stack, Some(state));
             self.set_copper_chest(pos, state, true, stage);
             self.play_sound_at("minecraft:item.honeycomb.wax_on", at, 1.0, 1.0, None);
             self.use_up_one(player, slot);
@@ -1334,7 +1334,7 @@ impl World {
             } else {
                 ("minecraft:item.axe.scrape", stage - 1)
             };
-            self.used_on_block(player, stack, state);
+            self.used_on_block(player, pos, stack, Some(state));
             self.set_copper_chest(pos, state, false, stage);
             self.play_sound_at(sound, at, 1.0, 1.0, None);
             if survival {
@@ -1387,7 +1387,7 @@ impl World {
             .map_or("", |i| i.name);
         let at = centre(pos);
         if item_has_tag(held, "minecraft:axes") {
-            self.used_on_block(player, stack, state);
+            self.used_on_block(player, pos, stack, Some(state));
             if waxed {
                 if let Some(s) = statue_state(false, stage, state) {
                     self.set_block_updating(pos, s);
@@ -1407,7 +1407,7 @@ impl World {
             return true;
         }
         if held == "minecraft:honeycomb" && !waxed {
-            self.used_on_block(player, stack, state);
+            self.used_on_block(player, pos, stack, Some(state));
             if let Some(s) = statue_state(true, stage, state) {
                 self.set_block_updating(pos, s);
             }
