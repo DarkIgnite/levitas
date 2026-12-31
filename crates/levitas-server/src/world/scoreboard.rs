@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use levitas_nbt::{Compound, Tag};
@@ -236,7 +236,6 @@ pub struct Glance {
     pub stats: HashMap<(i32, i32), Vec<String>>,
     /// Whether an objective follows the state of players.
     pub follows: bool,
-    pub has_teams: bool,
 }
 
 /// The scoreboard; clones share it.
@@ -247,6 +246,8 @@ pub struct Shared {
     version: Arc<AtomicU64>,
     /// How much news there has been.
     told: Arc<AtomicU64>,
+    /// Whether there is any team: mostly there is none, and nobody has to ask further.
+    teams: Arc<AtomicBool>,
 }
 
 impl Shared {
@@ -265,7 +266,12 @@ impl Shared {
             self.version.fetch_add(1, Ordering::Release);
         }
         self.told.store(b.news.end(), Ordering::Release);
+        self.teams.store(!b.teams.is_empty(), Ordering::Release);
         out
+    }
+
+    pub fn has_teams(&self) -> bool {
+        self.teams.load(Ordering::Acquire)
     }
 
     pub fn told(&self) -> u64 {
@@ -282,7 +288,6 @@ impl Shared {
         let b = self.lock();
         *glance = Glance {
             seen: version,
-            has_teams: !b.teams.is_empty(),
             ..Glance::default()
         };
         for (name, o) in &b.objectives {
@@ -792,7 +797,7 @@ impl super::World {
     /// Counts for the criteria `teamkill.<colour>` and `killedByTeam.<colour>`.
     pub(super) fn count_team_kill(&mut self, killer: &str, victim: &str) {
         self.board.look(&mut self.glance);
-        if !self.glance.has_teams {
+        if !self.board.has_teams() {
             return;
         }
         let color = |name: &str| {

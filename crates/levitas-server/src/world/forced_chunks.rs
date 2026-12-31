@@ -25,7 +25,7 @@ const LEVEL: i32 = 31;
 /// The most chunks one command may name.
 const MAX_CHUNKS: i64 = 256;
 /// How often chunks that are not there yet are asked for.
-const LOOK_TICKS: u64 = 20;
+const LOOK_TICKS: u64 = 4;
 
 pub(super) type Forced = BTreeSet<(i32, i32)>;
 

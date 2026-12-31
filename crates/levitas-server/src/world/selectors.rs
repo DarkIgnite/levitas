@@ -111,6 +111,8 @@ pub(super) struct Found {
     pub yaw: f32,
     pub pitch: f32,
     pub player: bool,
+    /// A player on the way to that dimension, whose place there is not known yet.
+    pub coming: bool,
     pub kind: String,
     /// What it is called in English, and how chat shows it.
     pub name: String,
@@ -137,6 +139,7 @@ impl Found {
             yaw: 0.0,
             pitch: 0.0,
             player: false,
+            coming: false,
             kind: kind.to_owned(),
             name: super::entity_data::title(kind),
             text: super::entity_data::kind_text(kind),
@@ -152,6 +155,7 @@ impl Found {
             yaw: s.yaw,
             pitch: s.pitch,
             player: s.player.is_some(),
+            coming: false,
             kind: s.kind.to_owned(),
             name: s.called(),
             text: w.dressed(&holder_of(s), s.text()),
@@ -263,7 +267,6 @@ impl Selector {
         ))
     }
 
-    #[cfg(test)]
     pub(super) fn parse(word: &str) -> Parsed<Selector> {
         let mut c = Cursor::new(word);
         let s = Selector::read(&mut c)?;
@@ -795,6 +798,7 @@ impl World {
                     yaw: 0.0,
                     pitch: 0.0,
                     player: true,
+                    coming: true,
                     kind: "minecraft:player".to_owned(),
                     text: self.dressed(&p.name, p.name.as_str().into()),
                     name: p.name,

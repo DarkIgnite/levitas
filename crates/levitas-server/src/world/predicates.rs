@@ -404,7 +404,7 @@ pub(super) fn item(p: &Value, s: &Stack) -> bool {
             o.iter()
                 .all(|(k, v)| match k.trim_start_matches("minecraft:") {
                     "damage" => {
-                        let most = ItemInfo::get(s.item).map_or(0, |i| i.max_damage as i32);
+                        let most = ItemInfo::get(s.item).map_or(0, |i| i.max_damage);
                         let is = |k: &str, n: i32| v[k].is_null() || between(&v[k], n.into());
                         is("damage", s.damage) && is("durability", most - s.damage)
                     }
@@ -453,7 +453,10 @@ pub(super) fn block(w: &World, p: &Value, at: BlockPos) -> bool {
             match want {
                 Value::Object(_) => v.parse().is_ok_and(|v| between(want, v)),
                 Value::String(s) => s == v,
-                other => other.to_string() == v,
+                other => {
+                    let text = other.to_string();
+                    text == *v
+                }
             }
         })
     });

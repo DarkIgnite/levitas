@@ -1750,7 +1750,7 @@ impl Mob {
             nbt.insert("PlayerCreated", self.player_created);
         }
         if let Some(name) = self.name {
-            nbt.insert("CustomName", name);
+            nbt.insert("CustomName", crate::names::saved(name));
         }
         if self.is_patrol_leader {
             nbt.insert("PatrolLeader", true);
@@ -1901,9 +1901,8 @@ impl Mob {
         mob.raid_id = nbt.int("RaidId").map(|r| r as u32);
         mob.name = nbt
             .get("CustomName")
-            .map(crate::names::plain_text)
-            .filter(|n| !n.is_empty())
-            .and_then(|n| crate::names::intern(&n));
+            .and_then(crate::names::read)
+            .filter(|n| !n.is_empty());
         mob.effects = super::effects::effects_from_nbt(
             nbt.get("active_effects")
                 .or_else(|| nbt.get("ActiveEffects")),
@@ -4083,7 +4082,7 @@ fn name_data(id: i32, name: &str) -> Writer {
         .u8(DATA_CUSTOM_NAME)
         .varint(SERIALIZER_OPTIONAL_COMPONENT)
         .bool(true)
-        .text(name)
+        .component(&crate::names::shown(name))
         .u8(0xFF)
 }
 

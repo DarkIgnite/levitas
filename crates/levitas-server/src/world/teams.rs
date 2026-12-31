@@ -236,7 +236,7 @@ impl World {
 
     /// Whether both are in the same team, and what it allows.
     fn common_team<T>(&self, a: i32, b: i32, f: impl Fn(&Team) -> T) -> Option<T> {
-        if !self.glance.has_teams {
+        if !self.board.has_teams() {
             return None;
         }
         let (a, b) = (self.holder(a)?, self.holder(b)?);
@@ -252,7 +252,7 @@ impl World {
 
     /// Whether someone is on the side of a mob: it does not attack its own team.
     pub(super) fn is_ally(&self, mob: &super::mobs::Mob, other: i32) -> bool {
-        if !self.glance.has_teams {
+        if !self.board.has_teams() {
             return false;
         }
         let Some(other) = self.holder(other) else {
@@ -267,7 +267,7 @@ impl World {
 
     /// A mob leaves those of its team alone.
     pub(super) fn spare_allies(&self, mob: &mut super::mobs::Mob) {
-        if !self.glance.has_teams {
+        if !self.board.has_teams() {
             return;
         }
         for who in [mob.hunting, mob.prey, mob.grudge].into_iter().flatten() {
@@ -282,7 +282,7 @@ impl World {
     /// An entity's name as chat shows it: with its team's colours, and for players a click
     /// that whispers to them.
     pub(super) fn dressed(&self, holder: &str, name: Text) -> Text {
-        if !self.glance.has_teams {
+        if !self.board.has_teams() {
             return name;
         }
         match self.board.lock().team(holder) {

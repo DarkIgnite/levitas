@@ -96,7 +96,9 @@ async fn commands_reach_players_everywhere_and_answer_once() {
     assert!(s.run("title @a title Hello").await.contains("3 players"));
     assert!(s.heard(2).contains("Hello"));
     assert!(s.run("list").await.contains("Anna, Ben, Cleo"));
-    let said = s.run("playsound entity.cow.ambient master Ben").await;
+    let said = s
+        .run("execute at Ben run playsound entity.cow.ambient master Ben")
+        .await;
     assert!(said.contains("Played sound"), "{said}");
     assert!(s.run("give Nobody diamond").await.contains("No player"));
 
@@ -292,7 +294,7 @@ async fn time_and_rules_are_shared_by_the_dimensions() {
     w.command(anna, "seed");
     s.realm.deliver().await;
     let heard = s.heard(0);
-    assert!(heard.contains("has no clock") && heard.contains("weather to thunder"));
+    assert!(heard.contains("no default clock") && heard.contains("weather to rain & thunder"));
     assert!(s.realm.at(Dimension::Overworld).weather.thundering);
     let src = s.realm.at(NETHER).source_of(anna).unwrap();
     assert_eq!(

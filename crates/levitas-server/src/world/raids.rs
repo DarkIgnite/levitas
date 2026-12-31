@@ -89,7 +89,7 @@ pub fn boss_bar_add(bar: u128, title: &str, health: f32, color: i32) -> Writer {
     Writer::packet(clientbound::BOSS_EVENT)
         .uuid(bar)
         .varint(BOSS_ADD)
-        .text(title)
+        .component(&crate::text::phrase(title))
         .f32(health)
         .varint(color)
         .varint(RAID_BAR_DIVISION)
@@ -113,7 +113,7 @@ pub fn boss_bar_title(bar: u128, title: &str) -> Writer {
     Writer::packet(clientbound::BOSS_EVENT)
         .uuid(bar)
         .varint(BOSS_TITLE)
-        .text(title)
+        .component(&crate::text::phrase(title))
 }
 
 pub fn boss_bar_style(bar: u128, color: i32) -> Writer {

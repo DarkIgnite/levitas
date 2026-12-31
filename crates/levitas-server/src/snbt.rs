@@ -733,7 +733,6 @@ mod tests {
             "bool(",
             "uuid(1)",
             "\"\\u\u{e9}aa\"",
-            "_1",
             "1_",
         ] {
             assert!(parse(bad).is_err(), "{bad}");

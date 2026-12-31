@@ -574,7 +574,7 @@ pub(super) fn game_event(event: u8, value: f32) -> Writer {
 
 pub(super) fn action_bar(text: &str) -> Writer {
     Writer::packet(clientbound::SYSTEM_CHAT)
-        .text(text)
+        .component(&crate::text::phrase(text))
         .bool(true)
 }
 

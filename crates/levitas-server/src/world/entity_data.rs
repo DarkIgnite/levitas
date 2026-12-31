@@ -38,7 +38,7 @@ impl Seen<'_> {
     /// How chat shows it, without its team's colours.
     pub fn text(&self) -> Text {
         let name = match self.name {
-            Some(n) => Text::from(n),
+            Some(n) => crate::names::shown(n),
             None => kind_text(self.kind),
         };
         let uuid = uuid_string(self.uuid);

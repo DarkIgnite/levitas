@@ -515,7 +515,7 @@ impl World {
                 Writer::packet(clientbound::BOSS_EVENT)
                     .uuid(bar)
                     .varint(BOSS_ADD)
-                    .text("Ender Dragon")
+                    .component(&crate::text::phrase("Ender Dragon"))
                     .f32(health / MAX_HEALTH)
                     .varint(BOSS_PINK)
                     .varint(0) // one bar

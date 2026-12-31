@@ -531,6 +531,86 @@ fn pretty_to(tag: &Tag, plain: bool, out: &mut Vec<Text>, depth: usize) {
 }
 
 /// Writes components into packets.
+/// The translation keys of what the game itself puts on the screen.
+const PHRASES: [(&str, &str); 47] = [
+    ("Crafting", "container.crafting"),
+    ("Crafter", "container.crafter"),
+    ("Enchant", "container.enchant"),
+    ("Repair & Name", "container.repair"),
+    ("Repair & Disenchant", "container.grindstone_title"),
+    ("Stonecutter", "container.stonecutter"),
+    ("Upgrade Gear", "container.upgrade"),
+    ("Cartography Table", "container.cartography_table"),
+    ("Beacon", "container.beacon"),
+    ("Loom", "container.loom"),
+    ("Brewing Stand", "container.brewing"),
+    ("Large Chest", "container.chestDouble"),
+    ("Chest", "container.chest"),
+    ("Shulker Box", "container.shulkerBox"),
+    ("Barrel", "container.barrel"),
+    ("Item Hopper", "container.hopper"),
+    ("Dropper", "container.dropper"),
+    ("Dispenser", "container.dispenser"),
+    ("Furnace", "container.furnace"),
+    ("Smoker", "container.smoker"),
+    ("Blast Furnace", "container.blast_furnace"),
+    ("Lectern", "container.lectern"),
+    ("Minecart with Hopper", "entity.minecraft.hopper_minecart"),
+    ("Minecart with Chest", "entity.minecraft.chest_minecart"),
+    ("Wandering Trader", "entity.minecraft.wandering_trader"),
+    ("Villager", "entity.minecraft.villager"),
+    ("Armorer", "entity.minecraft.villager.armorer"),
+    ("Butcher", "entity.minecraft.villager.butcher"),
+    ("Cartographer", "entity.minecraft.villager.cartographer"),
+    ("Cleric", "entity.minecraft.villager.cleric"),
+    ("Farmer", "entity.minecraft.villager.farmer"),
+    ("Fisherman", "entity.minecraft.villager.fisherman"),
+    ("Fletcher", "entity.minecraft.villager.fletcher"),
+    ("Leatherworker", "entity.minecraft.villager.leatherworker"),
+    ("Librarian", "entity.minecraft.villager.librarian"),
+    ("Mason", "entity.minecraft.villager.mason"),
+    ("Shepherd", "entity.minecraft.villager.shepherd"),
+    ("Toolsmith", "entity.minecraft.villager.toolsmith"),
+    ("Weaponsmith", "entity.minecraft.villager.weaponsmith"),
+    ("Wither", "entity.minecraft.wither"),
+    ("Ender Dragon", "entity.minecraft.ender_dragon"),
+    ("Raid", "event.minecraft.raid"),
+    ("Respawn point set", "block.minecraft.set_spawn"),
+    (
+        "You can sleep only at night or during thunderstorms",
+        "block.minecraft.bed.no_sleep",
+    ),
+    (
+        "You may not rest now; there are monsters nearby",
+        "block.minecraft.bed.not_safe",
+    ),
+    ("This bed is occupied", "block.minecraft.bed.occupied"),
+    (
+        "This bed is too far away",
+        "block.minecraft.bed.too_far_away",
+    ),
+];
+
+/// A phrase of the game as clients show it in their language; anything else as it is.
+pub fn phrase(english: &str) -> Text {
+    if let Some((_, key)) = PHRASES.iter().find(|(e, _)| *e == english) {
+        return Text::tr(key, english, Vec::new());
+    }
+    let Some(how) = english.strip_prefix("Raid - ") else {
+        return english.into();
+    };
+    let more = match (how, how.strip_prefix("Raiders remaining: ")) {
+        (_, Some(n)) => Text::tr(
+            "event.minecraft.raid.raiders_remaining",
+            "Raiders Remaining: %s",
+            vec![n.into()],
+        ),
+        ("Victory", _) => Text::tr("event.minecraft.raid.victory", how, Vec::new()),
+        _ => Text::tr("event.minecraft.raid.defeat", how, Vec::new()),
+    };
+    Text::joined(vec![phrase("Raid"), " - ".into(), more])
+}
+
 pub trait WriteText {
     fn component(self, text: &Text) -> Self;
     fn optional_component(self, text: Option<&Text>) -> Self;

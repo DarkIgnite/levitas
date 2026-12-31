@@ -36,22 +36,6 @@ mod chosen {
     }
 }
 
-// Tests run side by side, so each has a default of its own.
-#[cfg(test)]
-mod chosen {
-    use std::cell::Cell;
-
-    thread_local!(static MODE: Cell<Option<u8>> = const { Cell::new(None) });
-
-    pub fn get() -> Option<u8> {
-        MODE.get()
-    }
-
-    pub fn set(mode: u8) {
-        MODE.set(Some(mode));
-    }
-}
-
 /// The game mode of new players: what `/defaultgamemode` said, or `server.properties`.
 pub(super) fn default() -> u8 {
     chosen::get().unwrap_or(crate::config::get().gamemode)
@@ -415,4 +399,20 @@ impl World {
 /// Whether a block is a container with items of its own, which spectators may look into.
 fn holds_items(state: u16) -> bool {
     BlockEntity::for_block(state).is_some_and(|e| !e.stacks().is_empty())
+}
+
+// Tests run side by side, so each has a default of its own.
+#[cfg(test)]
+mod chosen {
+    use std::cell::Cell;
+
+    thread_local!(static MODE: Cell<Option<u8>> = const { Cell::new(None) });
+
+    pub fn get() -> Option<u8> {
+        MODE.get()
+    }
+
+    pub fn set(mode: u8) {
+        MODE.set(Some(mode));
+    }
 }

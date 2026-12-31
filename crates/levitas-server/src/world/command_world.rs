@@ -736,15 +736,13 @@ async fn clone(a: Args<'_>) -> Parsed<i32> {
         .await??;
     let cloned =
         a.cx.at(to, move |w| {
-            let mut changed = 0;
             for (pos, block) in &blocks {
                 let at = moved(*pos);
                 if w.loaded_block(at) != Some(block.state) || block.nbt.is_some() {
                     w.place_by_command(at, block, strict);
-                    changed += 1;
                 }
             }
-            changed
+            blocks.len() as i32
         })
         .await?;
     if cloned == 0 {

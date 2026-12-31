@@ -41,7 +41,7 @@ impl Beacon {
             }
         }
         if let Some(name) = self.custom_name {
-            nbt.insert("CustomName", name);
+            nbt.insert("CustomName", crate::names::saved(name));
         }
         if let Some(ref lock) = self.lock {
             nbt.insert("Lock", lock.as_str());
@@ -60,7 +60,7 @@ impl Beacon {
             .and_then(|name| mob_effect::NAMES.iter().position(|&n| n == name))
             .map(|i| i as i32)
             .or_else(|| nbt.int("Secondary").map(|s| s as i32));
-        self.custom_name = nbt.str("CustomName").and_then(crate::names::intern);
+        self.custom_name = nbt.get("CustomName").and_then(crate::names::read);
         self.lock = nbt.str("Lock").map(ToOwned::to_owned);
     }
 
@@ -78,7 +78,7 @@ impl Beacon {
             }
         }
         if let Some(name) = self.custom_name {
-            nbt.insert("CustomName", name);
+            nbt.insert("CustomName", crate::names::saved(name));
         }
         nbt
     }

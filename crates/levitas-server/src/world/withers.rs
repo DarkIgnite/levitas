@@ -320,7 +320,7 @@ fn bar_add(bar: &Bar, name: &str) -> Writer {
     Writer::packet(clientbound::BOSS_EVENT)
         .uuid(bar.uuid)
         .varint(BOSS_ADD)
-        .text(name)
+        .component(&crate::names::title(name))
         .f32(bar.progress)
         .varint(BOSS_PURPLE)
         .varint(0) // one bar

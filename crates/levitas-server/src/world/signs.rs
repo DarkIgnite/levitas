@@ -10,6 +10,7 @@ use levitas_registry::block_entity_type;
 
 use super::*;
 use crate::blocks;
+use crate::text::Text;
 
 /// The longest line accepted from a client; their editor keeps lines far shorter.
 const MAX_LINE: usize = 384;
@@ -34,9 +35,9 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Side {
-    pub lines: [String; 4],
+    pub lines: [Text; 4],
     pub color: &'static str,
     pub glowing: bool,
 }
@@ -44,7 +45,7 @@ pub struct Side {
 impl Default for Side {
     fn default() -> Self {
         Side {
-            lines: Default::default(),
+            lines: std::array::from_fn(|_| Text::empty()),
             color: "black",
             glowing: false,
         }
@@ -58,7 +59,7 @@ impl Side {
                 "messages",
                 self.lines
                     .iter()
-                    .map(|l| Tag::String(l.clone()))
+                    .map(|l| l.tag().clone())
                     .collect::<Vec<_>>(),
             )
             .with("color", self.color)
@@ -75,7 +76,7 @@ impl Side {
             .iter_mut()
             .zip(nbt.list("messages").unwrap_or_default())
         {
-            *line = plain_text(message);
+            *line = Text::saved(message);
         }
         side.color = nbt
             .str("color")
@@ -87,13 +88,14 @@ impl Side {
     }
 }
 
-use crate::names::plain_text;
-
 pub struct Sign {
     pub hanging: bool,
     pub front: Side,
     pub back: Side,
     pub waxed: bool,
+    /// Whether clicks run the commands of the text, and scores and the like in it are
+    /// filled in. Only operators can have it so.
+    pub allow_op_features: bool,
     /// The player with the editor open, who alone may change the text.
     pub editor: Option<i32>,
     pub viewers: HashSet<i32>,
@@ -106,6 +108,7 @@ impl Sign {
             front: Side::default(),
             back: Side::default(),
             waxed: false,
+            allow_op_features: false,
             editor: None,
             viewers: HashSet::new(),
         }
@@ -131,6 +134,9 @@ impl Sign {
         nbt.insert("front_text", self.front.to_nbt());
         nbt.insert("back_text", self.back.to_nbt());
         nbt.insert("is_waxed", self.waxed);
+        if self.allow_op_features {
+            nbt.insert("allow_op_features", true);
+        }
     }
 
     pub fn read_nbt(hanging: bool, nbt: &Compound) -> Self {
@@ -138,6 +144,7 @@ impl Sign {
             front: Side::from_nbt(nbt.compound("front_text")),
             back: Side::from_nbt(nbt.compound("back_text")),
             waxed: nbt.int("is_waxed").unwrap_or(0) != 0,
+            allow_op_features: nbt.int("allow_op_features").unwrap_or(0) != 0,
             ..Sign::new(hanging)
         }
     }
@@ -147,6 +154,19 @@ impl Sign {
         let mut nbt = Compound::new();
         self.write_nbt(&mut nbt);
         nbt
+    }
+
+    /// The commands a click on one side runs, if the sign may have any.
+    fn commands(&self, front: bool) -> Vec<String> {
+        let side = if front { &self.front } else { &self.back };
+        let lines = side.lines.iter().filter(|_| self.allow_op_features);
+        lines
+            .filter_map(|l| {
+                let click = l.tag().as_compound()?.compound("click_event")?;
+                let runs = click.str("action") == Some("run_command");
+                runs.then(|| click.str("command").map(str::to_owned))?
+            })
+            .collect()
     }
 
     fn side_mut(&mut self, front: bool) -> &mut Side {
@@ -206,12 +226,18 @@ impl World {
         };
         let stack = p.inventory.slots[slot];
         let survival = p.survival();
+        let adventure = p.mode == GAME_MODE_ADVENTURE;
         let front = front_faces(state, pos, p.pos);
         let item = ItemInfo::get(stack.item).map_or("", |i| i.name);
         let Some(BlockEntity::Sign(sign)) = self.block_entities.get_mut(&pos) else {
             return false;
         };
-        if sign.waxed {
+        let commands = sign.commands(front);
+        if !commands.is_empty() {
+            self.run_sign(id, pos, commands);
+            return true;
+        }
+        if sign.waxed || adventure {
             return true; // waxed signs take no changes, and open no editor
         }
         let side = sign.side_mut(front);
@@ -277,13 +303,71 @@ impl World {
         let side = sign.side_mut(front);
         for (line, text) in side.lines.iter_mut().zip(lines) {
             // Formatting codes are not for players to type.
-            *line = text
+            let text: String = text
                 .chars()
                 .filter(|&c| c != '\u{a7}' && !c.is_control())
                 .take(MAX_LINE)
                 .collect();
+            // What was not touched keeps its colours and events.
+            if line.plain() != text {
+                *line = text.into();
+            }
         }
         self.sign_changed(pos);
+    }
+
+    /// The commands on a sign, run by whoever clicked it, with the rights of a command
+    /// block.
+    fn run_sign(&mut self, id: i32, pos: BlockPos, commands: Vec<String>) {
+        let Some(src) = self.source_of(id) else {
+            return;
+        };
+        let src = super::orders::Source {
+            pos: [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5),
+            level: 2,
+            silent: true,
+            ..src
+        };
+        for command in commands {
+            self.issue(src.clone(), &command);
+        }
+    }
+
+    /// Fills in the scores, selectors and data in the text of a sign a command made.
+    pub(super) fn fill_sign(&mut self, pos: BlockPos) {
+        let Some(BlockEntity::Sign(sign)) = self.block_entities.get(&pos) else {
+            return;
+        };
+        let sides = [sign.front.clone(), sign.back.clone()];
+        let mut lines = sides.iter().flat_map(|s| &s.lines);
+        if !sign.allow_op_features || !lines.any(Text::needs_filling) {
+            return;
+        }
+        let dimension = self.dimension;
+        let src = super::orders::Source {
+            pos: [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5),
+            dimension,
+            level: 2,
+            silent: true,
+            ..super::orders::Source::console()
+        };
+        self.start(move |cx| async move {
+            let mut sides = sides;
+            for line in sides.iter_mut().flat_map(|s| &mut s.lines) {
+                if let Ok(t) = super::commands::fill(&cx, &src, line.clone(), None).await {
+                    *line = t;
+                }
+            }
+            let _ = cx
+                .at(dimension, move |w| {
+                    if let Some(BlockEntity::Sign(sign)) = w.block_entities.get_mut(&pos) {
+                        let [front, back] = sides;
+                        (sign.front, sign.back) = (front, back);
+                        w.sign_changed(pos);
+                    }
+                })
+                .await;
+        });
     }
 
     /// Shows a sign's new text to everyone and saves it.
@@ -383,11 +467,11 @@ mod tests {
             ]
         };
         w.update_sign(bob, pos, true, lines());
-        assert_eq!(sign_at(&w, pos).front.lines[0], "");
+        assert_eq!(sign_at(&w, pos).front.lines[0].plain(), "");
         w.update_sign(alice, pos, true, lines());
         let sign = sign_at(&w, pos);
-        assert_eq!(sign.front.lines[0], "Shop");
-        assert_eq!(sign.front.lines[2], "cfree", "no formatting codes");
+        assert_eq!(sign.front.lines[0].plain(), "Shop");
+        assert_eq!(sign.front.lines[2].plain(), "cfree", "no formatting codes");
         assert_eq!(sign.editor, None);
 
         // Dye colours the side the player faces; glow ink makes it glow.
@@ -409,7 +493,7 @@ mod tests {
         w.use_item_on(alice, 0, pos, 3, [0.5, 0.5, 1.0], 5);
         assert_eq!(sign_at(&w, pos).editor, None);
         w.update_sign(alice, pos, true, Default::default());
-        assert_eq!(sign_at(&w, pos).front.lines[0], "Shop");
+        assert_eq!(sign_at(&w, pos).front.lines[0].plain(), "Shop");
 
         // Saved and loaded, the text stays.
         let nbt = w.block_entities[&pos].to_nbt(pos);
@@ -422,7 +506,7 @@ mod tests {
     #[test]
     fn signs_keep_their_text_through_saving() {
         let mut sign = Sign::new(false);
-        sign.front.lines[0] = "Shop".to_owned();
+        sign.front.lines[0] = "Shop".into();
         sign.front.color = "red";
         sign.back.glowing = true;
         sign.waxed = true;
@@ -436,15 +520,24 @@ mod tests {
 
     #[test]
     fn old_worlds_store_lines_as_json() {
-        assert_eq!(plain_text(&Tag::String(r#"{"text":"Hi"}"#.into())), "Hi");
-        assert_eq!(plain_text(&Tag::String(r#""Hello""#.into())), "Hello");
         assert_eq!(
-            plain_text(&Tag::String(
+            crate::names::plain_text(&Tag::String(r#"{"text":"Hi"}"#.into())),
+            "Hi"
+        );
+        assert_eq!(
+            crate::names::plain_text(&Tag::String(r#""Hello""#.into())),
+            "Hello"
+        );
+        assert_eq!(
+            crate::names::plain_text(&Tag::String(
                 r#"{"text":"a","extra":[{"text":"b"}]}"#.into()
             )),
             "ab"
         );
-        assert_eq!(plain_text(&Tag::String("plain".into())), "plain");
+        assert_eq!(
+            crate::names::plain_text(&Tag::String("plain".into())),
+            "plain"
+        );
     }
 
     #[test]

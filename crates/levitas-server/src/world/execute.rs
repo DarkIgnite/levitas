@@ -729,7 +729,13 @@ async fn step(cx: &Cx, mut branch: Branch, part: &Part) -> Parsed<Vec<Branch>> {
                     Place::Bar { id, max }
                 }
                 kind => Place::Data {
-                    holder: Holder::of(&a, kind, "target").await?,
+                    holder: {
+                        let holder = Holder::of(&a, kind, "target").await?;
+                        if kind == "block" {
+                            holder.read(cx).await?; // it has to be there
+                        }
+                        holder
+                    },
                     path: a.nbt_path("path")?.expect("an argument"),
                     kind: ["byte", "short", "int", "long", "float", "double"]
                         .into_iter()

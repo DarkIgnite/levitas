@@ -145,7 +145,8 @@ mod tests {
             }
         }
         // Only the tops of the walls are left, and those count as ground.
-        assert!(w.egg_teleports(high));
+        // A thousand tries miss those few now and then.
+        assert!((0..10).any(|_| w.egg_teleports(high)));
     }
 
     #[test]

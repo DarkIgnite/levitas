@@ -6,9 +6,12 @@
 //! capped; past the cap, new names are not taken.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use levitas_nbt::Tag;
+
+use crate::text::Text;
 
 /// The longest name an anvil gives, in characters.
 pub const MAX_LEN: usize = 50;
@@ -31,6 +34,60 @@ pub fn intern(name: &str) -> Option<&'static str> {
     let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
     names.insert(leaked);
     Some(leaked)
+}
+
+/// Names with colours, formats or translations: each has a copy of its plain text of its
+/// own, by whose address the component is found again. So a name keeps its looks wherever
+/// it is handed on to, while everything that compares names sees the plain text.
+static STYLED: Mutex<Vec<(&'static str, Text)>> = Mutex::new(Vec::new());
+/// Set once there is any, so that most servers never look.
+static ANY: AtomicBool = AtomicBool::new(false);
+/// How many of those are kept; more lose their looks.
+const STYLED_MOST: usize = 4096;
+
+/// A name out of a saved text component, with its looks.
+pub fn read(tag: &Tag) -> Option<&'static str> {
+    let text = Text::saved(tag);
+    let plain = text.plain();
+    if text.tag().as_str().is_some() || plain.is_empty() || plain.len() > 32_767 {
+        return intern(&plain);
+    }
+    let mut styled = STYLED.lock().expect("the styled names");
+    if let Some((name, _)) = styled.iter().find(|(_, t)| *t == text) {
+        return Some(name);
+    }
+    if styled.len() >= STYLED_MOST {
+        drop(styled);
+        return intern(&plain);
+    }
+    let leaked: &'static str = Box::leak(plain.into_boxed_str());
+    styled.push((leaked, text));
+    ANY.store(true, Ordering::Release);
+    Some(leaked)
+}
+
+/// A name as clients are shown it.
+pub fn shown(name: &str) -> Text {
+    look_up(name).unwrap_or_else(|| name.into())
+}
+
+/// The title of a window or a boss bar: a name, or what the game calls it.
+pub fn title(name: &str) -> Text {
+    look_up(name).unwrap_or_else(|| crate::text::phrase(name))
+}
+
+/// A name as it is saved.
+pub fn saved(name: &str) -> Tag {
+    look_up(name).map_or_else(|| Tag::String(name.to_owned()), Text::into_tag)
+}
+
+fn look_up(name: &str) -> Option<Text> {
+    if !ANY.load(Ordering::Acquire) {
+        return None;
+    }
+    let styled = STYLED.lock().expect("the styled names");
+    let found = styled.iter().find(|(n, _)| std::ptr::eq(*n, name));
+    found.map(|(_, t)| t.clone())
 }
 
 /// A name as a player may give it: no formatting codes or control characters, and at
@@ -88,5 +145,20 @@ mod tests {
         assert_eq!(clean("\u{a7}cRed\u{7}"), "cRed");
         assert_eq!(clean(&"x".repeat(80)).len(), MAX_LEN);
         assert_eq!(plain_text(&Tag::String(r#"{"text":"Bob"}"#.into())), "Bob");
+    }
+
+    #[test]
+    fn styled_names_keep_their_looks() {
+        let red = Tag::Compound(
+            levitas_nbt::Compound::new()
+                .with("text", "Zed")
+                .with("color", "red"),
+        );
+        let name = read(&red).unwrap();
+        assert_eq!(name, "Zed");
+        assert_eq!(saved(name), red);
+        assert!(std::ptr::eq(name, read(&red).unwrap()));
+        let plain = read(&Tag::String("Zed".into())).unwrap();
+        assert_eq!(saved(plain), Tag::String("Zed".into()));
     }
 }

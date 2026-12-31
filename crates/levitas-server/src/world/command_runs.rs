@@ -192,7 +192,15 @@ impl Cx {
             }
         }
         let src = src.clone();
-        Ok(self.here(move |w| w.pick(&src, &selector, found)).await)
+        let mut picked = self.here(move |w| w.pick(&src, &selector, found)).await;
+        for f in picked.iter_mut().filter(|f| f.coming) {
+            // Where they are is known once they have appeared.
+            let now = self.on(f, |w, id| w.entity(id).map(|seen| Found::of(w, &seen)));
+            if let Some(now) = now.await.flatten() {
+                *f = now;
+            }
+        }
+        Ok(picked)
     }
 
     /// Counts a command against the budget. `false` if there is none left.

@@ -67,6 +67,7 @@ impl World {
         }
         self.dirty.insert(pos.chunk());
         self.show_block_entity(pos);
+        self.fill_sign(pos);
         true
     }
 

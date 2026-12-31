@@ -66,22 +66,29 @@ pub(super) fn run(w: &mut World, id: i32, line: &str) -> String {
 pub(super) fn told(frames: &mut mpsc::Receiver<Frame>) -> String {
     let mut out = String::new();
     while let Ok(f) = frames.try_recv() {
-        let mut r = levitas_protocol::Reader::new(&f);
-        r.varint().unwrap(); // its length
-        let id = r.varint().unwrap();
-        let mut body = &f[f.len() - r.remaining()..];
-        match id {
-            clientbound::SYSTEM_CHAT => body = &body[..body.len() - 1],
-            clientbound::SET_TITLE_TEXT
-            | clientbound::SET_SUBTITLE_TEXT
-            | clientbound::SET_ACTION_BAR_TEXT => {}
-            _ => continue,
+        if let Some(text) = text_of(&f) {
+            out.push_str(&text);
+            out.push('\n');
         }
-        let tag = levitas_nbt::from_network(body).unwrap();
-        out.push_str(&crate::text::Text::from_tag(&tag).unwrap().plain());
-        out.push('\n');
     }
     out
+}
+
+/// The text a frame puts in chat or on the screen, in English.
+pub(super) fn text_of(f: &[u8]) -> Option<String> {
+    let mut r = levitas_protocol::Reader::new(f);
+    r.varint().unwrap(); // its length
+    let id = r.varint().unwrap();
+    let mut body = &f[f.len() - r.remaining()..];
+    match id {
+        clientbound::SYSTEM_CHAT => body = &body[..body.len() - 1],
+        clientbound::SET_TITLE_TEXT
+        | clientbound::SET_SUBTITLE_TEXT
+        | clientbound::SET_ACTION_BAR_TEXT => {}
+        _ => return None,
+    }
+    let tag = levitas_nbt::from_network(body).unwrap();
+    Some(crate::text::Text::from_tag(&tag).unwrap().plain())
 }
 
 fn pick(w: &mut World, id: i32, word: &str) -> Vec<i32> {
@@ -166,7 +173,7 @@ fn blocks_are_set_and_filled() {
     assert!(run(&mut w, a, "setblock 3 -60 3 nonsense").contains("Unknown block"));
     assert!(run(&mut w, a, "setblock 3 -60 3 oak_stairs[facing=up]").contains("does not accept"));
     // A hollow box: only its shell is made.
-    assert!(run(&mut w, a, "fill 5 -60 5 9 -56 9 glass hollow").contains("blocks were filled"));
+    assert!(run(&mut w, a, "fill 5 -60 5 9 -56 9 glass hollow").contains("Successfully filled"));
     assert_eq!(
         BlockInfo::of(w.block(BlockPos::new(5, -60, 5))).name,
         "minecraft:glass"
@@ -193,10 +200,10 @@ fn enchanting_the_item_in_hand() {
             .level_of("minecraft:sharpness"),
         3
     );
-    assert!(run(&mut w, a, "enchant sharpness 9").contains("does not support level 9"));
+    assert!(run(&mut w, a, "enchant sharpness 9").contains("higher than the maximum level of 5"));
     assert!(run(&mut w, a, "enchant Alice nonsense").contains("Unknown enchantment"));
     // Smite does not go with sharpness.
-    assert!(run(&mut w, a, "enchant Alice smite 1").contains("Nothing changed"));
+    assert!(run(&mut w, a, "enchant Alice smite 1").contains("cannot support"));
 }
 
 #[test]
@@ -221,7 +228,7 @@ fn clone_copies_moves_and_refuses_to_overlap() {
     }
     w.set_block(BlockPos::new(1, -55, 1), block::GOLD_BLOCK);
     let said = run(&mut w, id, "clone 0 -55 0 2 -55 1 5 -55 5");
-    assert_eq!(said, "6 blocks were cloned");
+    assert_eq!(said, "Successfully cloned 6 block(s)");
     assert_eq!(w.block(BlockPos::new(6, -55, 6)), block::GOLD_BLOCK);
     assert_eq!(w.block(BlockPos::new(5, -55, 5)), block::STONE);
     let overlap = run(&mut w, id, "clone 0 -55 0 2 -55 1 1 -55 0");
@@ -267,4 +274,44 @@ fn spawnpoint_sets_a_respawn_that_needs_no_bed() {
     p.load_nbt(&nbt);
     assert!(p.respawn_forced);
     assert_eq!(p.respawn, Some(BlockPos::new(10, -60, 12)));
+}
+
+// TEMPORARY
+#[tokio::test]
+async fn explore() {
+    let Ok(path) = std::env::var("LINES") else {
+        return;
+    };
+    let mut realm = super::crossing_tests::Realm::new(super::crossing_tests::temp_dir(), 4096);
+    let (_a, mut fa, _) = realm.player(Dimension::Overworld, "Anna", [0.5, -60.0, 0.5]);
+    let (_b, mut fb, _) = realm.player(Dimension::Overworld, "Ben", [3.5, -60.0, 0.5]);
+    let id = _a;
+    for i in [_a, _b] {
+        realm
+            .at(Dimension::Overworld)
+            .players
+            .get_mut(&i)
+            .unwrap()
+            .level = 4;
+    }
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        if let Some(n) = line.strip_prefix('#') {
+            realm.tick(n.trim().parse().unwrap()).await;
+            println!(
+                "-- {n} ticks; Anna: {:?}; Ben: {:?}",
+                told(&mut fa),
+                told(&mut fb)
+            );
+            continue;
+        }
+        told(&mut fa);
+        told(&mut fb);
+        realm.at(Dimension::Overworld).command(id, line);
+        realm.deliver().await;
+        println!("> {line}\n{}", told(&mut fa).trim_end());
+        let b = told(&mut fb);
+        if !b.is_empty() {
+            println!("   Ben hears: {}", b.trim_end());
+        }
+    }
 }

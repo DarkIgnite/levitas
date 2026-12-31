@@ -75,8 +75,12 @@ impl World {
             return self.ack(id, sequence);
         }
 
-        // In adventure mode what follows takes an item made for this block.
-        if !self.may_place(id, slot, pos) {
+        // In adventure mode what follows takes an item made for this block, but for lighting
+        // TNT.
+        let held = ItemInfo::get(stack.item).map_or("", |i| i.name);
+        let lights = blocks::name(clicked) == "minecraft:tnt"
+            && matches!(held, "minecraft:flint_and_steel" | "minecraft:fire_charge");
+        if !lights && !self.may_place(id, slot, pos) {
             self.resync_around(id, offset(pos, face));
             return self.ack(id, sequence);
         }

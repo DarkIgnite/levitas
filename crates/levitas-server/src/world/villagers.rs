@@ -1410,7 +1410,7 @@ impl World {
         }
         v.customer = Some(id);
         let title = if is_trader {
-            r#"{"text":"Wandering Trader"}"#
+            "Wandering Trader"
         } else {
             v.profession.title()
         };
@@ -1432,7 +1432,7 @@ impl World {
             Writer::packet(clientbound::OPEN_SCREEN)
                 .varint(window)
                 .varint(menu::MERCHANT)
-                .text(title),
+                .component(&crate::text::phrase(title)),
         );
         self.send_offers(id, target);
         self.resync_window(id, window, View::Merchant(target));

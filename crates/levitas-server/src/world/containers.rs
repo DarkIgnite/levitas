@@ -158,7 +158,7 @@ impl BlockEntity {
         }
         if let BlockEntity::Chest(c) = self {
             if let Some(name) = c.name {
-                nbt.insert("CustomName", name);
+                nbt.insert("CustomName", crate::names::saved(name));
             }
         }
         if let BlockEntity::Shelf(s) = self {
@@ -309,9 +309,7 @@ impl BlockEntity {
             }
         }
         if let BlockEntity::Chest(c) = &mut entity {
-            c.name = nbt
-                .get("CustomName")
-                .and_then(|n| crate::names::intern(&crate::names::plain_text(n)));
+            c.name = nbt.get("CustomName").and_then(crate::names::read);
         }
         if let BlockEntity::Shelf(s) = &mut entity {
             s.read_nbt(nbt);
@@ -782,7 +780,7 @@ impl World {
             Writer::packet(clientbound::OPEN_SCREEN)
                 .varint(window)
                 .varint(menu)
-                .text(title),
+                .component(&crate::names::title(title)),
         );
         self.resync_window(id, window, view);
         match view {

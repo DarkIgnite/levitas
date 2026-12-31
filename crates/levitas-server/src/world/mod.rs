@@ -117,6 +117,8 @@ mod natural_spawning;
 mod nature;
 mod news;
 mod ocelots;
+#[cfg(test)]
+mod operator_tests;
 mod orders;
 #[cfg(test)]
 mod orders_tests;

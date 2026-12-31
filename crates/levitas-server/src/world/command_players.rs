@@ -129,7 +129,7 @@ pub(super) fn item_of(text: &str) -> Parsed<Stack> {
             ));
         };
         components.insert(
-            &super::selectors::full_name(key.trim()),
+            super::selectors::full_name(key.trim()),
             snbt::parse(value.trim())?,
         );
     }
@@ -401,6 +401,13 @@ async fn clear(a: Args<'_>) -> Parsed<i32> {
 pub(super) fn mode_number(name: &str) -> u8 {
     (0..4)
         .find(|&m| super::selectors::mode_name(m) == name)
+        .or_else(|| {
+            let short = super::grammar::SHORT_MODES.iter();
+            short
+                .zip(0..)
+                .find(|(s, _)| **s == name)
+                .map(|(_, i)| i % 4)
+        })
         .unwrap_or(GAME_MODE_SURVIVAL)
 }
 
@@ -465,9 +472,18 @@ fn effect_text(id: i32) -> Text {
 }
 
 async fn effect(a: Args<'_>) -> Parsed<i32> {
-    let effect = effect_id(&a.id("effect"));
+    let mut effect = effect_id(&a.id("effect"));
     if a.has("clear") {
-        let found = a.targets("targets").await?;
+        // `/effect clear <effect>` for oneself is Levitas's: no player has such a name.
+        let alone = a.get("targets").filter(|_| effect.is_none());
+        let found = match alone.and_then(effect_id) {
+            Some(e) => {
+                effect = Some(e);
+                a.cx.select(a.src, &super::selectors::Selector::parse("@s")?)
+                    .await?
+            }
+            None => a.targets("targets").await?,
+        };
         let (names, _) = each(a.cx, found.iter(), effect, |w, id, effect| {
             let gone = match (w.players.contains_key(&id), effect) {
                 (true, Some(e)) => usize::from(w.remove_effect(id, e)),

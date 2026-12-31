@@ -550,7 +550,10 @@ impl Stack {
         {
             return Stack::from_nbt(&upgrade_legacy_item(nbt));
         }
-        let Some(item) = nbt.str("id").and_then(ItemInfo::id_of_saved) else {
+        let Some(item) = nbt.str("id").and_then(|id| match id.contains(':') {
+            true => ItemInfo::id_of_saved(id),
+            false => ItemInfo::id_of_saved(&format!("minecraft:{id}")),
+        }) else {
             return Stack::EMPTY;
         };
         let count = nbt.int("count").unwrap_or(1) as i32;

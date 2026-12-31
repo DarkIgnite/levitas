@@ -591,7 +591,7 @@ async fn help(a: Args<'_>) -> Parsed<i32> {
         ));
     }
     for line in &lines {
-        a.cx.whisper(a.src, format!("/{line}").into()).await;
+        a.cx.whisper(a.src, line.as_str().into()).await;
     }
     Ok(lines.len() as i32)
 }

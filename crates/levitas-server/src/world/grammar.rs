@@ -24,7 +24,7 @@ use crate::text::{Text, COLORS};
 
 /// Commands left out of the tree: debugging tools, those of a single player world, and
 /// those of things Levitas does not have (dialogs, post effects, the locator bar).
-const LEFT_OUT: [&str; 11] = [
+const LEFT_OUT: [&str; 10] = [
     "debug",
     "dialog",
     "fetchprofile",
@@ -32,7 +32,6 @@ const LEFT_OUT: [&str; 11] = [
     "perf",
     "posteffect",
     "publish",
-    "stop",
     "test",
     "unpublish",
     "waypoint",
@@ -62,7 +61,6 @@ const EXTRAS: &[&str] = &[
     "experience query points",
     "spawnpoint <pos>",
     "spawnpoint <pos> <rotation>",
-    "stop",
     "time query daytime",
 ];
 
@@ -254,7 +252,6 @@ impl Tree {
                     (None, String::new())
                 };
                 let level = match self.nodes[at].level {
-                    0 if name == "stop" => 4,
                     0 => 2,
                     level => level,
                 };
@@ -1000,6 +997,7 @@ fn read_item(c: &mut Cursor, predicate: bool) -> Parsed<()> {
 pub const DISPLAY_SLOTS: [&str; 3] = ["list", "sidebar", "below_name"];
 pub const OPERATIONS: [&str; 9] = ["=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"];
 const MODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
+pub const SHORT_MODES: [&str; 8] = ["s", "c", "a", "sp", "0", "1", "2", "3"];
 const HEIGHTMAPS: [&str; 4] = [
     "world_surface",
     "motion_blocking",
@@ -1333,9 +1331,10 @@ fn read_other(parser: &str, c: &mut Cursor) -> Parsed<()> {
             c.at = c.text.len();
             Ok(())
         }
+        // The short names and numbers of old are Levitas's.
         "gamemode" => one_of(
             c,
-            &MODES,
+            &[&MODES[..], &SHORT_MODES].concat(),
             "argument.gamemode.invalid",
             "Unknown game mode: %s",
         ),
@@ -1566,12 +1565,8 @@ mod tests {
         }
         let mut missing = Vec::new();
         same(&TREE, 0, &json, "", &mut missing);
-        // `/stop` is there as an extra node, for the console and the game alike.
-        missing.retain(|m| m != "stop");
-        let mut expected: Vec<&str> = LEFT_OUT.to_vec();
-        expected.retain(|m| *m != "stop");
         missing.sort();
-        assert_eq!(missing, expected);
+        assert_eq!(missing, LEFT_OUT);
         assert!(count(&json) > 2_000);
     }
 

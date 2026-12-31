@@ -12,7 +12,7 @@ use super::travel::Via;
 use super::*;
 use crate::flat::FlatGenerator;
 
-fn temp_dir() -> PathBuf {
+pub(super) fn temp_dir() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "levitas-crossing-{}-{}",
         std::process::id(),
@@ -48,10 +48,21 @@ impl Realm {
             .unzip();
         let links: HashMap<_, _> = links.into_iter().collect();
         let tab = tablist::TabList::default();
+        let w = &worlds[0];
+        let shared = (
+            w.board.clone(),
+            w.functions.clone(),
+            w.sequences.clone(),
+            w.pace.clone(),
+        );
         for w in &mut worlds {
             w.terrain = Arc::new(FlatGenerator::new());
             w.generation = None;
             w.tab = tab.clone();
+            w.board = shared.0.clone();
+            w.functions = shared.1.clone();
+            w.sequences = shared.2.clone();
+            w.pace = shared.3.clone();
             w.links = links.clone();
             w.links.remove(&w.dimension);
         }
@@ -781,7 +792,7 @@ async fn pearls_vanish_when_their_thrower_dies_elsewhere() {
 async fn hears(frames: &mut mpsc::Receiver<Frame>, text: &str) {
     let wait = async {
         while let Some(f) = frames.recv().await {
-            if String::from_utf8_lossy(&f).contains(text) {
+            if super::command_tests::text_of(&f).is_some_and(|t| t.contains(text)) {
                 return;
             }
         }
