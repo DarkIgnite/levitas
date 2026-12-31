@@ -13,10 +13,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use levitas_registry::BlockInfo;
+use levitas_registry::{block, BlockInfo};
 
 use crate::chunk::{Chunk, MAX_Y, MIN_Y};
-use crate::light::LightLayer;
+use crate::light::{ChunkLight, LightLayer};
 
 const DIRECTIONS: [(i32, i32, i32); 6] = [
     (0, -1, 0),
@@ -297,6 +297,91 @@ impl LightEngine {
     }
 }
 
+/// Works out all the light of a chunk that was saved without, as if there were nothing
+/// around it; [`LightEngine::chunk_loaded`] then lets light across its borders.
+pub fn light_alone(chunk: Chunk, sky: bool) -> Chunk {
+    let at = (0, 0);
+    let mut chunks = HashMap::from([(at, chunk)]);
+    let mut changed = HashMap::new();
+    let mut queue = VecDeque::new();
+    let chunk = chunks.get_mut(&at).expect("just put in");
+    chunk.light = ChunkLight::full_sky();
+    chunk.light.block.fill(LightLayer::Uniform(0));
+    // How far down daylight falls in each column: the lowest block it reaches.
+    let mut lowest = [[MAX_Y + 1; 16]; 16];
+    if sky {
+        for (x, column) in lowest.iter_mut().enumerate() {
+            for (z, lowest) in column.iter_mut().enumerate() {
+                let mut above = block::AIR;
+                for y in (MIN_Y..=MAX_Y).rev() {
+                    let state = chunk.get(x, y, z);
+                    // Air is the quick answer; other blocks may stop light of their own kind.
+                    let air = state == block::AIR && above == block::AIR;
+                    if !air && (filter(state) > 0 || !passes(above, state, 0)) {
+                        break;
+                    }
+                    above = state;
+                    *lowest = y;
+                }
+            }
+        }
+    }
+    let highest = lowest.iter().flatten().copied().max().unwrap_or(MIN_Y);
+    let sections = chunk.light.sky.len();
+    for (i, layer) in chunk.light.sky.iter_mut().enumerate() {
+        let bottom = MIN_Y + (i as i32 - 1) * 16;
+        // Above the world there is only sky, and below it nothing.
+        let open = sky && (i == sections - 1 || i > 0 && bottom >= highest);
+        *layer = LightLayer::Uniform(if open { 15 } else { 0 });
+        if open || i == 0 || i == sections - 1 {
+            continue;
+        }
+        for (x, column) in lowest.iter().enumerate() {
+            for (z, &lowest) in column.iter().enumerate() {
+                for y in lowest.max(bottom)..bottom + 16 {
+                    layer.set(x, (y - bottom) as usize, z, 15);
+                }
+            }
+        }
+    }
+    // Daylight spreads from the lowest lit block, and into columns that are darker beside.
+    for x in 0..16usize {
+        for z in 0..16usize {
+            let mine = lowest[x][z];
+            let beside = [
+                x.checked_sub(1).map(|x| lowest[x][z]),
+                lowest.get(x + 1).map(|c| c[z]),
+                z.checked_sub(1).map(|z| lowest[x][z]),
+                lowest[x].get(z + 1).copied(),
+            ];
+            let top = beside.into_iter().flatten().max().unwrap_or(mine);
+            for y in mine..top.max(mine + 1).min(MAX_Y + 1) {
+                queue.push_back(([x as i32, y, z as i32], 15));
+            }
+        }
+    }
+    let mut world = Access {
+        chunks: &mut chunks,
+        changed: &mut changed,
+        kind: Kind::Sky,
+    };
+    spread(&mut queue, &mut world);
+    world.kind = Kind::Block;
+    for y in MIN_Y..=MAX_Y {
+        for x in 0..16 {
+            for z in 0..16 {
+                let own = world.state([x, y, z]).map_or(0, emission);
+                if own > 0 {
+                    world.set([x, y, z], own);
+                    queue.push_back(([x, y, z], own));
+                }
+            }
+        }
+    }
+    spread(&mut queue, &mut world);
+    chunks.remove(&at).expect("still there")
+}
+
 /// Spreads the light queued in `queue` as far as it reaches.
 fn spread(queue: &mut VecDeque<([i32; 3], u8)>, world: &mut Access) {
     let kind = world.kind;
@@ -391,9 +476,7 @@ impl Access<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::light::{ChunkLight, LightLayer};
     use crate::paletted::Kind as Palette;
-    use levitas_registry::block;
 
     /// A 3x3 chunk world of stone up to y = 63 with daylight above it, lit as the
     /// generator would.
@@ -554,5 +637,60 @@ mod tests {
         assert_eq!(emission(lit), 13);
         assert_eq!(emission(furnace.state_with([("lit", "false")])), 0);
         assert_eq!(emission(block::TORCH), 14);
+    }
+
+    #[test]
+    fn a_chunk_lit_alone_is_as_one_lit_block_by_block() {
+        let slab = BlockInfo::by_name("minecraft:oak_slab").unwrap();
+        let (top, bottom) = (
+            slab.state_with([("type", "top")]),
+            slab.state_with([("type", "bottom")]),
+        );
+        let changes: Vec<([i32; 3], u16)> = (40..64)
+            .map(|y| ([5, y, 5], block::AIR)) // a shaft
+            .chain((5..14).map(|x| ([x, 44, 5], block::AIR))) // a tunnel from it
+            .chain([([13, 44, 6], block::TORCH), ([2, 20, 2], block::GLOWSTONE)])
+            .chain((1..4).map(|x| ([x, 20, 3], block::AIR)))
+            // A roof with something under it, and slabs over the shaft.
+            .chain((6..15).flat_map(|x| (8..15).map(move |z| ([x, 80, z], block::STONE))))
+            .chain([
+                ([5, 63, 5], bottom),
+                ([5, 62, 5], bottom), // the upper one has the lower in the dark
+                ([5, 90, 5], top),
+                ([8, 64, 9], bottom),
+            ])
+            .chain((0..3).map(|x| ([x, 70, 0], block::WATER)))
+            .chain([
+                ([15, 319, 15], block::STONE),
+                ([0, 319, 0], block::GLOWSTONE),
+            ])
+            .collect();
+        let mut chunks = stone_world();
+        chunks.retain(|&at, _| at == (0, 0));
+        let mut engine = LightEngine::new();
+        for (pos, new) in changes {
+            set(&mut engine, &mut chunks, pos, new);
+        }
+        let by_block = chunks.remove(&(0, 0)).unwrap();
+        let alone = light_alone(by_block.clone(), true);
+        for y in MIN_Y..=MAX_Y {
+            let section = ((y - MIN_Y) >> 4) as usize + 1;
+            for x in 0..16 {
+                for z in 0..16 {
+                    let at = |light: &ChunkLight| {
+                        let y = (y & 15) as usize;
+                        (
+                            light.sky[section].get(x, y, z),
+                            light.block[section].get(x, y, z),
+                        )
+                    };
+                    assert_eq!(at(&alone.light), at(&by_block.light), "at {x} {y} {z}");
+                }
+            }
+        }
+        // Without a sky there is only the light of blocks.
+        let dark = light_alone(by_block, false);
+        assert!(dark.light.sky.iter().all(|l| *l == LightLayer::Uniform(0)));
+        assert_eq!(dark.light.block, alone.light.block);
     }
 }

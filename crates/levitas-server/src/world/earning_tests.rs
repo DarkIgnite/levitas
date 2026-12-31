@@ -706,3 +706,28 @@ fn every_advancement_on_the_screen_can_be_earned() {
     }
     assert!(open.is_empty(), "never met: {open:#?}");
 }
+
+#[test]
+fn who_can_wait_does_not_hold_up_the_world_for_a_structure() {
+    let dir = std::env::temp_dir().join(format!("levitas-finder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let new = NewWorld {
+        kind: WorldKind::Noise,
+        seed: Some(0),
+    };
+    let (mut w, _) = World::new(dir, new);
+    w.terrain = Arc::new(Everywhere);
+    let there = |w: &World| w.in_structure("minecraft:mansion", SPOT);
+    assert!(!w.met_by_now(|| there(&w)), "it is looked for first");
+    assert!(
+        !w.met_by_now(|| !there(&w)),
+        "nor is it known to be elsewhere"
+    );
+    let start = std::time::Instant::now();
+    while !w.met_by_now(|| there(&w)) {
+        assert!(start.elapsed().as_secs() < 30, "never found");
+        std::thread::yield_now();
+    }
+    // Who cannot wait gets the answer at once.
+    assert!(w.in_structure("minecraft:igloo", SPOT));
+}

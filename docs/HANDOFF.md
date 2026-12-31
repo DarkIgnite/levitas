@@ -2,8 +2,7 @@
 
 This is the full context for whoever (human or AI agent) picks up Levitas next. Read it
 together with [ROADMAP.md](ROADMAP.md), [ARCHITECTURE.md](ARCHITECTURE.md),
-[CLEAN_ROOM.md](CLEAN_ROOM.md) and the root `CLAUDE.md`. State as of commit `cab7616`
-(2026-10-25).
+[CLEAN_ROOM.md](CLEAN_ROOM.md) and the root `CLAUDE.md`. State as of 2027-01-01.
 
 ## 1. What Levitas is and who it is for
 
@@ -254,11 +253,31 @@ will need their own importers.
 
 Phases 1 to 12 are done. What is left is Phase 13 in [ROADMAP.md](ROADMAP.md): the plugin
 API and the economy the owner wants for their server, and the infrastructure items. Each
-finished phase lists its known gaps there. Before Phase 13, an evening with a real 26.3
+finished phase lists its known gaps there. The benchmarks are done
+([BENCHMARKS.md](BENCHMARKS.md)): with 50 players far apart ticks take about 130 ms, as
+in Leaf, and mobs are the largest part of it, so parallel ticking is worth it for that, and
+the plugin API should not assume that one thread owns the world. Before Phase 13, an evening with a real 26.3
 client on what Phase 11 brought would be worth more than any further test: item components,
 dialogs, the locator bar, scoreboards and spectators were never seen by one.
 
 ## 8. Known gaps and pitfalls
+
+- **Loading and saving (2027-01-01).** Never read, light or write a chunk, or look for a
+  structure, in the middle of a tick: `ensure_chunk` asks the readers (`world/reading.rs`)
+  and returns `false`, `write_later` hands chunks to the writers, `begin_saving` and
+  `unload_some` do a share each tick, `met_by_now` asks for structures without waiting.
+  `World::chunk` still brings a chunk at once, terrain included, which can take seconds:
+  only for what cannot wait. Random ticks skip chunks without all their neighbours, so that
+  growth at the edge of the loaded world does not generate what lies beyond.
+- When ticks take over 50 ms the next one is always due, and `select!` then does one event
+  a tick; `catch_up` does all that waits first. Without it 50 bots brought a world to a halt
+  whose ticks took 70 ms.
+- 26.3 writes a block state as a string (default state) or as `{id, properties}`, and
+  Paper and Leaf keep game rules, world generation settings and weather with each dimension
+  (`dimensions/minecraft/<dim>/data/minecraft/`) and chunks without their light. A world in
+  a form Levitas did not know used to open as air, without an error: after touching this,
+  open a Levitas world in vanilla 26.3 and a Leaf world in Levitas, and look at the blocks.
+- minecraft.wiki answers scripts with 403. Do not work around it.
 
 - Work done by other agents gets reviewed like any change: on 2026-11-01 a review of
   six commits found a dragon's breath particle missing its 26.3 `power` field (a client

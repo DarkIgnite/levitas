@@ -10,6 +10,11 @@ use crate::paletted::{bits_for, Kind, PalettedContainer};
 
 /// A chunk read from disk.
 pub struct LoadedChunk {
+    /// Whether it was saved with light that can be used. Paper and Leaf keep theirs in a
+    /// form of their own, and say that there is none; see [`crate::lighting::light_alone`].
+    pub lit: bool,
+    /// Whether it has blocks saved as before 26.3, which newer servers take for air.
+    pub old_blocks: bool,
     pub chunk: Chunk,
     /// Block entity NBT as stored (`id`, `x`, `y`, `z` and type-specific fields).
     pub block_entities: Vec<Compound>,
@@ -105,9 +110,7 @@ const FIRST_LIGHT_Y: i32 = (MIN_Y >> 4) - 1;
 
 /// Adds a section's block states and biomes to its saved compound.
 fn add_blocks(saved: &mut Compound, section: &Section) {
-    let states = palette_and_data(&section.blocks().values(), 4, |state| {
-        Tag::Compound(state_nbt(state))
-    });
+    let states = palette_and_data(&section.blocks().values(), 4, state_nbt);
     let biome_names = biomes().entries;
     let biomes = palette_and_data(&section.biomes().values(), 1, |biome| {
         Tag::String(biome_names[usize::from(biome)].to_owned())
@@ -193,9 +196,10 @@ pub fn from_nbt(nbt: &Compound) -> Result<Option<LoadedChunk>, ChunkError> {
     let mut sections: Vec<Section> = (0..SECTIONS)
         .map(|_| Section::empty(plains, biome_kind()))
         .collect();
-    // Chunks saved without light get full daylight until a light engine relights them.
+    // Chunks saved without light are in full daylight here.
     let lit = nbt.int("isLightOn") == Some(1);
     let mut light = ChunkLight::full_sky();
+    let mut old_blocks = false;
 
     for tag in nbt.list("sections").unwrap_or_default() {
         let Some(section) = tag.as_compound() else {
@@ -221,11 +225,11 @@ pub fn from_nbt(nbt: &Compound) -> Result<Option<LoadedChunk>, ChunkError> {
         };
 
         let blocks = section.compound("block_states").and_then(|states| {
-            let palette: Vec<u16> = states
-                .list("palette")?
+            let saved = states.list("palette")?;
+            old_blocks |= saved
                 .iter()
-                .map(|entry| block_state(entry.as_compound()))
-                .collect();
+                .any(|t| t.as_compound().is_some_and(|c| c.get("Name").is_some()));
+            let palette: Vec<u16> = saved.iter().map(state_from_nbt).collect();
             let slots = unpack(states.long_array("data"), palette.len(), 4096, 4)?;
             let values: Vec<u16> = slots.iter().map(|&s| palette[s]).collect();
             Some(PalettedContainer::from_values(Kind::blocks(), &values))
@@ -259,6 +263,8 @@ pub fn from_nbt(nbt: &Compound) -> Result<Option<LoadedChunk>, ChunkError> {
     let mut chunk = Chunk::from_sections(sections);
     chunk.light = light;
     Ok(Some(LoadedChunk {
+        lit,
+        old_blocks,
         chunk,
         block_entities,
         block_ticks: nbt.list("block_ticks").unwrap_or_default().to_vec(),
@@ -270,42 +276,50 @@ fn to_bytes(array: &[i8]) -> Vec<u8> {
     array.iter().map(|&b| b as u8).collect()
 }
 
-/// A block state as vanilla saves one: `{Name, Properties}`.
-pub fn state_nbt(state: u16) -> Compound {
+/// A block state as vanilla 26.3 saves one: the block's name alone for its default
+/// state, else `{id, properties}` with every property.
+pub fn state_nbt(state: u16) -> Tag {
     let info = BlockInfo::of(state);
-    let mut entry = Compound::new().with("Name", info.name);
-    if !info.properties.is_empty() {
-        let mut props = Compound::new();
-        for (name, value) in info.properties_of(state) {
-            props.insert(name, value);
-        }
-        entry.insert("Properties", props);
+    if state == info.default_state {
+        return Tag::String(info.name.to_owned());
     }
-    entry
-}
-
-/// A saved `{Name, Properties}` block state as an ID (renamed blocks take their new
-/// name; unknown ones are air).
-pub fn state_from_nbt(entry: &Compound) -> u16 {
-    block_state(Some(entry))
-}
-
-/// A palette entry `{Name, Properties}` as a block state ID; blocks renamed since the
-/// chunk was saved take their new name, and unknown blocks are air.
-fn block_state(entry: Option<&Compound>) -> u16 {
-    let Some(info) = entry
-        .and_then(|e| e.str("Name"))
-        .and_then(BlockInfo::by_saved_name)
-    else {
-        return block::AIR;
-    };
-    let props = entry.and_then(|e| e.compound("Properties"));
-    info.state_with(
-        props
-            .into_iter()
-            .flat_map(|p| p.iter())
-            .filter_map(|(name, value)| Some((name, value.as_str()?))),
+    let mut props = Compound::new();
+    for (name, value) in info.properties_of(state) {
+        props.insert(name, value);
+    }
+    Tag::Compound(
+        Compound::new()
+            .with("id", info.name)
+            .with("properties", props),
     )
+}
+
+/// The ID of a saved block state: as [`state_nbt`] writes them, or `{Name, Properties}`
+/// as worlds had it before 26.3 (and those of Levitas until 2027). Renamed blocks take
+/// their new name; `None` for unknown ones.
+pub fn known_state(saved: &Tag) -> Option<u16> {
+    let entry = match saved {
+        Tag::String(name) => return Some(BlockInfo::by_saved_name(name)?.default_state),
+        Tag::Compound(entry) => entry,
+        _ => return None,
+    };
+    let info = BlockInfo::by_saved_name(entry.str("id").or_else(|| entry.str("Name"))?)?;
+    let props = entry
+        .compound("properties")
+        .or_else(|| entry.compound("Properties"));
+    Some(
+        info.state_with(
+            props
+                .into_iter()
+                .flat_map(|p| p.iter())
+                .filter_map(|(name, value)| Some((name, value.as_str()?))),
+        ),
+    )
+}
+
+/// A saved block state as an ID, as [`known_state`]; unknown blocks are air.
+pub fn state_from_nbt(saved: &Tag) -> u16 {
+    known_state(saved).unwrap_or(block::AIR)
 }
 
 #[cfg(test)]
@@ -387,10 +401,13 @@ mod tests {
             .list("palette")
             .unwrap();
         let stairs = palette[1].as_compound().unwrap();
-        assert_eq!(stairs.str("Name"), Some("minecraft:oak_stairs"));
-        let props = stairs.compound("Properties").unwrap();
+        assert_eq!(stairs.str("id"), Some("minecraft:oak_stairs"));
+        let props = stairs.compound("properties").unwrap();
         assert_eq!(props.str("facing"), Some("east"));
         assert_eq!(props.str("waterlogged"), Some("true"));
+        assert_eq!(props.iter().count(), 4); // the ones at their default as well
+                                             // A block in its default state is only its name.
+        assert_eq!(palette[0].as_str(), Some("minecraft:air"));
         // A single-entry palette has no data.
         let top = sections[24]
             .as_compound()
@@ -398,6 +415,25 @@ mod tests {
             .compound("block_states")
             .unwrap();
         assert!(top.get("data").is_none());
+    }
+
+    #[test]
+    fn every_block_state_is_read_back_from_both_ways_of_saving_it() {
+        for state in
+            (0..=u16::MAX).take_while(|&s| usize::from(s) < levitas_registry::BLOCK_STATE_COUNT)
+        {
+            assert_eq!(known_state(&state_nbt(state)), Some(state));
+            let info = BlockInfo::of(state);
+            let mut props = Compound::new();
+            for (name, value) in info.properties_of(state) {
+                props.insert(name, value);
+            }
+            let old = Compound::new()
+                .with("Name", info.name)
+                .with("Properties", props);
+            assert_eq!(known_state(&Tag::Compound(old)), Some(state));
+        }
+        assert_eq!(known_state(&Tag::Int(1)), None);
     }
 
     #[test]

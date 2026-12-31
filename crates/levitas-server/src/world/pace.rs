@@ -13,6 +13,11 @@ use super::*;
 pub(super) const NORMAL: f32 = 20.0;
 /// How many ticks the timings of `/tick query` are taken from.
 const SAMPLE: usize = 100;
+/// How many tick times are kept: a minute of them.
+const KEPT: usize = 1200;
+/// Every so many ticks the time is noted, and a quarter of an hour of that is kept.
+const MARK_TICKS: u64 = 20;
+const MARKS: usize = 901;
 
 /// Ticks to run however the game stands. Another order has another number, so that each
 /// world counts from the start again.
@@ -148,7 +153,12 @@ pub(super) struct Runner {
     step: Order,
     sprint: Order,
     since: Option<Instant>,
-    took: VecDeque<Duration>,
+    /// Milliseconds, the latest last.
+    took: VecDeque<f32>,
+    /// When every 20th tick ended, for the last quarter of an hour.
+    marks: VecDeque<Instant>,
+    count: u64,
+    began: Option<Instant>,
 }
 
 /// What a world does next.
@@ -225,16 +235,77 @@ impl Runner {
     }
 
     pub fn note(&mut self, took: Duration) {
-        if self.took.len() == SAMPLE {
+        self.note_at(took, Instant::now());
+    }
+
+    fn note_at(&mut self, took: Duration, now: Instant) {
+        if self.took.len() == KEPT {
             self.took.pop_front();
         }
-        self.took.push_back(took);
+        self.took.push_back(took.as_secs_f32() * 1000.0);
+        self.began.get_or_insert(now);
+        if self.count.is_multiple_of(MARK_TICKS) {
+            if self.marks.len() == MARKS {
+                self.marks.pop_front();
+            }
+            self.marks.push_back(now);
+        }
+        self.count += 1;
+    }
+
+    /// Ticks run so far, those of a frozen game too.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    pub fn uptime(&self) -> Duration {
+        self.began.map_or(Duration::ZERO, |b| b.elapsed())
+    }
+
+    /// Ticks per second over about the last so many seconds; `rate` until there are any.
+    pub fn tps(&self, seconds: u64, rate: f64) -> f64 {
+        let Some(&last) = self.marks.back() else {
+            return rate;
+        };
+        // Half a tick less, as marks are never exactly a second apart.
+        let window = Duration::from_millis(seconds * 1000 - 25);
+        let older = || self.marks.iter().rev().skip(1).enumerate();
+        // Back to the first mark outside the window, so that a tick that took long counts
+        // for as long as part of it is inside.
+        let far = older()
+            .find(|&(_, &at)| last - at >= window)
+            .or_else(|| older().next_back());
+        let Some((i, &first)) = far else {
+            return rate;
+        };
+        let ticks = (i as u64 + 1) * MARK_TICKS;
+        ticks as f64 / (last - first).as_secs_f64().max(1e-6)
+    }
+
+    /// The average, least and most milliseconds of the last so many ticks.
+    pub fn mspt(&self, ticks: usize) -> [f64; 3] {
+        let latest = || self.took.iter().rev().take(ticks).map(|&ms| f64::from(ms));
+        let n = latest().count();
+        if n == 0 {
+            return [0.0; 3];
+        }
+        [
+            latest().sum::<f64>() / n as f64,
+            latest().fold(f64::INFINITY, f64::min),
+            latest().fold(0.0, f64::max),
+        ]
     }
 
     /// The average, and the 50th, 95th and 99th percentile, in milliseconds; and of how
     /// many ticks.
     pub fn times(&self) -> ([f64; 4], usize) {
-        let mut all: Vec<f64> = self.took.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
+        let mut all: Vec<f64> = self
+            .took
+            .iter()
+            .rev()
+            .take(SAMPLE)
+            .map(|&ms| f64::from(ms))
+            .collect();
         if all.is_empty() {
             return ([0.0; 4], 0);
         }
@@ -305,6 +376,40 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runner_knows_its_speed_over_a_while() {
+        let start = Instant::now();
+        let mut r = Runner::default();
+        let mut at = start;
+        assert_eq!(r.tps(5, 20.0), 20.0);
+        // Two minutes as it should be, then ten seconds at half the speed.
+        for i in 0..2_500u32 {
+            let slow = i >= 2_400;
+            at += Duration::from_millis(if slow { 100 } else { 50 });
+            r.note_at(Duration::from_millis(if slow { 100 } else { 10 }), at);
+        }
+        let tps = |s| r.tps(s, 20.0);
+        assert!((tps(5) - 10.0).abs() < 0.1, "{}", tps(5));
+        assert!((18.0..19.5).contains(&tps(60)), "{}", tps(60));
+        assert!(tps(300) > tps(60) && tps(300) < 20.0);
+        assert_eq!(tps(300), tps(900)); // there is no more to go by
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+        assert!(near(r.mspt(100), [100.0; 3]));
+        assert!(near(r.mspt(200), [55.0, 10.0, 100.0]));
+        assert_eq!(r.count(), 2_500);
+        // One tick of ten seconds counts for as long as part of it is in the window.
+        for ms in [10_000].into_iter().chain([50; 39]) {
+            at += Duration::from_millis(ms);
+            r.note_at(Duration::from_millis(ms), at);
+        }
+        assert!(r.tps(5, 20.0) < 5.0, "{}", r.tps(5, 20.0));
+        for _ in 0..120 {
+            at += Duration::from_millis(50);
+            r.note_at(Duration::from_millis(10), at);
+        }
+        assert!((r.tps(5, 20.0) - 20.0).abs() < 0.1);
+    }
 
     #[test]
     fn a_frozen_game_stands_still_but_for_its_steps() {

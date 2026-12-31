@@ -46,8 +46,8 @@ impl Brewer {
     }
 
     pub fn write_nbt(&self, nbt: &mut Compound) {
-        nbt.insert("BrewTime", self.brew_time.clamp(0, BREW_TICKS) as i16);
-        nbt.insert("Fuel", self.fuel.clamp(0, FUEL_USES) as i8);
+        nbt.insert("BrewTime", self.brew_time.clamp(0, BREW_TICKS));
+        nbt.insert("Fuel", self.fuel.clamp(0, FUEL_USES));
     }
 
     pub fn read_nbt(&mut self, nbt: &Compound) {

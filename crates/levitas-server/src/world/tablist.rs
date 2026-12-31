@@ -22,6 +22,8 @@ struct Entry {
     /// on their way to; `None` until they are in one.
     place: Option<(i32, Dimension)>,
     level: i32,
+    /// How long their client takes to answer, in milliseconds.
+    ping: i32,
     /// Logins with this UUID that have not left yet: a second login does not end the
     /// first one, and the entry stays until both are gone.
     sessions: u32,
@@ -82,6 +84,7 @@ impl TabList {
             mode,
             place,
             level: 0,
+            ping: 0,
             sessions: sessions + 1,
         });
     }
@@ -128,6 +131,24 @@ impl TabList {
         }
     }
 
+    pub fn set_ping(&self, uuid: u128, ping: i32) {
+        if let Some(e) = self.list().iter_mut().find(|e| e.uuid == uuid) {
+            e.ping = ping;
+        }
+    }
+
+    /// A tab list update with everyone's ping.
+    pub fn pings(&self) -> levitas_protocol::Writer {
+        use levitas_registry::packet::play::clientbound;
+        const UPDATE_LATENCY: u8 = 0x10;
+        let list = self.list();
+        let packet = levitas_protocol::Writer::packet(clientbound::PLAYER_INFO_UPDATE)
+            .u8(UPDATE_LATENCY)
+            .varint(list.len() as i32);
+        list.iter()
+            .fold(packet, |w, e| w.uuid(e.uuid).varint(e.ping))
+    }
+
     /// Everyone online, in the order they came.
     pub fn present(&self) -> Vec<Present> {
         self.list()
@@ -168,7 +189,7 @@ impl TabList {
             packet = crate::connection::write_properties(packet, &e.properties)
                 .varint(i32::from(e.mode)) // update game mode
                 .bool(true) // update listed
-                .varint(0); // update latency
+                .varint(e.ping); // update latency
         }
         packet
     }

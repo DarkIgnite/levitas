@@ -593,12 +593,7 @@ impl Stack {
             }
         }
         if let Some(sides) = self.sherds {
-            let mut faces = Compound::new();
-            for (face, item) in POT_FACES.iter().zip(sides) {
-                let name = ItemInfo::get(i32::from(item)).map_or("minecraft:brick", |i| i.name);
-                faces.insert(*face, Compound::new().with("id", name));
-            }
-            components.insert("minecraft:pot_decorations", faces);
+            components.insert("minecraft:pot_decorations", pot_faces(sides));
         }
         if let Some(c) = self.charged {
             let shots: Vec<Tag> = (0..c.count)
@@ -863,6 +858,16 @@ fields! {
 /// The faces of a decorated pot as `pot_decorations` names them, in the order of
 /// [`Stack::sherds`].
 const POT_FACES: [&str; 4] = ["back", "left", "right", "front"];
+
+/// The sides of a pot as its component and the placed pot have them.
+pub fn pot_faces(sides: [u16; 4]) -> Compound {
+    let mut faces = Compound::new();
+    for (face, item) in POT_FACES.iter().zip(sides) {
+        let name = ItemInfo::get(i32::from(item)).map_or("minecraft:brick", |i| i.name);
+        faces.insert(*face, Compound::new().with("id", name));
+    }
+    faces
+}
 
 /// The sides of a pot from its component: since 26.3 a stack for each face, before that
 /// a list of item names. A face without one is plain brick. `None` if a face holds more

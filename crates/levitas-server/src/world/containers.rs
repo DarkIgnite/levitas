@@ -128,7 +128,6 @@ impl BlockEntity {
             BlockEntity::Chest(c) => ("minecraft:chest", &c.items[..]),
             BlockEntity::Shelf(s) => (s.id(), &s.items[..]),
             BlockEntity::Furnace(f) => (cooker_id(f.kind), &f.items[..]),
-            BlockEntity::Campfire(c) if c.soul => ("minecraft:soul_campfire", &c.items[..]),
             BlockEntity::Campfire(c) => ("minecraft:campfire", &c.items[..]),
             BlockEntity::Plain(p) if p.kind == block_entity_type::BELL => {
                 ("minecraft:bell", &[][..])
@@ -186,10 +185,9 @@ impl BlockEntity {
             s.write_nbt(&mut nbt);
         }
         if let BlockEntity::Furnace(f) = self {
-            let short = |v: i32| v.clamp(0, i32::from(i16::MAX)) as i16;
-            nbt.insert("lit_time_remaining", short(f.burn_left));
-            nbt.insert("lit_total_time", short(f.burn_total));
-            nbt.insert("cooking_time_spent", short(f.cook));
+            nbt.insert("lit_time_remaining", f.burn_left.max(0));
+            nbt.insert("lit_total_time", f.burn_total.max(0));
+            nbt.insert("cooking_time_spent", f.cook.max(0));
             if f.experience > 0.0 {
                 nbt.insert("levitas:experience", f.experience);
             }
@@ -203,7 +201,7 @@ impl BlockEntity {
                 used.insert(name.clone(), *times);
             }
             nbt.insert("RecipesUsed", used);
-            nbt.insert("cooking_total_time", short(f.cook_total));
+            nbt.insert("cooking_total_time", f.cook_total.max(0));
         }
         if let BlockEntity::Campfire(c) = self {
             c.to_nbt(&mut nbt);
@@ -425,11 +423,9 @@ impl BlockEntity {
                 kind: block_entity_type::DAYLIGHT_DETECTOR,
                 viewers: HashSet::new(),
             })),
-            name @ ("minecraft:campfire" | "minecraft:soul_campfire") => {
-                Some(BlockEntity::Campfire(Box::new(super::campfire::Campfire {
-                    soul: name == "minecraft:soul_campfire",
-                    ..Default::default()
-                })))
+            // Levitas gave those of soul campfires a name of their own until 2027.
+            "minecraft:campfire" | "minecraft:soul_campfire" => {
+                Some(BlockEntity::Campfire(Box::default()))
             }
             "minecraft:brewing_stand" => Some(BlockEntity::Brewing(Box::default())),
             "minecraft:beacon" => Some(BlockEntity::Beacon(Box::default())),

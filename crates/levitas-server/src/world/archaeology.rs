@@ -133,43 +133,26 @@ impl Brushable {
 impl Pot {
     pub fn read_nbt(nbt: &Compound) -> Self {
         let mut pot = Pot::default();
-        for (i, sherd) in nbt
-            .list("sherds")
-            .unwrap_or_default()
-            .iter()
-            .take(4)
-            .enumerate()
-        {
-            if let Some(id) = sherd.as_str().and_then(ItemInfo::id_of) {
-                pot.sherds[i] = id;
-            }
+        if let Some(sides) = nbt.get("sherds").and_then(crate::inventory::pot_sides) {
+            pot.sherds = sides.map(i32::from);
         }
         pot.items[0] = nbt.compound("item").map_or(Stack::EMPTY, Stack::from_nbt);
         pot
     }
 
-    fn sherd_names(&self) -> Vec<Tag> {
-        self.sherds
-            .iter()
-            .map(|&s| {
-                Tag::String(
-                    ItemInfo::get(s)
-                        .map_or("minecraft:brick", |i| i.name)
-                        .into(),
-                )
-            })
-            .collect()
+    fn faces(&self) -> Compound {
+        crate::inventory::pot_faces(self.sherds.map(|id| id as u16))
     }
 
     pub fn write_nbt(&self, nbt: &mut Compound) {
-        nbt.insert("sherds", self.sherd_names());
+        nbt.insert("sherds", self.faces());
         if !self.items[0].is_empty() {
             nbt.insert("item", self.items[0].to_nbt());
         }
     }
 
     pub fn network_data(&self) -> Compound {
-        let mut c = Compound::new().with("sherds", self.sherd_names());
+        let mut c = Compound::new().with("sherds", self.faces());
         if !self.items[0].is_empty() {
             c.insert("item", self.items[0].to_nbt());
         }

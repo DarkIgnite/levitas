@@ -10,6 +10,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use levitas_nbt::Compound;
 
@@ -112,8 +113,13 @@ impl RegionFile {
         self.dir.join(format!("c.{x}.{z}.mcc"))
     }
 
-    /// The uncompressed NBT of a chunk (local coordinates 0..32), if it is stored.
-    pub fn read(&mut self, lx: usize, lz: usize) -> io::Result<Option<Vec<u8>>> {
+    /// Whether a chunk (local coordinates 0..32) is stored.
+    pub fn has(&self, lx: usize, lz: usize) -> bool {
+        self.locations[Self::index(lx, lz)] != 0
+    }
+
+    /// The compressed NBT of a chunk and what it is compressed with, if it is stored.
+    fn read_packed(&mut self, lx: usize, lz: usize) -> io::Result<Option<(u8, Vec<u8>)>> {
         let location = self.locations[Self::index(lx, lz)];
         if location == 0 {
             return Ok(None);
@@ -134,34 +140,41 @@ impl RegionFile {
         } else {
             sectors[5..4 + length].to_vec()
         };
-        decompress(kind & !EXTERNAL, &data).map(Some)
+        Ok(Some((kind & !EXTERNAL, data)))
+    }
+
+    /// The uncompressed NBT of a chunk, if it is stored.
+    pub fn read(&mut self, lx: usize, lz: usize) -> io::Result<Option<Vec<u8>>> {
+        self.read_packed(lx, lz)?
+            .map(|(kind, data)| decompress(kind, &data))
+            .transpose()
     }
 
     /// Stores a chunk's uncompressed NBT, compressed as `set_compression` chose (zlib
     /// unless told otherwise).
     pub fn write(&mut self, lx: usize, lz: usize, nbt: &[u8], timestamp: u32) -> io::Result<()> {
-        let kind = COMPRESSION.load(Ordering::Relaxed);
-        let compressed = match kind {
-            LZ4 => crate::lz4::compress(nbt),
-            UNCOMPRESSED => nbt.to_vec(),
-            _ => {
-                let mut encoder =
-                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-                encoder.write_all(nbt)?;
-                encoder.finish()?
-            }
-        };
+        let (kind, compressed) = compress(nbt)?;
+        self.write_packed(lx, lz, kind, &compressed, timestamp)
+    }
 
+    fn write_packed(
+        &mut self,
+        lx: usize,
+        lz: usize,
+        kind: u8,
+        compressed: &[u8],
+        timestamp: u32,
+    ) -> io::Result<()> {
         let external = 5 + compressed.len() > MAX_SECTORS_PER_CHUNK * SECTOR;
         let mut record = Vec::new();
         if external {
-            fs::write(self.external_path(lx, lz), &compressed)?;
+            fs::write(self.external_path(lx, lz), compressed)?;
             record.extend_from_slice(&1u32.to_be_bytes());
             record.push(kind | EXTERNAL);
         } else {
             record.extend_from_slice(&(compressed.len() as u32 + 1).to_be_bytes());
             record.push(kind);
-            record.extend_from_slice(&compressed);
+            record.extend_from_slice(compressed);
         }
         let count = record.len().div_ceil(SECTOR);
         record.resize(count * SECTOR, 0);
@@ -212,6 +225,21 @@ impl RegionFile {
     }
 }
 
+/// Compresses with what new chunks are compressed with, and tells what that is.
+fn compress(nbt: &[u8]) -> io::Result<(u8, Vec<u8>)> {
+    let kind = COMPRESSION.load(Ordering::Relaxed);
+    Ok(match kind {
+        LZ4 => (kind, crate::lz4::compress(nbt)),
+        UNCOMPRESSED => (kind, nbt.to_vec()),
+        _ => {
+            let level = flate2::Compression::default();
+            let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), level);
+            encoder.write_all(nbt)?;
+            (kind, encoder.finish()?)
+        }
+    })
+}
+
 fn decompress(kind: u8, data: &[u8]) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     match kind {
@@ -228,18 +256,125 @@ fn decompress(kind: u8, data: &[u8]) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The region files of one dimension, opened on demand.
+/// The region files of one dimension, opened on demand. Clones share them, so that other
+/// threads can read chunks beside the world.
+///
+/// Chunks can be written later, by threads of its own: packing one takes milliseconds. One
+/// that still waits for that is read from memory.
+#[derive(Clone)]
 pub struct RegionStorage {
+    shared: Arc<Shared>,
+    /// Where the writers get the chunks from; there are none before the first one.
+    queue: Arc<OnceLock<mpsc::Sender<(i32, i32)>>>,
+}
+
+/// Threads that write, for each storage.
+const WRITERS: usize = 2;
+/// With so many chunks waiting to be written, whoever brings more has to wait too.
+const MOST_WAITING: usize = 2048;
+/// How often writing a chunk is tried again.
+const TRIES: usize = 3;
+
+/// Whoever holds `regions` may take `waiting` as well, but not the other way round.
+struct Shared {
+    regions: Mutex<Regions>,
+    waiting: Mutex<Waiting>,
+    /// Told whenever a chunk is no longer waiting.
+    written: Condvar,
+}
+
+/// A chunk that could not be written, and why.
+pub type Failure = ((i32, i32), io::Error);
+
+#[derive(Default)]
+struct Waiting {
+    /// The latest of each chunk, with a number no other has.
+    chunks: HashMap<(i32, i32), (u64, Arc<Compound>)>,
+    count: u64,
+    failures: Vec<Failure>,
+}
+
+impl Shared {
+    fn regions(&self) -> MutexGuard<'_, Regions> {
+        self.regions.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes the chunk that waits at `at`, unless another writer was quicker.
+    fn write_waiting(&self, at: (i32, i32)) {
+        let Some((number, nbt)) = self.waiting().chunks.get(&at).cloned() else {
+            return;
+        };
+        let packed = pack(&nbt);
+        let mut result = self.write_packed(at, number, &packed);
+        // Something else may have the file open for a moment.
+        for _ in 0..TRIES {
+            if result.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            result = self.write_packed(at, number, &packed);
+        }
+        let mut waiting = self.waiting();
+        if waiting.chunks.get(&at).map(|w| w.0) == Some(number) {
+            waiting.chunks.remove(&at);
+            if let Err(e) = result {
+                waiting.failures.push((at, e));
+            }
+        }
+        self.written.notify_all();
+    }
+
+    fn write_packed(
+        &self,
+        at: (i32, i32),
+        number: u64,
+        packed: &io::Result<(u8, Vec<u8>)>,
+    ) -> io::Result<()> {
+        let packed = packed
+            .as_ref()
+            .map_err(|e| io::Error::new(e.kind(), e.to_string()))?;
+        let mut regions = self.regions();
+        // Packed meanwhile, there may be a newer one; that has its own turn.
+        if self.waiting().chunks.get(&at).map(|w| w.0) != Some(number) {
+            return Ok(());
+        }
+        regions.write(at, packed)
+    }
+
+    fn wait_until(&self, most: usize) {
+        let mut waiting = self.waiting();
+        while waiting.chunks.len() > most {
+            waiting = self
+                .written
+                .wait(waiting)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// The NBT of a chunk, compressed, and with what.
+fn pack(nbt: &Compound) -> io::Result<(u8, Vec<u8>)> {
+    compress(&levitas_nbt::to_bytes("", nbt))
+}
+
+struct Regions {
     dir: PathBuf,
     files: HashMap<(i32, i32), RegionFile>,
 }
 
-impl RegionStorage {
-    pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self {
-            dir: dir.into(),
-            files: HashMap::new(),
-        }
+impl Regions {
+    fn write(&mut self, (cx, cz): (i32, i32), (kind, packed): &(u8, Vec<u8>)) -> io::Result<()> {
+        let timestamp = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_secs() as u32;
+        let (lx, lz) = ((cx & 31) as usize, (cz & 31) as usize);
+        self.file(cx, cz)?
+            .write_packed(lx, lz, *kind, packed, timestamp)
     }
 
     fn file(&mut self, cx: i32, cz: i32) -> io::Result<&mut RegionFile> {
@@ -250,26 +385,107 @@ impl RegionStorage {
         }
         Ok(self.files.get_mut(&region).expect("just inserted"))
     }
+}
 
-    /// The NBT of chunk `(cx, cz)`, if it has been saved.
-    pub fn read(&mut self, cx: i32, cz: i32) -> io::Result<Option<Compound>> {
-        let Some(bytes) = self
-            .file(cx, cz)?
-            .read((cx & 31) as usize, (cz & 31) as usize)?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(levitas_nbt::from_bytes(&bytes)?.1))
+impl RegionStorage {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                regions: Mutex::new(Regions {
+                    dir: dir.into(),
+                    files: HashMap::new(),
+                }),
+                waiting: Mutex::default(),
+                written: Condvar::new(),
+            }),
+            queue: Arc::default(),
+        }
     }
 
-    pub fn write(&mut self, cx: i32, cz: i32, nbt: &Compound) -> io::Result<()> {
-        let bytes = levitas_nbt::to_bytes("", nbt);
-        let timestamp = std::time::UNIX_EPOCH
-            .elapsed()
-            .unwrap_or_default()
-            .as_secs() as u32;
-        self.file(cx, cz)?
-            .write((cx & 31) as usize, (cz & 31) as usize, &bytes, timestamp)
+    /// Whether chunk `(cx, cz)` has been saved. Quick: files keep that in memory. One that
+    /// cannot be opened counts too, so that reading tells what is wrong.
+    pub fn has(&self, cx: i32, cz: i32) -> bool {
+        if self.shared.waiting().chunks.contains_key(&(cx, cz)) {
+            return true;
+        }
+        self.shared
+            .regions()
+            .file(cx, cz)
+            .map_or(true, |f| f.has((cx & 31) as usize, (cz & 31) as usize))
+    }
+
+    /// The NBT of chunk `(cx, cz)`, if it has been saved.
+    pub fn read(&self, cx: i32, cz: i32) -> io::Result<Option<Compound>> {
+        let waiting = self.shared.waiting().chunks.get(&(cx, cz)).cloned();
+        if let Some((_, nbt)) = waiting {
+            return Ok(Some(Compound::clone(&nbt)));
+        }
+        let packed = self
+            .shared
+            .regions()
+            .file(cx, cz)?
+            .read_packed((cx & 31) as usize, (cz & 31) as usize)?;
+        // Unpacking takes longer than reading, and holds up nobody else.
+        let Some((kind, data)) = packed else {
+            return Ok(None);
+        };
+        Ok(Some(levitas_nbt::from_bytes(&decompress(kind, &data)?)?.1))
+    }
+
+    pub fn write(&self, cx: i32, cz: i32, nbt: &Compound) -> io::Result<()> {
+        let packed = pack(nbt)?;
+        let mut regions = self.shared.regions();
+        // One that still waits is older.
+        self.shared.waiting().chunks.remove(&(cx, cz));
+        let result = regions.write((cx, cz), &packed);
+        self.shared.written.notify_all();
+        result
+    }
+
+    /// Has a chunk written by another thread. What goes wrong is told by
+    /// [`RegionStorage::failures`].
+    pub fn write_later(&self, cx: i32, cz: i32, nbt: Compound) {
+        let queue = self.queue.get_or_init(|| self.start_writers());
+        {
+            let mut waiting = self.shared.waiting();
+            waiting.count += 1;
+            let number = waiting.count;
+            waiting.chunks.insert((cx, cz), (number, Arc::new(nbt)));
+        }
+        if queue.send((cx, cz)).is_err() {
+            self.shared.write_waiting((cx, cz)); // no writer is left
+        }
+        self.shared.wait_until(MOST_WAITING);
+    }
+
+    /// Waits until everything is written that was to be written later.
+    pub fn flush(&self) {
+        self.shared.wait_until(0);
+    }
+
+    /// What went wrong with writing later since this was last asked.
+    pub fn failures(&self) -> Vec<Failure> {
+        std::mem::take(&mut self.shared.waiting().failures)
+    }
+
+    /// The writers end once the storage is gone and all is written.
+    fn start_writers(&self) -> mpsc::Sender<(i32, i32)> {
+        let (queue, jobs) = mpsc::channel::<(i32, i32)>();
+        let jobs = Arc::new(Mutex::new(jobs));
+        for i in 0..WRITERS {
+            let (jobs, shared) = (Arc::clone(&jobs), Arc::clone(&self.shared));
+            std::thread::Builder::new()
+                .name(format!("levitas-write-{i}"))
+                .spawn(move || loop {
+                    let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Ok(at) = job else {
+                        return;
+                    };
+                    shared.write_waiting(at);
+                })
+                .expect("writing thread starts");
+        }
+        queue
     }
 }
 
@@ -285,9 +501,55 @@ mod tests {
     }
 
     #[test]
+    fn the_latest_of_what_is_written_later_counts() {
+        let dir = temp_dir("later");
+        let storage = RegionStorage::new(&dir);
+        let nbt = |v: i32| Compound::new().with("v", v);
+        let value = |s: &RegionStorage, x| s.read(x, 0).unwrap().unwrap().int("v");
+        for v in 0..50 {
+            for x in 0..20 {
+                storage.write_later(x, 0, nbt(v));
+                assert!(storage.has(x, 0));
+                assert_eq!(value(&storage, x), Some(i64::from(v)));
+            }
+        }
+        storage.write(3, 0, &nbt(100)).unwrap();
+        storage.flush();
+        assert!(storage.failures().is_empty());
+        let again = RegionStorage::new(&dir);
+        assert_eq!(value(&again, 3), Some(100));
+        assert_eq!(value(&again, 4), Some(49));
+        // Nobody has to wait for it: it is written even if the storage goes.
+        storage.write_later(5, 0, nbt(7));
+        let shared = Arc::downgrade(&storage.shared);
+        drop(storage);
+        while shared.upgrade().is_some() {
+            std::thread::yield_now();
+        }
+        assert_eq!(value(&RegionStorage::new(&dir), 5), Some(7));
+    }
+
+    #[test]
+    fn what_cannot_be_written_is_told() {
+        let dir = temp_dir("failing");
+        // A file where the folder should be.
+        fs::write(&dir, "in the way").unwrap();
+        let storage = RegionStorage::new(&dir);
+        storage.write_later(1, 2, Compound::new());
+        storage.flush();
+        let failures = storage.failures();
+        assert_eq!(failures.iter().map(|f| f.0).collect::<Vec<_>>(), [(1, 2)]);
+        // Out of the way in time, all is well.
+        storage.write_later(1, 2, Compound::new());
+        fs::remove_file(&dir).unwrap();
+        storage.flush();
+        assert!(storage.failures().is_empty() && storage.has(1, 2));
+    }
+
+    #[test]
     fn chunks_survive_reopening() {
         let dir = temp_dir("reopen");
-        let mut storage = RegionStorage::new(&dir);
+        let storage = RegionStorage::new(&dir);
         for (x, z) in [(0, 0), (31, 31), (-1, -1), (40, -70)] {
             let nbt = Compound::new().with("x", x).with("z", z);
             storage.write(x, z, &nbt).unwrap();
@@ -297,7 +559,7 @@ mod tests {
         storage.write(0, 0, &big).unwrap();
         drop(storage);
 
-        let mut storage = RegionStorage::new(&dir);
+        let storage = RegionStorage::new(&dir);
         assert_eq!(storage.read(0, 0).unwrap(), Some(big));
         assert_eq!(storage.read(31, 31).unwrap().unwrap().int("x"), Some(31));
         assert_eq!(storage.read(40, -70).unwrap().unwrap().int("z"), Some(-70));
@@ -308,7 +570,7 @@ mod tests {
     #[test]
     fn oversized_chunks_go_to_external_files() {
         let dir = temp_dir("external");
-        let mut storage = RegionStorage::new(&dir);
+        let storage = RegionStorage::new(&dir);
         // Pseudo-random longs barely compress, so this is well over 1 MiB compressed.
         let mut x = 1u64;
         let noise: Vec<i64> = (0..200_000)

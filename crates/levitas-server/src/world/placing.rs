@@ -143,20 +143,6 @@ impl Turn {
     }
 }
 
-/// The state a palette entry names.
-fn state_of(entry: &Compound) -> Option<u16> {
-    let info = BlockInfo::by_name(entry.str("Name")?)?;
-    let mut state = info.default_state;
-    if let Some(properties) = entry.compound("Properties") {
-        for (key, value) in properties.iter() {
-            if let Some(v) = value.as_str() {
-                state = info.with(state, key, v).unwrap_or(state);
-            }
-        }
-    }
-    Some(state)
-}
-
 fn three(nbt: &Compound, key: &str) -> Option<[f64; 3]> {
     let all: Vec<f64> = match nbt.get(key)? {
         Tag::IntArray(a) => a.iter().map(|&v| f64::from(v)).collect(),
@@ -189,7 +175,7 @@ impl World {
             .unwrap_or_default();
         let palette: Vec<Option<u16>> = palette
             .iter()
-            .map(|t| t.as_compound().and_then(state_of).map(|s| o.turn.state(s)))
+            .map(|t| levitas_world::anvil::known_state(t).map(|s| o.turn.state(s)))
             .collect();
         let mut rng = crate::rng::Rng::new(o.seed as u64);
         let mut blocks = Vec::new();

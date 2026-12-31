@@ -217,14 +217,19 @@ impl Counts {
             chunks,
         };
         for m in w.mobs.values() {
-            if m.persistent || m.name.is_some() || m.vehicle.is_some() {
-                continue;
-            }
-            if let Some(c) = category(m.kind) {
+            if let Some(c) = category(m.kind).filter(|_| self::counts(m)) {
                 counts.add(c, m.pos);
             }
         }
         Some(counts)
+    }
+
+    /// The categories with how many there are and may be, for `/paper mobcaps`.
+    fn all(n: &[usize; 6], cap: impl Fn(Category) -> usize) -> Vec<(&'static str, usize, usize)> {
+        Category::ALL
+            .iter()
+            .map(|&c| (c.key(), n[c as usize], cap(c)))
+            .collect()
     }
 
     fn add(&mut self, c: Category, at: [f64; 3]) {
@@ -245,6 +250,45 @@ impl Counts {
                     && super::monsters::horizontal_distance(*pos, centre) <= TOO_FAR
             })
     }
+}
+
+/// The chunks mobs may spawn in, and of each category how many mobs count against its cap.
+/// Monsters are only capped for each player, so theirs grows with the players.
+pub(super) fn caps(w: &World) -> (usize, Vec<(&'static str, usize, usize)>) {
+    let players = w.players.values().filter(|p| p.takes_part()).count();
+    let monsters = w
+        .mobs
+        .values()
+        .filter(|m| super::monsters::counts(m))
+        .count();
+    let mut out = vec![("monster", monsters, super::monsters::MONSTER_CAP * players)];
+    let Some(counts) = Counts::new(w) else {
+        return (0, out);
+    };
+    let cap = |c: Category| (c.cap() * counts.chunks).div_ceil(FULL_CAP_CHUNKS);
+    out.extend(Counts::all(&counts.total, cap));
+    (counts.chunks, out)
+}
+
+/// The same for one player, who is at `pos`.
+pub(super) fn caps_around(w: &World, pos: [f64; 3]) -> Vec<(&'static str, usize, usize)> {
+    let near = |m: &&Mob| super::monsters::horizontal_distance(m.pos, pos) <= TOO_FAR;
+    let mut n = [0; 6];
+    let mut monsters = 0;
+    for m in w.mobs.values().filter(near) {
+        monsters += usize::from(super::monsters::counts(m));
+        if let Some(c) = category(m.kind).filter(|_| counts(m)) {
+            n[c as usize] += 1;
+        }
+    }
+    let mut out = vec![("monster", monsters, super::monsters::MONSTER_CAP)];
+    out.extend(Counts::all(&n, Category::cap));
+    out
+}
+
+/// Whether a mob counts against the cap of its category: those that stay do not.
+fn counts(m: &Mob) -> bool {
+    !m.persistent && m.name.is_none() && m.vehicle.is_none()
 }
 
 /// The chunks a player in chunk `c` lets mobs spawn in.

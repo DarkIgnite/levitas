@@ -15,14 +15,22 @@ use levitas_registry::DATA_VERSION;
 use levitas_world::anvil;
 use tracing::{error, info, warn};
 
+use super::reading::{read_chunk, SavedChunk};
 use super::*;
 use crate::flat::SURFACE_Y;
 use crate::inventory::{items_from_nbt, items_to_nbt};
 
 /// Autosave every 5 minutes, like vanilla.
 pub const AUTOSAVE_TICKS: u64 = 6000;
+/// The ticks over which an autosave writes its chunks.
+const SAVING_TICKS: u64 = 600;
 /// How often chunks no player can see are saved and dropped from memory.
 pub const UNLOAD_TICKS: u64 = 100;
+
+/// How many of `all` to do each tick to be done after `ticks`.
+fn share(all: usize, ticks: u64) -> usize {
+    all.div_ceil(ticks as usize)
+}
 
 /// How a world's new chunks are made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,11 +345,19 @@ pub(super) fn data_packs(dir: &Path) -> Option<Compound> {
 }
 
 /// The `data` compound of `data/minecraft/<name>.dat`, if the world has that file.
+///
+/// Paper and Leaf keep what vanilla has once per server (game rules, the seed, the weather)
+/// once per dimension: what `dir` itself does not have is taken from the overworld's.
 pub(super) fn saved_data(dir: &Path, name: &str) -> Option<Compound> {
-    let path = dir
-        .join("data")
-        .join("minecraft")
-        .join(format!("{name}.dat"));
+    let file = |dir: &Path| {
+        dir.join("data")
+            .join("minecraft")
+            .join(format!("{name}.dat"))
+    };
+    let mut path = file(dir);
+    if !path.exists() {
+        path = file(&super::dimension::Dimension::Overworld.folder(dir));
+    }
     let bytes = fs::read(&path).ok()?;
     match levitas_nbt::from_gzip(&bytes) {
         Ok((_, root)) => root.compound("data").cloned(),
@@ -798,18 +814,27 @@ impl World {
 
     /// Reads a chunk from disk and registers its block entities.
     pub(super) fn load_chunk(&mut self, x: i32, z: i32) -> Option<Chunk> {
-        let nbt = match self.storage.read(x, z) {
-            Ok(nbt) => nbt?,
+        let read = read_chunk(&self.storage, (x, z), self.dimension.has_sky());
+        self.keep_chunk((x, z), read)
+    }
+
+    /// Registers the block entities and ticks of a chunk that was read, and gives its
+    /// blocks.
+    pub(super) fn keep_chunk(
+        &mut self,
+        (x, z): (i32, i32),
+        read: Result<Option<SavedChunk>, String>,
+    ) -> Option<Chunk> {
+        let SavedChunk { nbt, loaded } = match read {
+            Ok(read) => {
+                let read = read?;
+                // Reading it may have failed before, for a moment.
+                self.unreadable.remove(&(x, z));
+                self.unreadable_entities.remove(&(x, z));
+                read
+            }
             Err(e) => {
                 error!("chunk {x},{z} is unreadable; it is regenerated for now but not saved: {e}");
-                self.unreadable.insert((x, z));
-                return None;
-            }
-        };
-        let loaded = match anvil::from_nbt(&nbt) {
-            Ok(loaded) => loaded?,
-            Err(e) => {
-                error!("chunk {x},{z} cannot be loaded; it is regenerated for now but not saved: {e:?}");
                 self.unreadable.insert((x, z));
                 return None;
             }
@@ -840,7 +865,8 @@ impl World {
         for nbt in &loaded.block_entities {
             rolled |= self.add_block_entity(nbt, x, z);
         }
-        if rolled {
+        // Old blocks are saved again as 26.3 has them, or vanilla would find only air.
+        if rolled || loaded.old_blocks || !loaded.lit {
             self.dirty.insert((x, z));
         }
         self.load_scheduled_ticks(&loaded.block_ticks);
@@ -909,7 +935,7 @@ impl World {
         }
     }
 
-    fn save_chunk(&mut self, x: i32, z: i32) {
+    pub(super) fn save_chunk(&mut self, x: i32, z: i32) {
         self.dirty.remove(&(x, z));
         if self.unreadable.contains(&(x, z)) {
             return; // the original on disk stays as it was
@@ -955,9 +981,8 @@ impl World {
                 nbt.insert("InhabitedTime", time.clone());
             }
         }
-        if let Err(e) = self.storage.write(x, z, &nbt) {
-            error!("could not save chunk {x},{z}: {e}");
-        }
+        self.storage.write_later(x, z, nbt);
+        self.read_again((x, z));
     }
 
     /// Saves every changed chunk, every player and level.dat.
@@ -967,6 +992,62 @@ impl World {
             self.save_chunk(*x, *z);
         }
         self.save_mobs();
+        self.saving.clear(); // that was all of it
+        self.storage.flush();
+        self.entity_storage.flush();
+        self.tell_failures();
+        self.save_the_rest();
+        info!("saved the world ({} chunks changed)", dirty.len());
+    }
+
+    /// Tells what could not be written. Chunks that are still here are saved again.
+    fn tell_failures(&mut self) {
+        for (pos, e) in self.storage.failures() {
+            error!("could not save chunk {},{}: {e}", pos.0, pos.1);
+            if self.chunks.contains_key(&pos) {
+                self.dirty.insert(pos);
+            }
+        }
+        for (pos, e) in self.entity_storage.failures() {
+            error!("could not save the mobs of chunk {},{}: {e}", pos.0, pos.1);
+            if self.chunks.contains_key(&pos) {
+                self.mob_chunks.insert(pos);
+            }
+        }
+    }
+
+    /// Starts to save the world as [`World::save_all`] does, but the chunks a few with
+    /// each tick (see [`World::save_some`]), so that nobody notices.
+    pub(super) fn begin_saving(&mut self) {
+        self.save_the_rest();
+        let mobs = self.list_mob_chunks();
+        // Until they are all written, mobs may come to one and leave it again.
+        self.mob_chunks.extend(&mobs);
+        info!("saving the world ({} chunks changed)", self.dirty.len());
+        self.saving = self.dirty.iter().map(|&c| (c, false)).collect();
+        self.saving.extend(mobs.into_iter().map(|c| (c, true)));
+        self.saving_at_once = share(self.saving.len(), SAVING_TICKS);
+    }
+
+    /// This tick's share of saving the world.
+    pub(super) fn save_some(&mut self) {
+        let rest = self.saving.len().saturating_sub(self.saving_at_once);
+        for ((x, z), mobs) in self.saving.split_off(rest) {
+            if !self.chunks.contains_key(&(x, z)) {
+                continue; // saved when it was let go
+            }
+            if mobs {
+                // It may have been let go and come back since it was listed.
+                self.mob_chunks.insert((x, z));
+                self.save_mob_chunk(x, z);
+            } else if self.dirty.contains(&(x, z)) {
+                self.save_chunk(x, z);
+            }
+        }
+    }
+
+    /// Saves everything but the chunks and what is in them.
+    fn save_the_rest(&mut self) {
         self.save_maps();
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
@@ -1002,25 +1083,55 @@ impl World {
         if let Err(e) = level.save(&self.dir) {
             error!("could not save level.dat: {e}");
         }
-        info!("saved the world ({} chunks changed)", dirty.len());
     }
 
     /// Saves and forgets chunks that no player has loaded.
+    #[cfg(test)]
     pub(super) fn unload_unseen_chunks(&mut self) {
+        self.list_unseen_chunks();
+        self.leaving_at_once = self.leaving.len();
+        self.unload_some();
+    }
+
+    /// Lists the chunks that no player has loaded, for [`World::unload_some`] to let go
+    /// before the next time.
+    pub(super) fn list_unseen_chunks(&mut self) {
+        self.tell_failures();
         let seen: HashSet<(i32, i32)> = self
             .players
             .values()
             .flat_map(|p| p.loaded.iter().copied())
             .chain(self.fight_chunks())
-            .chain(self.forced.iter().copied())
+            .chain(self.forced_and_around())
             .collect();
-        let unseen: Vec<(i32, i32)> = self
+        self.leaving = self
             .chunks
             .keys()
             .copied()
             .filter(|c| !seen.contains(c) && !self.crossing.holds(*c))
             .collect();
-        for (x, z) in unseen {
+        self.leaving_at_once = share(self.leaving.len(), UNLOAD_TICKS / 2);
+    }
+
+    /// Saves and forgets this tick's share of the chunks that nobody saw, if that is
+    /// still so.
+    pub(super) fn unload_some(&mut self) {
+        let rest = self.leaving.len().saturating_sub(self.leaving_at_once);
+        let some = self.leaving.split_off(rest);
+        if some.is_empty() {
+            return;
+        }
+        let kept: HashSet<(i32, i32)> = self
+            .fight_chunks()
+            .chain(self.forced_and_around())
+            .collect();
+        for (x, z) in some {
+            let seen = self.players.values().any(|p| p.loaded.contains(&(x, z)))
+                || kept.contains(&(x, z))
+                || self.crossing.holds((x, z));
+            if seen || !self.chunks.contains_key(&(x, z)) {
+                continue;
+            }
             self.unload_mobs(x, z);
             if self.dirty.contains(&(x, z)) {
                 self.save_chunk(x, z);
@@ -1099,6 +1210,69 @@ mod tests {
         assert!(c.items.iter().any(|s| s.item == heart));
         let saved = w.block_entities[&pos].to_nbt(pos);
         assert!(saved.str("LootTable").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Leaf keeps the seed and the rules in the overworld's folder, saves chunks with light
+    /// of its own only, and block entities with 26.3's names.
+    #[test]
+    fn a_world_of_leaf_opens_with_its_seed_rules_and_light() {
+        let dir = std::env::temp_dir().join(format!("levitas-leaf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let new = || NewWorld {
+            kind: WorldKind::Noise,
+            seed: Some(77),
+        };
+        let (mut w, _) = World::new(dir.clone(), new());
+        // A chunk with a roof over its floor and a torch under it, as Leaf would save it.
+        let mut chunk = Chunk::empty(0, levitas_world::Kind::biomes(64));
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.set(x, 60, z, block::STONE);
+                chunk.set(x, 70, z, block::STONE);
+            }
+        }
+        chunk.set(8, 61, 8, block::TORCH);
+        chunk.set(3, 61, 3, block::SOUL_CAMPFIRE);
+        let saved = |chunk: &Chunk, lit: bool| {
+            let fire = Compound::new()
+                .with("id", "minecraft:campfire")
+                .with("x", 3)
+                .with("y", 61)
+                .with("z", 3);
+            let entities = vec![fire];
+            let (t, f, span) = (Vec::new(), Vec::new(), levitas_world::Span::OVERWORLD);
+            let nbt = anvil::to_nbt(chunk, 0, 0, entities, t, f, 0, span);
+            nbt.with("isLightOn", lit)
+        };
+        w.storage.write(0, 0, &saved(&chunk, false)).unwrap();
+        w.save_all();
+        drop(w);
+        let theirs = dir.join("dimensions/minecraft/overworld/data/minecraft");
+        fs::create_dir_all(&theirs).unwrap();
+        for file in ["world_gen_settings.dat", "game_rules.dat", "weather.dat"] {
+            fs::rename(dir.join("data/minecraft").join(file), theirs.join(file)).unwrap();
+        }
+        let level = LevelData::load(&dir).unwrap();
+        assert_eq!((level.seed, level.kind), (77, WorldKind::Noise));
+
+        let (mut w, _) = World::new(dir.clone(), new());
+        let loaded = w.load_chunk(0, 0).unwrap();
+        let sky = |y: i32| {
+            let section = ((y - levitas_world::MIN_Y) >> 4) as usize + 1;
+            loaded.light.sky[section].get(8, (y & 15) as usize, 8)
+        };
+        assert_eq!((sky(71), sky(65)), (15, 0));
+        let section = ((61 - levitas_world::MIN_Y) >> 4) as usize + 1;
+        assert_eq!(loaded.light.block[section].get(8, 13, 8), 14);
+        // It is saved again with light others can read, under the same names.
+        assert!(w.dirty.contains(&(0, 0)));
+        w.chunks.insert((0, 0), loaded);
+        w.save_chunk(0, 0);
+        let again = w.storage.read(0, 0).unwrap().unwrap();
+        assert_eq!(again.int("isLightOn"), Some(1));
+        let fire = again.list("block_entities").unwrap()[0].as_compound();
+        assert_eq!(fire.unwrap().str("id"), Some("minecraft:campfire"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1461,5 +1635,91 @@ mod tests {
         );
         assert_eq!(q.inventory.slots, p.inventory.slots);
         assert_eq!(q.center, (0, -1));
+    }
+
+    fn flat() -> World {
+        let dir = std::env::temp_dir().join(format!(
+            "levitas-share-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let new = NewWorld {
+            kind: WorldKind::Flat,
+            seed: Some(0),
+        };
+        World::new(dir, new).0
+    }
+
+    #[test]
+    fn an_autosave_writes_a_few_chunks_each_tick() {
+        let mut w = flat();
+        for x in 0..1500 {
+            w.chunk(x, 0);
+            w.dirty.insert((x, 0));
+        }
+        w.begin_saving();
+        assert!(w.dir.join("level.dat").exists());
+        assert_eq!(w.dirty.len(), 1500, "chunks come after");
+        w.save_some();
+        assert_eq!(w.dirty.len(), 1497);
+        // One that is let go meanwhile is saved by that.
+        let gone = w.saving[0].0;
+        w.save_chunk(gone.0, gone.1);
+        w.chunks.remove(&gone);
+        for _ in 0..SAVING_TICKS {
+            w.save_some();
+        }
+        assert!(w.dirty.is_empty() && w.saving.is_empty());
+        w.storage.flush();
+        assert!((0..1500).all(|x| w.storage.has(x, 0)));
+        assert!(w.storage.failures().is_empty());
+    }
+
+    #[test]
+    fn a_mob_on_its_way_through_during_an_autosave_is_not_saved_twice() {
+        let mut w = flat();
+        let (from, to) = ([8.5, -60.0, 8.5], [24.5, -60.0, 8.5]);
+        w.chunk(0, 0);
+        w.chunk(1, 0);
+        let id = next_entity_id();
+        let pig = super::super::mobs::Mob::new(super::super::mobs::MobKind::Pig, from, &mut w.rng);
+        w.mobs.insert(id, pig);
+        w.save_mobs();
+        w.mobs.get_mut(&id).unwrap().pos = to;
+        w.begin_saving();
+        w.mobs.get_mut(&id).unwrap().pos = from;
+        while !w.saving.is_empty() {
+            w.save_some();
+        }
+        w.mobs.get_mut(&id).unwrap().pos = to;
+        w.unload_unseen_chunks();
+        let there = |x| {
+            let nbt = w.entity_storage.read(x, 0).unwrap();
+            nbt.and_then(|n| n.list("Entities").map(<[Tag]>::len))
+                .unwrap_or(0)
+        };
+        assert_eq!((there(0), there(1)), (0, 1));
+    }
+
+    #[test]
+    fn unseen_chunks_go_a_few_each_tick_unless_somebody_comes_back() {
+        let mut w = flat();
+        for x in 100..300 {
+            w.chunk(x, 0);
+        }
+        w.list_unseen_chunks();
+        let before = w.chunks.len();
+        w.unload_some();
+        assert_eq!(before - w.chunks.len(), w.leaving_at_once);
+        assert!(w.leaving_at_once < 10);
+        let back = w.leaving[0];
+        w.forced.insert(back);
+        for _ in 0..UNLOAD_TICKS / 2 {
+            w.unload_some();
+        }
+        assert!(w.leaving.is_empty());
+        assert_eq!(w.chunks.keys().filter(|c| c.0 >= 100).count(), 1);
+        assert!(w.chunks.contains_key(&back));
     }
 }

@@ -161,6 +161,7 @@ mod progress_commands;
 mod rabbits;
 mod raids;
 mod ranged;
+mod reading;
 pub mod recipe_book;
 mod redstone;
 #[cfg(test)]
@@ -175,6 +176,7 @@ mod selectors;
 #[cfg(test)]
 mod sensing_tests;
 mod sequences;
+mod server_info;
 mod shelves;
 mod shields;
 mod shulker_boxes;
@@ -340,6 +342,11 @@ pub enum Event {
     },
     /// A player handed over from another dimension.
     Arrive(Box<travel::Arrival>),
+    /// The client answered a keep-alive after so many milliseconds.
+    Pong {
+        id: i32,
+        ms: i32,
+    },
     /// An entity from another dimension.
     Cross(Box<crossing::Traveller>),
     /// The ender pearl of a player landed at `pos` in `to`, another dimension.
@@ -791,6 +798,7 @@ struct Player {
     ways: ways::Ways,
     /// Whether they are watching the credits, on their way out of the End.
     credits: bool,
+    watching: server_info::Watching,
     /// The boat or minecart the player sits in.
     riding: Option<i32>,
     /// What they ride, and where it was a tick ago (`stats.rs`).
@@ -922,6 +930,7 @@ impl Player {
             cooldowns: Default::default(),
             ways: Default::default(),
             credits: false,
+            watching: Default::default(),
             riding: None,
             rode: None,
             forward: false,
@@ -1148,6 +1157,17 @@ struct World {
     generation: Option<GenerationPool>,
     /// Chunks requested from the workers and not back yet.
     generating: HashSet<(i32, i32)>,
+    /// Those who read chunks beside the ticks, in worlds of real terrain; the chunks they
+    /// are at, each with the number of the request; and how many requests there were.
+    readers: Option<reading::Readers>,
+    reading: HashMap<(i32, i32), u64>,
+    requests: u64,
+    /// Chunks still to save, of some their mobs, and how many of them each tick.
+    saving: Vec<((i32, i32), bool)>,
+    saving_at_once: usize,
+    /// Chunks nobody saw lately, to let go, and how many of them each tick.
+    leaving: Vec<(i32, i32)>,
+    leaving_at_once: usize,
     /// Keeps light right as blocks change.
     light: LightEngine,
     fluid_ticks: fluids::FluidTicks,
@@ -1232,6 +1252,11 @@ impl World {
             let (pool, generated) = GenerationPool::start(Arc::clone(&terrain), default_workers());
             (Some(pool), generated)
         };
+        let storage = RegionStorage::new(folder.join("region"));
+        let entity_storage = RegionStorage::new(folder.join("entities"));
+        let readers = generation
+            .is_some()
+            .then(|| reading::Readers::start(&storage, &entity_storage, dimension.has_sky()));
         let world = Self {
             dimension,
             links: HashMap::new(),
@@ -1250,8 +1275,8 @@ impl World {
             border: border::Border::load(&folder),
             crossing: Default::default(),
             orders: Default::default(),
-            storage: RegionStorage::new(folder.join("region")),
-            entity_storage: RegionStorage::new(folder.join("entities")),
+            storage,
+            entity_storage,
             mobs: HashMap::new(),
             scarers: Vec::new(),
             fox_defences: Vec::new(),
@@ -1318,6 +1343,13 @@ impl World {
             terrain,
             generation,
             generating: HashSet::new(),
+            readers,
+            reading: HashMap::new(),
+            requests: 0,
+            saving: Vec::new(),
+            saving_at_once: 0,
+            leaving: Vec::new(),
+            leaving_at_once: 0,
             light: LightEngine::new(),
             fluid_ticks: fluids::FluidTicks::default(),
             day_time: level.day_time,
@@ -1359,7 +1391,10 @@ impl World {
                 },
                 () = tokio::time::sleep_until(next) => {
                     let started = tokio::time::Instant::now();
-                    self.paced_tick();
+                    // What piled up is part of the work of the tick, and of its time.
+                    let work = std::time::Instant::now();
+                    self.catch_up(&mut events, &mut generated);
+                    self.paced_tick_since(work);
                     // Ticks missed are not made up for.
                     let wait = self.runner.wait(&self.pace);
                     next = (next + wait).max(started);
@@ -1369,18 +1404,45 @@ impl World {
                     }
                 }
                 Some(area) = generated.recv() => self.area_generated(area),
+                found = reading::Readers::next(&mut self.readers) => self.chunks_read(found),
             }
-            // What a click or a step set off works itself out before the next event.
-            self.tick_redstone();
-            let kicked: Vec<i32> = self
-                .players
-                .iter()
-                .filter(|(_, p)| p.kicked)
-                .map(|(&id, _)| id)
-                .collect();
-            for id in kicked {
-                self.leave(id);
-            }
+            self.after_event();
+        }
+    }
+
+    /// Takes in all that came before a tick. When ticks take longer than they should, the
+    /// next one is always due, and without this whatever players do would pile up.
+    fn catch_up(
+        &mut self,
+        events: &mut mpsc::Receiver<Event>,
+        generated: &mut mpsc::UnboundedReceiver<Vec<Generated>>,
+    ) {
+        for _ in 0..events.len() {
+            let Ok(event) = events.try_recv() else {
+                break;
+            };
+            self.handle(event);
+            self.after_event();
+        }
+        while let Ok(area) = generated.try_recv() {
+            self.area_generated(area);
+            self.after_event();
+        }
+        self.take_in_read();
+        self.after_event();
+    }
+
+    /// What a click or a step set off works itself out before the next event.
+    fn after_event(&mut self) {
+        self.tick_redstone();
+        let kicked: Vec<i32> = self
+            .players
+            .iter()
+            .filter(|(_, p)| p.kicked)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in kicked {
+            self.leave(id);
         }
     }
 
@@ -1409,6 +1471,7 @@ impl World {
             Event::Pearl { owner, to, pos } => self.pearl_calls(owner, to, pos),
             Event::CommandRun(run) => self.carry_on(run),
             Event::Save => self.save_all(),
+            Event::Pong { id, ms } => self.ponged(id, ms),
             Event::Time { day_time, clocks } => self.clock_set(day_time, clocks),
             Event::WorldSpawn(pos, look) => {
                 self.spawn = [
@@ -2445,13 +2508,18 @@ impl World {
     }
 
     /// A tick as `/tick` wants it: in a frozen game only players go on.
+    #[cfg(test)]
     fn paced_tick(&mut self) {
-        let started = std::time::Instant::now();
+        self.paced_tick_since(std::time::Instant::now());
+    }
+
+    fn paced_tick_since(&mut self, started: std::time::Instant) {
         match self.runner.next(&self.pace) {
             pace::Next::Tick => self.tick(),
             pace::Next::Still => self.still_tick(),
         }
         self.runner.note(started.elapsed());
+        self.tick_meters();
         let over = self.runner.sprint_over(&self.pace);
         if let Some((rate, each)) = over.filter(|_| self.dimension == Dimension::Overworld) {
             let src = orders::Source::console();
@@ -2502,13 +2570,18 @@ impl World {
 
     /// Saves now and then, and lets go of what nobody needs any more.
     fn keep_house(&mut self) {
-        if self.now().is_multiple_of(AUTOSAVE_TICKS) && self.pace.saves() {
-            self.save_all();
+        if self.crossing.has_stopped() {
+            return; // all is saved, and what is written now may only be half of something
         }
+        if self.now().is_multiple_of(AUTOSAVE_TICKS) && self.pace.saves() {
+            self.begin_saving();
+        }
+        self.save_some();
         if self.now().is_multiple_of(UNLOAD_TICKS) {
-            self.unload_unseen_chunks();
+            self.list_unseen_chunks();
             self.prune_tags();
         }
+        self.unload_some();
     }
 
     /// Broadcasts entity movement and runs survival and item updates.
@@ -2755,26 +2828,27 @@ impl World {
         if self.chunks.contains_key(&(x, z)) {
             return true;
         }
-        if let Some(chunk) = self.load_chunk(x, z) {
-            self.chunks.insert((x, z), chunk);
-            self.light.chunk_loaded(&mut self.chunks, (x, z));
-            self.load_mobs(x, z);
-            kin::chunk_loaded(self, (x, z));
-            return true;
+        if self.request_saved((x, z)) {
+            return false;
         }
-        match &self.generation {
-            Some(pool) => {
-                let size = self.terrain.area();
-                let area = (x.div_euclid(size), z.div_euclid(size));
-                if self.generating.insert(area) {
-                    pool.request(area.0, area.1);
-                }
-                false
-            }
-            None => {
-                self.chunk(x, z);
-                true
-            }
+        if self.generation.is_some() {
+            self.request_generated((x, z));
+            return false;
+        }
+        self.chunk(x, z);
+        true
+    }
+
+    /// Asks the workers for the area a chunk is in.
+    fn request_generated(&mut self, (x, z): (i32, i32)) {
+        let size = self.terrain.area();
+        let area = (x.div_euclid(size), z.div_euclid(size));
+        if let Some(pool) = self
+            .generation
+            .as_ref()
+            .filter(|_| self.generating.insert(area))
+        {
+            pool.request(area.0, area.1);
         }
     }
 
@@ -2808,6 +2882,10 @@ impl World {
                 None => {
                     self.chunks.insert(pos, chunk);
                     self.dirty.insert(pos);
+                    if self.unreadable.contains(&pos) {
+                        // Its mobs stay as they are on disk, like its blocks.
+                        self.unreadable_entities.insert(pos);
+                    }
                     fresh.push(pos);
                     // Structure chests get their loot, dungeon spawners their mob.
                     for nbt in &block_entities {
@@ -2832,6 +2910,11 @@ impl World {
             self.find_spawners(x, z);
             self.spawn_animals_in_chunk(x, z);
         }
+        self.show_new_chunks(&new);
+    }
+
+    /// Sends chunks that just came to everyone waiting for them.
+    fn show_new_chunks(&mut self, new: &[(i32, i32)]) {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             let p = &self.players[&id];

@@ -22,11 +22,8 @@ impl World {
     pub(super) fn tick_random(&mut self) {
         let mut picks = Vec::new();
         let speed = crate::rules::int("random_tick_speed").clamp(0, 4096);
-        for (&(cx, cz), chunk) in &self.chunks {
-            for (s, section) in chunk.sections().iter().enumerate() {
-                if section.is_empty() {
-                    continue;
-                }
+        for (&(cx, cz), chunk) in &mut self.chunks {
+            for (s, section) in chunk.ticking_sections(ticks_randomly) {
                 for _ in 0..speed {
                     let r = self.rng.below(4096) as usize;
                     let (x, y, z) = (r & 15, r >> 8, (r >> 4) & 15);
@@ -42,9 +39,28 @@ impl World {
                 }
             }
         }
+        let mut last = None;
         for (pos, state) in picks {
-            self.random_tick(pos, state);
+            // Chunk by chunk, so each is asked about once.
+            let (chunk, surrounded) = last.unwrap_or(((i32::MIN, 0), false));
+            let surrounded = if chunk == pos.chunk() {
+                surrounded
+            } else {
+                self.is_surrounded(pos.chunk())
+            };
+            last = Some((pos.chunk(), surrounded));
+            if surrounded {
+                self.random_tick(pos, state);
+            }
         }
+    }
+
+    /// Whether all chunks around one are in memory, so that something growing or
+    /// spreading over its border does not have to wait for terrain. Terrain that is cheap
+    /// is there whenever it is looked at.
+    pub(super) fn is_surrounded(&self, (x, z): (i32, i32)) -> bool {
+        self.generation.is_none()
+            || (x - 1..=x + 1).all(|x| (z - 1..=z + 1).all(|z| self.chunks.contains_key(&(x, z))))
     }
 
     fn random_tick(&mut self, pos: BlockPos, state: u16) {
@@ -612,8 +628,16 @@ impl World {
     }
 }
 
-/// Blocks that do something on a random tick.
+/// Whether a block does something on a random tick. Asked a hundred thousand times a
+/// tick, so the answers are worked out once.
 fn ticks_randomly(state: u16) -> bool {
+    static TABLE: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let states = 0..levitas_registry::BLOCK_STATE_COUNT;
+    TABLE.get_or_init(|| states.map(|s| reacts_to_random_ticks(s as u16)).collect())
+        [usize::from(state)]
+}
+
+fn reacts_to_random_ticks(state: u16) -> bool {
     crop_max_age(state).is_some()
         || leaves_decay(state)
         || matches!(

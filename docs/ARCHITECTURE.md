@@ -24,10 +24,12 @@ crates/
   levitas-nbt        NBT reader/writer (network + file variants)
   levitas-registry   blocks, items, biomes, ... generated from data-generator JSON at build time
   levitas-world      chunks, paletted containers, Anvil (.mca) region I/O, lighting
+  levitas-pumpkin    terrain, by Pumpkin's generator
+  levitas-bench      bots that join, fly and time chunks, for tools/bench.py
 ```
 
 Planned later: `levitas-entity` (ECS components and systems), `levitas-plugin-api`,
-`levitas-plugin-wasm`, `levitas-bench`.
+`levitas-plugin-wasm`.
 
 ## Threading model
 
@@ -40,8 +42,10 @@ Planned later: `levitas-entity` (ECS components and systems), `levitas-plugin-ap
 - **Game ticks:** 20 TPS. The world is split into regions (groups of chunks). Each tick,
   independent regions are ticked in parallel on a worker pool (`rayon`). Regions that are
   close to each other are merged so that interactions inside one tick stay single-threaded.
-- **Chunk I/O and generation:** off the tick threads, on a dedicated pool. Results are
-  handed back to the owning region at the next tick boundary.
+- **Chunk I/O and generation:** off the tick threads. Workers generate areas, readers
+  (`world/reading.rs`) read, unpack and light saved chunks, and writers (in
+  `RegionStorage`) pack and write them; a chunk that waits to be written is read from
+  memory. The world takes in what is ready between and before its ticks.
 
 ## Data generation
 
@@ -62,6 +66,8 @@ The API exposes events, commands, permissions, a scheduler, inventory GUIs, pers
 storage, and an economy service (the Vault equivalent).
 
 ## Benchmarks to track
+
+The numbers so far, and how they were made, are in [BENCHMARKS.md](BENCHMARKS.md).
 
 | Metric | How |
 |---|---|

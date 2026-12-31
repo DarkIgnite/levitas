@@ -73,6 +73,15 @@ impl World {
         }
     }
 
+    /// The forced chunks and, in real terrain, those around them: only chunks with all of
+    /// their neighbours tick randomly.
+    pub(super) fn forced_and_around(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let reach = i32::from(self.generation.is_some());
+        self.forced.iter().flat_map(move |&(x, z)| {
+            (x - reach..=x + reach).flat_map(move |x| (z - reach..=z + reach).map(move |z| (x, z)))
+        })
+    }
+
     /// Loads forced chunks that are not there, those of generated terrain when it is ready.
     pub(super) fn tick_forced(&mut self) {
         if self.forced.is_empty() || !self.now().is_multiple_of(LOOK_TICKS) {
@@ -80,11 +89,15 @@ impl World {
         }
         // One at a time: reading or making them takes a while. In turns, so that one that
         // does not come keeps no others waiting.
-        let missing = || self.forced.iter().filter(|c| !self.chunks.contains_key(c));
+        let missing = || {
+            self.forced_and_around()
+                .filter(|c| !self.chunks.contains_key(c))
+        };
         let Some(turn) = (self.now() / LOOK_TICKS).checked_rem(missing().count() as u64) else {
             return;
         };
-        if let Some(&(x, z)) = missing().nth(turn as usize) {
+        let next = missing().nth(turn as usize);
+        if let Some((x, z)) = next {
             self.ensure_chunk(x, z);
         }
     }

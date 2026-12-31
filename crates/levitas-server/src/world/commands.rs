@@ -491,6 +491,9 @@ pub(super) async fn carry_out(a: Args<'_>) -> Parsed<i32> {
         }
         "data" | "item" | "loot" => super::command_data::run(a, first).await,
         "advancement" => super::command_players::advancement(a).await,
+        "tps" | "mspt" | "ram" | "uptime" | "ping" | "tpsbar" | "rambar" | "compass"
+        | "credits" | "demo" | "plugins" | "pl" | "about" | "ver" | "version" | "paper"
+        | "leaf" | "purpur" => super::server_info::run(a, first).await,
         "recipe" => super::command_players::recipe(a).await,
         "dialog" | "posteffect" | "waypoint" | "fetchprofile" => {
             super::command_screen::run(a, first).await
@@ -512,7 +515,7 @@ impl World {
     /// Reads and starts a command.
     pub(super) fn issue(&mut self, src: Source, line: &str) -> Cx {
         // The console may write the slash too.
-        let line = line.trim_start().trim_start_matches('/').to_owned();
+        let line = without_owner(line.trim_start().trim_start_matches('/')).to_owned();
         let parsed = TREE.parse(&line, src.level);
         self.start(move |cx| async move {
             match parsed {
@@ -599,6 +602,10 @@ impl World {
                     _ => players(),
                 },
                 "resource_location" => match (first, name) {
+                    ("paper", _) => levitas_registry::entity_type::NAMES
+                        .iter()
+                        .map(|n| (*n).to_owned())
+                        .collect(),
                     ("bossbar", _) => keys(&mut self.board.lock().bars.all.keys()),
                     ("stopwatch", _) => self.functions.stopwatch_names(),
                     ("schedule", _) => self.functions.names(false),
@@ -627,6 +634,14 @@ impl World {
             _ => Vec::new(),
         }
     }
+}
+
+/// Servers of the Paper family know commands also by whose they are: `minecraft:give`.
+fn without_owner(line: &str) -> &str {
+    ["minecraft:", "bukkit:", "paper:", "spigot:", "purpur:"]
+        .iter()
+        .find_map(|owner| line.strip_prefix(owner))
+        .unwrap_or(line)
 }
 
 /// Checks what the grammar does not know: selectors are for operators, as they tell about

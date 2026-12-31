@@ -82,6 +82,8 @@ pub struct Section {
     block_count: i16,
     /// Blocks holding a fluid, which the client is told too.
     fluid_count: i16,
+    /// Whether a block of it may react to random ticks, once somebody asked.
+    ticking: Option<bool>,
     blocks: PalettedContainer,
     biomes: PalettedContainer,
 }
@@ -91,6 +93,7 @@ impl Section {
         Self {
             block_count: 0,
             fluid_count: 0,
+            ticking: None,
             blocks: PalettedContainer::single(Kind::blocks(), block::AIR),
             biomes: PalettedContainer::single(biome_kind, biome),
         }
@@ -103,6 +106,7 @@ impl Section {
         Self {
             block_count,
             fluid_count,
+            ticking: None,
             blocks,
             biomes,
         }
@@ -133,6 +137,9 @@ impl Section {
         let old = self.blocks.set(Self::index(x, y, z), state);
         self.block_count += i16::from(!is_air(state)) - i16::from(!is_air(old));
         self.fluid_count += i16::from(holds_fluid(state)) - i16::from(holds_fluid(old));
+        if self.ticking == Some(false) {
+            self.ticking = None; // the new block may be one that ticks
+        }
         old
     }
 
@@ -191,6 +198,25 @@ impl Chunk {
 
     pub fn sections(&self) -> &[Section] {
         &self.sections
+    }
+
+    /// The sections that may hold a block `ticks` picks, with their numbers. The answer is
+    /// kept with each section until it changes, so always ask with the same `ticks`: most
+    /// of a world is stone, and this way it is not even looked at.
+    pub fn ticking_sections(
+        &mut self,
+        ticks: fn(u16) -> bool,
+    ) -> impl Iterator<Item = (usize, &Section)> {
+        self.sections
+            .iter_mut()
+            .enumerate()
+            .filter_map(move |(i, s)| {
+                let blocks = &s.blocks;
+                let may = s
+                    .ticking
+                    .get_or_insert_with(|| blocks.may_contain_any(ticks));
+                may.then_some((i, &*s))
+            })
     }
 
     /// Local x/z in 0..16, world y in MIN_Y..=MAX_Y.
@@ -317,5 +343,19 @@ mod tests {
         c.set(1, 0, 0, block::STONE);
         c.set(0, 0, 0, block::CAVE_AIR);
         assert_eq!(c.sections[section_of(0).unwrap().0].block_count, 1);
+    }
+
+    #[test]
+    fn sections_are_asked_again_once_they_change() {
+        let ice = |s: u16| s == block::ICE;
+        let ticking = |c: &mut Chunk| c.ticking_sections(ice).map(|(i, _)| i).collect::<Vec<_>>();
+        let mut chunk = Chunk::empty(0, Kind::biomes(64));
+        chunk.set(0, MIN_Y, 0, block::STONE);
+        assert!(ticking(&mut chunk).is_empty());
+        chunk.set(3, MIN_Y + 20, 3, block::ICE);
+        chunk.set(4, MIN_Y, 3, block::ICE);
+        assert_eq!(ticking(&mut chunk), [0, 1]);
+        chunk.set(5, MIN_Y, 3, block::STONE);
+        assert_eq!(ticking(&mut chunk), [0, 1]);
     }
 }

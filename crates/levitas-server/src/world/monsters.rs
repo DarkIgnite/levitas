@@ -20,7 +20,7 @@ use crate::world::survival::Damage;
 /// Most monsters around one player.
 /// Ticks awake (three days) before phantoms come.
 const PHANTOM_AWAKE: i32 = 72_000;
-const MONSTER_CAP: usize = 70;
+pub(super) const MONSTER_CAP: usize = 70;
 /// Monsters spawn this many chunks around players, whatever the view distance.
 const MOB_SPAWN_CHUNKS: i32 = 8;
 /// Monsters never spawn this close to a player.
@@ -56,6 +56,12 @@ const DATA_CREEPER_POWERED: u8 = 17;
 const SERIALIZER_BOOLEAN: i32 = 8;
 const SERIALIZER_BYTE: i32 = 0;
 const SERIALIZER_INT: i32 = 1;
+
+/// Whether a mob counts against the cap of monsters. Those that stay for good do not, as in
+/// vanilla.
+pub(super) fn counts(m: &Mob) -> bool {
+    (m.kind.is_monster() || super::camels::wild_husk(m)) && !m.persistent && m.name.is_none()
+}
 
 impl World {
     /// How much the night (and rain) dims sky light: 0 at noon up to 11 at midnight.
@@ -1066,13 +1072,7 @@ impl World {
             let near = self
                 .mobs
                 .values()
-                .filter(|m| {
-                    // Those that stay for good do not count, as in vanilla.
-                    (m.kind.is_monster() || super::camels::wild_husk(m))
-                        && !m.persistent
-                        && m.name.is_none()
-                        && horizontal_distance(m.pos, pos) <= 128.0
-                })
+                .filter(|m| counts(m) && horizontal_distance(m.pos, pos) <= 128.0)
                 .count();
             if near >= MONSTER_CAP {
                 continue;

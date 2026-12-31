@@ -56,7 +56,7 @@ what is missing in each one.
 | 11. Everything else (commands, config, ...) | 100% | `██████████` |
 | 12. World generation | 100% | `██████████` |
 | 13. Plugins and economy | 0% | `░░░░░░░░░░` |
-| Infrastructure (CI, parallel ticking, benchmarks) | 33% | `███▎░░░░░░` |
+| Infrastructure (CI, parallel ticking, benchmarks) | 67% | `██████▋░░░` |
 | **Overall** | **~97%** | `█████████▋` |
 
 ## What works today
@@ -89,13 +89,16 @@ what is missing in each one.
 - **Commands:** vanilla's own, completed as you type, in game and at the console: selectors
   such as `@e[type=cow,distance=..10]`, `/execute`, `/data`, `/item`, `/loot` and the rest,
   reaching players and entities in every dimension. Only debugging ones are left out.
+- **Paper and Leaf's commands**, looking as they do there: `/tps`, `/mspt`, `/ram`,
+  `/tpsbar`, `/rambar`, `/ping`, `/version`, `/plugins`, `/paper entity list` and more.
 - **Scoreboards and data packs:** objectives, teams, boss bars and titles; functions,
   predicates, loot tables, item modifiers, advancements and dialogs of data packs.
 - **Advancements, statistics and the recipe book**, saved as vanilla saves them.
 - **Game modes:** survival, creative, adventure and spectator; and the locator bar.
 - **Saving:** everything is stored the way vanilla 26.3 stores it (Anvil regions under
   `dimensions/minecraft/`, `players/data/`, `data/minecraft/`, `level.dat`), so vanilla
-  can open Levitas worlds; worlds saved by 1.21.8 builds are upgraded when opened.
+  can open Levitas worlds; worlds saved by 1.21.8 builds are upgraded when opened, and
+  worlds of Paper and Leaf 26.3 open as they are.
 
 Not there yet: plugins and the economy. The newest parts (commands, item components, the
 locator bar) are covered by tests but have not all been tried with a real client. See the
@@ -120,7 +123,7 @@ Settings, through environment variables:
 | `LEVITAS_SEED` | Seed of a new world (default random) |
 | `LEVITAS_WORLD_TYPE=flat` | A superflat test world instead of generated terrain |
 
-Commands are those of vanilla (`/help` lists them). Make yourself an operator with
+Commands are those of vanilla, and those Paper and Leaf add (`/help` lists them). Make yourself an operator with
 `op <name>` at the console first.
 
 ## Building

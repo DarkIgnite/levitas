@@ -106,6 +106,7 @@ impl World {
             }
         }
         self.falling_blocks.insert(id, falling);
+        self.remove_block_entity(pos); // suspicious sand has one
         self.set_block_updating(pos, block::AIR);
     }
 
@@ -337,14 +338,14 @@ impl FallingBlock {
             .with("BlockState", levitas_world::anvil::state_nbt(self.state))
             .with("Time", self.age as i32)
             .with("DropItem", true)
-            .with("FallDistance", self.fall_distance as f32)
+            .with("fall_distance", self.fall_distance)
     }
 
     pub(super) fn from_nbt(nbt: &levitas_nbt::Compound) -> Option<FallingBlock> {
         if nbt.str("id")? != "minecraft:falling_block" {
             return None;
         }
-        let state = levitas_world::anvil::state_from_nbt(nbt.compound("BlockState")?);
+        let state = levitas_world::anvil::state_from_nbt(nbt.get("BlockState")?);
         if is_air(state) {
             return None;
         }
@@ -352,7 +353,10 @@ impl FallingBlock {
             state,
             pos: super::saved_entities::triple_of(nbt, "Pos")?,
             vel: super::saved_entities::triple_of(nbt, "Motion").unwrap_or([0.0; 3]),
-            fall_distance: nbt.float("FallDistance").unwrap_or(0.0),
+            fall_distance: nbt
+                .float("fall_distance")
+                .or_else(|| nbt.float("FallDistance")) // before 1.21.5
+                .unwrap_or(0.0),
             age: nbt.int("Time").unwrap_or(0).max(0) as u32,
             viewers: HashSet::new(),
         })

@@ -53,6 +53,54 @@ const EXTRAS: &[&str] = &[
     "time query daytime",
 ];
 
+/// Commands of Levitas' own, as servers of the Paper family have them (`server_info.rs`),
+/// and the permission level they take.
+const OWN: &[(&str, u8)] = &[
+    ("about", 0),
+    ("ver", 0),
+    ("plugins", 0),
+    ("pl", 0),
+    ("ping", 0),
+    ("ping <targets>", 2),
+    ("tps", 2),
+    ("tps mem", 2),
+    ("mspt", 2),
+    ("ram", 2),
+    ("uptime", 2),
+    ("tpsbar", 2),
+    ("tpsbar <targets>", 2),
+    ("rambar", 2),
+    ("rambar <targets>", 2),
+    ("compass", 2),
+    ("compass <targets>", 2),
+    ("credits", 2),
+    ("credits <targets>", 2),
+    ("demo", 2),
+    ("demo <targets>", 2),
+    ("paper", 2),
+    ("paper version", 2),
+    ("paper chunkinfo", 2),
+    ("paper chunkinfo <world>", 2),
+    ("paper dumpitem", 2),
+    ("paper entity", 2),
+    ("paper entity list", 2),
+    ("paper entity list *", 2),
+    ("paper entity list * <world>", 2),
+    ("paper entity list <filter>", 2),
+    ("paper entity list <filter> <world>", 2),
+    ("paper fixlight", 2),
+    ("paper fixlight <radius>", 2),
+    ("paper mobcaps", 2),
+    ("paper mobcaps <world>", 2),
+    ("paper playermobcaps", 2),
+    ("paper playermobcaps <targets>", 2),
+    ("leaf", 2),
+    ("leaf mspt", 2),
+    ("leaf version", 2),
+    ("purpur", 2),
+    ("purpur version", 2),
+];
+
 /// Places of the tree looked at for one line at most.
 const MAX_LOOKS: u32 = 20_000;
 
@@ -155,6 +203,13 @@ impl Tree {
         }
         for line in EXTRAS {
             tree.add_extra(line);
+        }
+        for &(line, level) in OWN {
+            tree.add_own(line, level);
+        }
+        // Which server this is anyone may ask, though vanilla's answer is for operators.
+        if let Some(version) = tree.child(0, "version") {
+            tree.nodes[version].level = 0;
         }
         tree
     }
@@ -261,6 +316,44 @@ impl Tree {
             if first == 0 {
                 first = at;
             }
+        }
+        self.nodes[at].executable = true;
+    }
+
+    fn add_own(&mut self, line: &str, level: u8) {
+        let mut at = 0;
+        for word in line.split(' ') {
+            let name = word.trim_matches(['<', '>']);
+            if let Some(old) = self.child(at, name) {
+                at = old;
+                continue;
+            }
+            let of = |command: &str, argument: &str| {
+                let command = self.child(0, command).expect("a command");
+                let node = self.find_argument(command, argument).expect("its argument");
+                let node = &self.nodes[node];
+                (node.kind.clone(), node.parser.clone())
+            };
+            let (kind, parser) = match word {
+                "<targets>" => of("give", "targets"),
+                "<world>" => of("execute", "dimension"),
+                "<filter>" => of("bossbar", "id"),
+                "<radius>" => (Some(Kind::Int(0, 10)), "brigadier:integer".to_owned()),
+                _ => (None, String::new()),
+            };
+            self.nodes.push(Node {
+                name: name.to_owned(),
+                kind,
+                parser,
+                executable: false,
+                level,
+                children: Vec::new(),
+                redirect: None,
+                extra: false,
+            });
+            let new = self.nodes.len() - 1;
+            self.nodes[at].children.push(new);
+            at = new;
         }
         self.nodes[at].executable = true;
     }

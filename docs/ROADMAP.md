@@ -944,4 +944,18 @@ Known gaps, all small:
 - [x] CI: fmt, clippy and tests on every push (`.github/workflows/ci.yml` runs the data
       generator with Java 25, caching `generated/`, then fmt, clippy and the tests)
 - [ ] Region-based parallel ticking (see ARCHITECTURE.md)
-- [ ] Benchmarks against Leaf: memory per player, tick time, chunk throughput
+- [x] Benchmarks against Leaf: memory per player, tick time, chunk throughput
+      ([BENCHMARKS.md](BENCHMARKS.md); `tools/bench.py` with the bots of
+      `crates/levitas-bench`). What the first runs showed is fixed: chunks are read, lit
+      and written by threads of their own, autosaves and unloading take a share of each
+      tick, blocks that tick randomly are found without looking at the rest, structures
+      for advancements are looked for beside the ticks, and a world whose ticks take too
+      long still does all that players ask
+- [x] The commands Paper, Purpur and Leaf add: `/tps`, `/mspt`, `/ram`, `/uptime`, `/ping`,
+      `/tpsbar`, `/rambar`, `/compass`, `/credits`, `/demo`, `/plugins`, `/version`, `/paper`
+      (`chunkinfo`, `dumpitem`, `entity list`, `fixlight`, `mobcaps`, `playermobcaps`,
+      `version`), `/leaf` (`mspt`, `version`), `/purpur version` (`world/server_info.rs`).
+      Left out, as there is nothing here they would be about: heap dumps, listeners and
+      plugin dumps, `syncloadinfo`, `holderinfo`, `debug`, the reloads, `/restart`, spark
+- [x] Worlds of Leaf and Paper 26.3 open with their blocks, light, seed and game rules, and
+      worlds of Levitas open in vanilla 26.3: block states in the form 26.3 writes them

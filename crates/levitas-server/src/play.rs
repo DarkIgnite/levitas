@@ -2,7 +2,8 @@
 //! [`Event`]s and writes the frames the world sends back.
 
 use std::io;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use levitas_protocol::{Reader, Writer};
 use levitas_registry::packet::play::{clientbound, serverbound};
@@ -41,7 +42,8 @@ pub async fn run(conn: Conn, profile: Profile, world: mpsc::Sender<Event>) -> io
     } = conn;
     let id = world::next_entity_id();
     let (tx, rx) = mpsc::channel(OUTGOING_CAPACITY);
-    let writer = tokio::spawn(write_loop(out, rx));
+    let asked = Arc::new(Asked::default());
+    let writer = tokio::spawn(write_loop(out, rx, asked.clone()));
     // Events go to whichever dimension the player is in; the world switches this.
     let (route, current) = tokio::sync::watch::channel(world.clone());
     if world
@@ -58,15 +60,50 @@ pub async fn run(conn: Conn, profile: Profile, world: mpsc::Sender<Event>) -> io
         writer.abort();
         return Ok(());
     }
-    let result = read_loop(&mut reader, id, &current, compressed).await;
+    let result = read_loop(&mut reader, id, &current, compressed, &asked).await;
     let world = current.borrow().clone();
     let _ = world.send(Event::Leave { id }).await;
     writer.abort();
     result
 }
 
+/// The keep-alive a client has yet to answer, for its ping.
+#[derive(Default)]
+struct Asked(Mutex<Option<(i64, Instant)>>);
+
+impl Asked {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<(i64, Instant)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The ID of a new one.
+    fn ask(&self) -> i64 {
+        let id = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_millis() as i64;
+        *self.lock() = Some((id, Instant::now()));
+        id
+    }
+
+    /// How many milliseconds the answer took, if this packet is it.
+    fn answered(&self, packet: &[u8]) -> Option<i32> {
+        let mut r = Reader::new(packet);
+        if r.varint().ok()? != serverbound::KEEP_ALIVE {
+            return None;
+        }
+        let id = r.i64().ok()?;
+        let (_, at) = self.lock().take_if(|(asked, _)| *asked == id)?;
+        Some(at.elapsed().as_millis().min(i32::MAX as u128) as i32)
+    }
+}
+
 /// Writes frames from the world as they come, flushing whenever the queue runs dry.
-async fn write_loop(mut out: Outgoing, mut frames: mpsc::Receiver<Frame>) -> io::Result<()> {
+async fn write_loop(
+    mut out: Outgoing,
+    mut frames: mpsc::Receiver<Frame>,
+    asked: Arc<Asked>,
+) -> io::Result<()> {
     let mut keep_alive = tokio::time::interval(KEEP_ALIVE_INTERVAL);
     loop {
         tokio::select! {
@@ -80,7 +117,7 @@ async fn write_loop(mut out: Outgoing, mut frames: mpsc::Receiver<Frame>) -> io:
                 out.flush().await?;
             }
             _ = keep_alive.tick() => {
-                let id = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
+                let id = asked.ask();
                 out.send(Writer::packet(clientbound::KEEP_ALIVE).i64(id)).await?;
             }
         }
@@ -92,6 +129,7 @@ async fn read_loop(
     id: i32,
     route: &tokio::sync::watch::Receiver<mpsc::Sender<Event>>,
     compressed: bool,
+    asked: &Asked,
 ) -> io::Result<()> {
     loop {
         let packet = match read_packet(reader, compressed).await {
@@ -99,7 +137,11 @@ async fn read_loop(
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e),
         };
-        if let Some(event) = decode(id, &packet)? {
+        let event = match asked.answered(&packet) {
+            Some(ms) => Some(Event::Pong { id, ms }),
+            None => decode(id, &packet)?,
+        };
+        if let Some(event) = event {
             let world = route.borrow().clone();
             if world.send(event).await.is_err() {
                 return Ok(());

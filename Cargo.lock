@@ -889,6 +889,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "levitas-bench"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "levitas-nbt",
+ "levitas-protocol",
+ "levitas-registry",
+ "tokio",
+]
+
+[[package]]
 name = "levitas-nbt"
 version = "0.1.0"
 dependencies = [

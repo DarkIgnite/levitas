@@ -555,14 +555,12 @@ impl World {
                 }
                 "minecraft:tnt" if nbt.get("fuse").is_none() => nbt.insert("fuse", 80i16),
                 "minecraft:falling_block" if nbt.get("BlockState").is_none() => {
-                    nbt.insert("BlockState", Compound::new().with("Name", "minecraft:sand"))
+                    nbt.insert("BlockState", "minecraft:sand")
                 }
                 _ => {}
             }
-            if let Some(state) = nbt.compound("BlockState") {
-                let name = super::selectors::full_name(state.str("Name").unwrap_or_default());
-                let state = state.clone().with("Name", name);
-                nbt.insert("BlockState", state);
+            if let Some(state) = nbt.get("BlockState").and_then(super::particles::block_of) {
+                nbt.insert("BlockState", levitas_world::anvil::state_nbt(state));
             }
             if let Some(mob) = mobs::MobKind::from_name(kind) {
                 // What the data leaves out is as in any new one.

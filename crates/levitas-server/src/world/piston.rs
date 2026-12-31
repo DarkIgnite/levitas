@@ -591,9 +591,7 @@ impl World {
         let progress = nbt.float("progress").unwrap_or(0.0);
         self.pistons.add(Mover {
             pos,
-            state: nbt
-                .compound("blockState")
-                .map_or(block::AIR, state_from_nbt),
+            state: nbt.get("blockState").map_or(block::AIR, state_from_nbt),
             facing,
             extending: nbt.int("extending") == Some(1),
             source: nbt.int("source") == Some(1),

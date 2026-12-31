@@ -1,0 +1,19 @@
+[package]
+name = "levitas-bench"
+description = "Bots that load a Minecraft server, to compare Levitas with others"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "levitas-bench"
+path = "src/main.rs"
+
+[dependencies]
+levitas-nbt.workspace = true
+levitas-protocol.workspace = true
+levitas-registry.workspace = true
+flate2 = "1.1.10"
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }

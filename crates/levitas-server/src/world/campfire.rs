@@ -12,7 +12,6 @@ pub const CAMPFIRE_SLOTS: usize = 4;
 
 #[derive(Default)]
 pub struct Campfire {
-    pub soul: bool,
     pub items: [Stack; CAMPFIRE_SLOTS],
     pub cook: [i32; CAMPFIRE_SLOTS],
     pub total: [i32; CAMPFIRE_SLOTS],

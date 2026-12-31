@@ -13,6 +13,7 @@
 
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
+use std::sync::{mpsc, Arc};
 
 use levitas_nbt::Tag;
 use levitas_registry::{stat_type, TagRegistry};
@@ -57,7 +58,91 @@ const DYES: &[&str] = &[
 
 /// Boxes of structure pieces near a chunk, by structure (see [`World::in_structure`]).
 #[derive(Default)]
-pub struct StructureSpots(HashMap<(i32, i32), Vec<(String, Pieces)>>);
+pub struct StructureSpots {
+    known: HashMap<(i32, i32), Vec<(String, Pieces)>>,
+    /// Finds structures beside the ticks, once somebody asked who can wait.
+    finder: Option<Finder>,
+    /// What it is at.
+    asked: HashSet<Spot>,
+    /// Whether who asks now can wait: then what is not known yet counts as not there.
+    patient: bool,
+    /// Whether that happened.
+    missed: bool,
+}
+
+/// A structure by name, and the chunk it is wanted near.
+type Spot = (String, (i32, i32));
+
+/// A thread that works out where structures are.
+struct Finder {
+    jobs: mpsc::Sender<Spot>,
+    found: mpsc::Receiver<(Spot, Option<Pieces>)>,
+}
+
+/// So much the finder may have to do; what comes on top is asked again another time.
+const MOST_ASKED: usize = 256;
+
+impl Finder {
+    fn start(terrain: Arc<dyn Terrain>) -> Finder {
+        let (jobs, queue) = mpsc::channel::<Spot>();
+        let (done, found) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("levitas-find".to_owned())
+            .spawn(move || {
+                for (name, chunk) in queue {
+                    let pieces = pieces_near(&*terrain, &name, chunk);
+                    if done.send(((name, chunk), pieces)).is_err() {
+                        return;
+                    }
+                }
+            })
+            .expect("finding thread starts");
+        Finder { jobs, found }
+    }
+}
+
+/// The pieces of a structure that reach into a chunk. `None` if that is not known yet.
+fn pieces_near(terrain: &dyn Terrain, name: &str, (cx, cz): (i32, i32)) -> Option<Pieces> {
+    let mut pieces = terrain.structure_pieces(name, cx, cz)?;
+    pieces.retain(|[lo, hi]| {
+        lo[0] <= cx * 16 + 15 && hi[0] >= cx * 16 && lo[2] <= cz * 16 + 15 && hi[2] >= cz * 16
+    });
+    Some(pieces)
+}
+
+impl StructureSpots {
+    fn keep(&mut self, (name, chunk): Spot, pieces: Pieces) {
+        if self.known.len() >= REMEMBERED {
+            self.known.clear();
+        }
+        self.known.entry(chunk).or_default().push((name, pieces));
+    }
+
+    /// Has a structure looked for that somebody can wait for.
+    fn ask(&mut self, spot: Spot, terrain: &Arc<dyn Terrain>) {
+        self.missed = true;
+        if self.asked.len() >= MOST_ASKED || self.asked.contains(&spot) {
+            return;
+        }
+        let finder = self
+            .finder
+            .get_or_insert_with(|| Finder::start(Arc::clone(terrain)));
+        if finder.jobs.send(spot.clone()).is_ok() {
+            self.asked.insert(spot);
+        }
+    }
+
+    /// Takes in what was found meanwhile.
+    fn take_in(&mut self) {
+        let found = self.finder.iter().flat_map(|f| f.found.try_iter());
+        for (spot, pieces) in found.collect::<Vec<_>>() {
+            self.asked.remove(&spot);
+            if let Some(pieces) = pieces {
+                self.keep(spot, pieces);
+            }
+        }
+    }
+}
 
 /// Structure pieces: each one's lowest and highest block.
 type Pieces = Vec<[[i32; 3]; 2]>;
@@ -957,6 +1042,22 @@ impl World {
         }
     }
 
+    /// Whether something is met, asked by one who can ask again later: whatever needs a
+    /// structure that has yet to be looked for is not, for now. Looking takes long where
+    /// nobody has been, too long for a tick.
+    pub(super) fn met_by_now(&self, met: impl FnOnce() -> bool) -> bool {
+        {
+            let mut spots = self.structure_spots.borrow_mut();
+            spots.take_in();
+            spots.patient = self.generation.is_some();
+            spots.missed = false;
+        }
+        let met = met();
+        let mut spots = self.structure_spots.borrow_mut();
+        spots.patient = false;
+        met && !spots.missed
+    }
+
     /// Whether `pos` lies within a piece of a structure.
     pub(super) fn in_structure(&self, name: &str, pos: BlockPos) -> bool {
         let inside = |pieces: &Pieces| {
@@ -967,34 +1068,21 @@ impl World {
         };
         let mut spots = self.structure_spots.borrow_mut();
         if let Some((_, pieces)) = spots
-            .0
+            .known
             .get(&pos.chunk())
             .and_then(|c| c.iter().find(|(n, _)| n == name))
         {
             return inside(pieces);
         }
-        let (cx, cz) = pos.chunk();
-        let Some(pieces) = self.terrain.structure_pieces(name, cx, cz) else {
+        if spots.patient {
+            spots.ask((name.to_owned(), pos.chunk()), &self.terrain);
+            return false;
+        }
+        let Some(near) = pieces_near(&*self.terrain, name, pos.chunk()) else {
             return false; // Not known yet: asked again next time.
         };
-        let near: Pieces = pieces
-            .into_iter()
-            .filter(|[lo, hi]| {
-                lo[0] <= cx * 16 + 15
-                    && hi[0] >= cx * 16
-                    && lo[2] <= cz * 16 + 15
-                    && hi[2] >= cz * 16
-            })
-            .collect();
         let found = inside(&near);
-        if spots.0.len() >= REMEMBERED {
-            spots.0.clear();
-        }
-        spots
-            .0
-            .entry((cx, cz))
-            .or_default()
-            .push((name.to_owned(), near));
+        spots.keep((name.to_owned(), pos.chunk()), near);
         found
     }
 

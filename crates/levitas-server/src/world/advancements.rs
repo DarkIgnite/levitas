@@ -851,11 +851,12 @@ impl World {
             return;
         }
         let parts = parts(self);
-        self.meet(id, &tree().by_trigger[trigger], &parts);
+        self.meet(id, &tree().by_trigger[trigger], &parts, false);
     }
 
-    /// Grants player `id` those of `candidates` that `parts` meets.
-    fn meet(&mut self, id: i32, candidates: &[(usize, usize)], parts: &Parts) {
+    /// Grants player `id` those of `candidates` that `parts` meets; `again` tells that this
+    /// is asked again and again anyway.
+    fn meet(&mut self, id: i32, candidates: &[(usize, usize)], parts: &Parts, again: bool) {
         let (Some(p), Some(me)) = (self.players.get(&id), self.subject(id)) else {
             return;
         };
@@ -864,8 +865,8 @@ impl World {
             .iter()
             .copied()
             .filter(|&(a, c)| {
-                !p.advancements.has(a, c)
-                    && self.criterion_met(id, &me, &t.list[a].criteria[c].conditions, parts)
+                let met = || self.criterion_met(id, &me, &t.list[a].criteria[c].conditions, parts);
+                !p.advancements.has(a, c) && if again { self.met_by_now(met) } else { met() }
             })
             .collect();
         if !met.is_empty() {
@@ -877,6 +878,13 @@ impl World {
     pub(super) fn advance(&mut self, id: i32, trigger: Trigger) {
         if matches!(trigger, Trigger::InventoryChanged) {
             return self.look_through_items(id);
+        }
+        if matches!(trigger, Trigger::Location) {
+            if self.awaits(id, trigger.name()) {
+                let parts = trigger.parts(self.players.get(&id).map_or([0.0; 3], |p| p.pos));
+                self.meet(id, &tree().by_trigger[trigger.name()], &parts, true);
+            }
+            return;
         }
         self.happened(id, trigger.name(), |w| {
             trigger.parts(w.players.get(&id).map_or([0.0; 3], |p| p.pos))
@@ -948,7 +956,7 @@ impl World {
     pub(super) fn recipe_learnt(&mut self, id: i32, recipe: &str) {
         if let Some(candidates) = tree().by_recipe.get(recipe) {
             let parts = vec![("recipe", Part::Name(recipe.to_owned()))];
-            self.meet(id, candidates, &parts);
+            self.meet(id, candidates, &parts, false);
         }
     }
 

@@ -134,7 +134,6 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
             }
             Ok(minutes)
         }
-        "version" => version(a).await,
         "compute" => {
             let v = super::command_data::computed(&a).await?;
             let whole = a.has("integer");
@@ -1160,7 +1159,11 @@ async fn datapack(a: Args<'_>) -> Parsed<i32> {
     Ok(n as i32 + 1)
 }
 
-async fn version(a: Args<'_>) -> Parsed<i32> {
+/// What vanilla's `/version` tells, for operators as there.
+pub(super) async fn version(a: Args<'_>) -> Parsed<i32> {
+    if a.src.level < 2 {
+        return Ok(1);
+    }
     let protocol = levitas_protocol::PROTOCOL_VERSION;
     let lines = [
         "Server version info:".to_owned(),

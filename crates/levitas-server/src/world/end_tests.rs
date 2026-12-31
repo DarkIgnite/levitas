@@ -928,8 +928,9 @@ async fn a_first_visit_ends_beyond_a_gateway() {
             while let Ok(area) = generated.try_recv() {
                 w.area_generated(area);
             }
+            w.take_in_read();
             w.tick();
-            if !w.generating.is_empty() {
+            if !w.generating.is_empty() || !w.reading.is_empty() {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }

@@ -141,6 +141,11 @@ struct Stop {
 }
 
 impl Crossings {
+    /// Whether the world was saved for the last time.
+    pub(super) fn has_stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(|s| s.saved)
+    }
+
     /// No portal takes entity `id` until it has been out of them for `ticks`.
     pub(super) fn rest(&mut self, id: i32, ticks: u32) {
         let full = ticks.max(1);

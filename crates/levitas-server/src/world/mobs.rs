@@ -1706,7 +1706,7 @@ impl Mob {
             .with("Rotation", vec![Tag::Float(self.yaw), Tag::Float(0.0)])
             .with("Health", self.health)
             .with("OnGround", self.on_ground)
-            .with("FallDistance", self.fall_distance)
+            .with("fall_distance", self.fall_distance)
             .with("Age", self.age)
             .with("InLove", self.love as i32);
         match self.kind {
@@ -3993,6 +3993,15 @@ impl World {
 
     /// Saves the mobs and items of every loaded chunk that has (or had) any.
     pub(super) fn save_mobs(&mut self) {
+        let chunks = self.list_mob_chunks();
+        for &(x, z) in &chunks {
+            self.save_mob_chunk(x, z);
+        }
+        self.mob_chunks = chunks.into_iter().collect();
+    }
+
+    /// The loaded chunks that have mobs or items, or had some when they were last saved.
+    pub(super) fn list_mob_chunks(&self) -> Vec<(i32, i32)> {
         let now: HashSet<(i32, i32)> = self
             .mobs
             .values()
@@ -4008,25 +4017,19 @@ impl World {
             )
             .chain(self.extra_chunks())
             .collect();
-        let chunks: Vec<(i32, i32)> = now
-            .union(&self.mob_chunks)
+        now.union(&self.mob_chunks)
             .copied()
             .filter(|c| self.chunks.contains_key(c))
-            .collect();
-        for (x, z) in chunks {
-            self.save_mob_chunk(x, z);
-        }
-        self.mob_chunks = now;
+            .collect()
     }
 
-    fn save_mob_chunk(&mut self, x: i32, z: i32) {
+    pub(super) fn save_mob_chunk(&mut self, x: i32, z: i32) {
         if self.unreadable_entities.contains(&(x, z)) {
             return; // the original on disk stays as it was
         }
         let nbt = self.mob_chunk_nbt(x, z);
-        if let Err(e) = self.entity_storage.write(x, z, &nbt) {
-            error!("could not save the mobs of chunk {x},{z}: {e}");
-        }
+        self.entity_storage.write_later(x, z, nbt);
+        self.read_again((x, z));
     }
 
     /// Saves and removes the mobs of a chunk that is being unloaded.
@@ -4117,7 +4120,17 @@ impl World {
 
     /// Brings back the mobs saved with a chunk that was just loaded.
     pub(super) fn load_mobs(&mut self, x: i32, z: i32) {
-        let nbt = match self.entity_storage.read(x, z) {
+        let read = self.entity_storage.read(x, z);
+        self.keep_mobs((x, z), read);
+    }
+
+    /// The same from what was read already.
+    pub(super) fn keep_mobs(
+        &mut self,
+        (x, z): (i32, i32),
+        read: std::io::Result<Option<Compound>>,
+    ) {
+        let nbt = match read {
             Ok(Some(nbt)) => nbt,
             Ok(None) => return,
             Err(e) => {

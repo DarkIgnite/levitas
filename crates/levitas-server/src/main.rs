@@ -19,6 +19,7 @@ mod item_extras;
 mod item_syntax;
 mod item_text;
 mod loot;
+mod memory;
 mod names;
 mod play;
 mod potions;
