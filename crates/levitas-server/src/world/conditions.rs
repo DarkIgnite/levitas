@@ -134,7 +134,11 @@ impl Subject {
             equipment: [
                 held,
                 gear(super::equipment::OFF_HAND),
-                gear(super::equipment::HEAD),
+                if super::equipment::wears_banner(mob) {
+                    super::equipment::ominous_banner()
+                } else {
+                    gear(super::equipment::HEAD)
+                },
                 gear(super::equipment::CHEST),
                 gear(super::equipment::LEGS),
                 gear(super::equipment::FEET),

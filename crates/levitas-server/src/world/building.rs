@@ -92,6 +92,11 @@ impl World {
         if self.use_hive(id, slot, pos, clicked) {
             return Used::Item;
         }
+        match self.use_vault(id, slot, pos, clicked) {
+            Some(true) => return Used::Item,
+            Some(false) => return Used::Block,
+            None => {}
+        }
         if hand == 0 && super::kin::block_used(self, id, slot, pos, clicked) {
             return Used::Item;
         }

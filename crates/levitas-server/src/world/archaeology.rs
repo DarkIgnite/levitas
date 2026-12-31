@@ -450,7 +450,7 @@ impl World {
         breaks.then(|| pot.sherds.iter().map(|&s| Stack::new(s, 1)).collect())
     }
 
-    fn send_block_entity_data(&mut self, pos: BlockPos, kind: i32, data: Compound) {
+    pub(super) fn send_block_entity_data(&mut self, pos: BlockPos, kind: i32, data: Compound) {
         let bytes = levitas_nbt::to_network(&Tag::Compound(data));
         self.broadcast(
             Writer::packet(clientbound::BLOCK_ENTITY_DATA)

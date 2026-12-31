@@ -52,6 +52,7 @@ impl World {
                 };
                 (m.kind, Some(direct))
             }
+            None if self.smashing => ("minecraft:mace_smash", source.clone()),
             None => (kind, source.clone()),
         };
         Harm {
@@ -180,7 +181,10 @@ impl World {
             .players
             .iter()
             .filter(|(_, p)| {
-                (0..3).map(|i| (p.pos[i] - bolt.pos[i]).powi(2)).sum::<f64>() < 256.0 * 256.0
+                (0..3)
+                    .map(|i| (p.pos[i] - bolt.pos[i]).powi(2))
+                    .sum::<f64>()
+                    < 256.0 * 256.0
             })
             .map(|(&id, _)| id)
             .filter(|&id| self.awaits(id, TRIGGER))

@@ -39,6 +39,7 @@ mod conditions;
 mod conduit;
 mod containers;
 mod conversions;
+mod cooldowns;
 mod copper;
 mod copper_golems;
 mod crafter;
@@ -48,7 +49,6 @@ mod crossing;
 #[cfg(test)]
 mod crossing_tests;
 mod crystals;
-mod cooldowns;
 mod deeds;
 mod devices;
 pub mod dimension;
@@ -57,6 +57,8 @@ mod doings;
 mod dolphins;
 mod dragon;
 mod dragon_egg;
+#[cfg(test)]
+mod earning_tests;
 mod effects;
 mod enchanting_table;
 mod end_fight;
@@ -95,6 +97,7 @@ mod kin;
 mod leads;
 mod lectern;
 mod llamas;
+mod mace;
 #[cfg(test)]
 mod machine_tests;
 mod maps;
@@ -148,16 +151,19 @@ mod stats;
 mod storage;
 mod stores;
 mod sulfur;
+mod sulfur_cubes;
 mod survival;
 mod tablist;
 mod targets;
 mod thrown;
 mod time;
 mod tnt;
+mod totems;
 mod touch;
 mod towing;
 pub mod travel;
 mod tripwire;
+mod vaults;
 mod vehicles;
 mod vibrations;
 mod village_life;
@@ -901,6 +907,8 @@ struct World {
     acting: Option<mobs::Acting>,
     /// The projectile that hits right now, while its damage is dealt (`deeds.rs`).
     missile: Option<deeds::Missile>,
+    /// Whether the blow being struck right now is a mace's smash (`mace.rs`).
+    smashing: bool,
     /// What the acting mob gets back for its blows, once its turn is over.
     retaliations: Vec<mobs::Retaliation>,
     /// The cats, ocelots and wolves other mobs keep away from, listed anew every tick
@@ -1081,6 +1089,7 @@ impl World {
             fox_defences: Vec::new(),
             acting: None,
             missile: None,
+            smashing: false,
             retaliations: Vec::new(),
             arrows: HashMap::new(),
             orbs: HashMap::new(),
@@ -2298,6 +2307,7 @@ impl World {
         self.tick_conduits();
         self.tick_daylight_detectors();
         self.tick_spawners();
+        self.tick_vaults();
         self.tick_redstone();
         if self.tick.is_multiple_of(AUTOSAVE_TICKS) {
             self.save_all();

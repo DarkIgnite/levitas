@@ -992,7 +992,10 @@ impl World {
             .players
             .iter()
             .find(|(&pid, pl)| {
-                pid != shooter && pl.alive && pl.mode != GAME_MODE_SPECTATOR && inside(pl.pos, PLAYER_SIZE)
+                pid != shooter
+                    && pl.alive
+                    && pl.mode != GAME_MODE_SPECTATOR
+                    && inside(pl.pos, PLAYER_SIZE)
             })
             .map(|(&pid, _)| Foe::Player(pid));
         player.or_else(|| {

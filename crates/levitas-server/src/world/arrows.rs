@@ -845,9 +845,7 @@ impl Arrow {
             trident: trident.then_some(item).filter(|s| !s.is_empty()),
             returning: false,
             dealt: nbt.int("DealtDamage").unwrap_or(0) != 0,
-            weapon: nbt
-                .compound("weapon")
-                .map(|w| Box::new(Stack::from_nbt(w))),
+            weapon: nbt.compound("weapon").map(|w| Box::new(Stack::from_nbt(w))),
             victims: Vec::new(),
         })
     }

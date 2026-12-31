@@ -469,10 +469,8 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
             .map(|(slot, &s)| (slot, s))
             .collect()
     });
-    if mob.is_patrol_leader && mob.kind == MobKind::Pillager && get(mob, HEAD).is_empty() {
-        if let Some(banner) = item("minecraft:white_banner") {
-            shown.push((HEAD, banner));
-        }
+    if wears_banner(mob) {
+        shown.push((HEAD, ominous_banner()));
     }
     if shown.is_empty() {
         return Vec::new();
@@ -484,6 +482,55 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
         packet = crate::inventory::write_stack(packet.u8(slot as u8 | more), stack);
     }
     vec![packet]
+}
+
+/// The banner captains of patrols and raids wear.
+pub(super) fn ominous_banner() -> Stack {
+    static BANNER: std::sync::OnceLock<Stack> = std::sync::OnceLock::new();
+    *BANNER.get_or_init(|| {
+        let patterns: Vec<Tag> = [
+            ("rhombus", "cyan"),
+            ("stripe_bottom", "light_gray"),
+            ("stripe_center", "gray"),
+            ("border", "light_gray"),
+            ("stripe_middle", "black"),
+            ("half_horizontal", "light_gray"),
+            ("circle", "light_gray"),
+            ("border", "black"),
+        ]
+        .iter()
+        .map(|(pattern, color)| {
+            Tag::Compound(
+                Compound::new()
+                    .with("pattern", format!("minecraft:{pattern}"))
+                    .with("color", *color),
+            )
+        })
+        .collect();
+        let hidden = vec![Tag::String("minecraft:banner_patterns".to_owned())];
+        let components = Compound::new()
+            .with("minecraft:banner_patterns", patterns)
+            .with(
+                "minecraft:item_name",
+                Compound::new().with("translate", "block.minecraft.ominous_banner"),
+            )
+            .with("minecraft:rarity", "uncommon")
+            .with(
+                "minecraft:tooltip_display",
+                Compound::new().with("hidden_components", hidden),
+            );
+        Stack::from_nbt(
+            &Compound::new()
+                .with("id", "minecraft:white_banner")
+                .with("count", 1)
+                .with("components", components),
+        )
+    })
+}
+
+/// Whether the mob is a captain that wears the banner without it being in its gear.
+pub(super) fn wears_banner(mob: &Mob) -> bool {
+    mob.is_patrol_leader && get(mob, HEAD).is_empty()
 }
 
 /// Saved tags: `equipment`, `drop_chances` and `CanPickUpLoot`.

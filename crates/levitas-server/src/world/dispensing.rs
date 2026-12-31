@@ -481,6 +481,12 @@ fn shear(w: &mut World, front: BlockPos) -> Outcome {
         if mob.sheared {
             continue;
         }
+        if mob.kind == MobKind::SulfurCube {
+            if super::sulfur_cubes::shear(w, id) {
+                return Outcome::Worn(1);
+            }
+            continue;
+        }
         match mob.kind {
             MobKind::Sheep if mob.age >= 0 => w.shear_sheep(0, id, 0),
             MobKind::Bogged => w.shear_bogged(0, id, 0),

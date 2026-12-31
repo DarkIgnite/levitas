@@ -32,6 +32,7 @@ pub enum BlockEntity {
     /// A block entity holding nothing Levitas tracks (daylight detectors, bells).
     Plain(Plain),
     Spawner(super::spawners::Spawner),
+    Vault(Box<super::vaults::Vault>),
     Sign(Box<super::signs::Sign>),
     Brewing(Box<super::brewing::Brewer>),
     Beacon(Box<super::beacon::Beacon>),
@@ -127,6 +128,7 @@ impl BlockEntity {
             }
             BlockEntity::Plain(_) => ("minecraft:daylight_detector", &[][..]),
             BlockEntity::Spawner(_) => ("minecraft:mob_spawner", &[][..]),
+            BlockEntity::Vault(_) => ("minecraft:vault", &[][..]),
             BlockEntity::Sign(s) => (s.id(), &[][..]),
             BlockEntity::Brewing(b) => ("minecraft:brewing_stand", &b.items[..]),
             BlockEntity::Beacon(_) => ("minecraft:beacon", &[][..]),
@@ -158,6 +160,7 @@ impl BlockEntity {
                 | BlockEntity::Banner(_)
                 | BlockEntity::Beehive(_)
                 | BlockEntity::Listener(_)
+                | BlockEntity::Vault(_)
         ) {
             nbt.insert("Items", items_to_nbt(items.iter().copied().enumerate()));
         }
@@ -198,6 +201,9 @@ impl BlockEntity {
         if let BlockEntity::Beacon(b) = self {
             b.write_nbt(&mut nbt);
         }
+        if let BlockEntity::Vault(v) = self {
+            v.write_nbt(&mut nbt);
+        }
         if let BlockEntity::Listener(l) = self {
             l.write_nbt(&mut nbt);
         }
@@ -235,6 +241,7 @@ impl BlockEntity {
         match self {
             BlockEntity::Campfire(c) => Some(c.network_data()),
             BlockEntity::Spawner(s) => Some(s.network_data()),
+            BlockEntity::Vault(v) => Some(v.network_data()),
             BlockEntity::Sign(s) => Some(s.network_data()),
             BlockEntity::Beacon(b) => Some(b.network_data()),
             BlockEntity::Conduit(c) => Some(c.network_data()),
@@ -277,6 +284,7 @@ impl BlockEntity {
             "minecraft:daylight_detector" => Self::for_block(block::DAYLIGHT_DETECTOR)?,
             "minecraft:brewing_stand" => BlockEntity::Brewing(Box::default()),
             "minecraft:beacon" => BlockEntity::Beacon(Box::default()),
+            "minecraft:vault" => BlockEntity::Vault(Box::new(super::vaults::Vault::read_nbt(nbt))),
             "minecraft:sculk_sensor"
             | "minecraft:calibrated_sculk_sensor"
             | "minecraft:sculk_shrieker" => BlockEntity::Listener(Box::new(
@@ -395,6 +403,7 @@ impl BlockEntity {
             }
             "minecraft:brewing_stand" => Some(BlockEntity::Brewing(Box::default())),
             "minecraft:beacon" => Some(BlockEntity::Beacon(Box::default())),
+            "minecraft:vault" => Some(BlockEntity::Vault(Box::default())),
             "minecraft:sculk_sensor"
             | "minecraft:calibrated_sculk_sensor"
             | "minecraft:sculk_shrieker" => {
@@ -436,6 +445,7 @@ impl BlockEntity {
             BlockEntity::Campfire(_) => block_entity_type::CAMPFIRE,
             BlockEntity::Plain(p) => p.kind,
             BlockEntity::Spawner(_) => block_entity_type::MOB_SPAWNER,
+            BlockEntity::Vault(_) => block_entity_type::VAULT,
             BlockEntity::Sign(s) => s.type_id(),
             BlockEntity::Brewing(b) => b.type_id(),
             BlockEntity::Beacon(b) => b.type_id(),
@@ -474,6 +484,7 @@ impl BlockEntity {
             BlockEntity::Shelf(s) => &s.items,
             BlockEntity::Plain(_)
             | BlockEntity::Spawner(_)
+            | BlockEntity::Vault(_)
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
@@ -497,6 +508,7 @@ impl BlockEntity {
             BlockEntity::Shelf(s) => &mut s.items,
             BlockEntity::Plain(_)
             | BlockEntity::Spawner(_)
+            | BlockEntity::Vault(_)
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
@@ -514,6 +526,7 @@ impl BlockEntity {
             BlockEntity::Campfire(c) => &mut c.viewers,
             BlockEntity::Plain(p) => &mut p.viewers,
             BlockEntity::Spawner(s) => &mut s.viewers,
+            BlockEntity::Vault(v) => &mut v.viewers,
             BlockEntity::Sign(s) => &mut s.viewers,
             BlockEntity::Brewing(b) => &mut b.viewers,
             BlockEntity::Beacon(b) => &mut b.viewers,

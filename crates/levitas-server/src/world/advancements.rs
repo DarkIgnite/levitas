@@ -1218,6 +1218,32 @@ pub(super) fn done(w: &World, id: i32, name: &str) -> bool {
     w.players[&id].advancements.is_done(a)
 }
 
+/// The criteria of all advancements with a place on the screen: the advancement, the
+/// criterion, its trigger and its conditions.
+#[cfg(test)]
+pub(super) fn displayed_criteria(
+) -> Vec<(&'static str, &'static str, &'static str, &'static Compound)> {
+    let t = tree();
+    t.list
+        .iter()
+        .filter(|a| a.display.is_some())
+        .flat_map(|a| {
+            a.criteria
+                .iter()
+                .map(|c| (&*a.id, &*c.name, &*c.trigger, &c.conditions))
+        })
+        .collect()
+}
+
+/// Whether a player has met a criterion.
+#[cfg(test)]
+pub(super) fn met(w: &World, id: i32, advancement: &str, name: &str) -> bool {
+    let a = tree().index(advancement).expect(advancement);
+    let c = &tree().list[a].criteria;
+    let c = c.iter().position(|c| c.name == name).expect(name);
+    w.players[&id].advancements.has(a, c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

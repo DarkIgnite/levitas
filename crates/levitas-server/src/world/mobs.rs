@@ -3483,6 +3483,9 @@ impl World {
         if mob.kind == MobKind::Fox {
             super::foxes::killed(self, mob);
         }
+        if mob.kind == MobKind::SulfurCube {
+            super::sulfur_cubes::killed(self, mob);
+        }
         super::piglins::killed(self, id, mob, by_player);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
@@ -3499,6 +3502,9 @@ impl World {
         if mob.is_patrol_leader && drops_loot {
             if let Some(bottle) = ItemInfo::id_of("minecraft:ominous_bottle") {
                 self.scatter_item(mob.pos, Stack::new(bottle, 1));
+            }
+            if super::equipment::wears_banner(mob) {
+                self.scatter_item(mob.pos, super::equipment::ominous_banner());
             }
         }
         let drops = self.loot.entity_drops(

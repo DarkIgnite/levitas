@@ -84,6 +84,10 @@ impl World {
         let enchants = p.inventory.slots[slot].enchants;
         let mut damage = base_damage * (0.2 + (charge * charge) as f32 * 0.8)
             + self.enchant_damage(&enchants, target) * charge as f32;
+        let smash = super::mace::smashes(p);
+        if let Some(fallen) = smash {
+            damage += super::mace::smash_bonus(fallen, &enchants);
+        }
         let charged = charge > 0.9;
         let critical = charged && p.fall_distance > 0.0 && !p.on_ground && !p.sprinting;
         if critical {
@@ -96,7 +100,10 @@ impl World {
             && p.on_ground
             && item.is_some_and(|i| i.name.ends_with("_sword"));
         let is_weapon = item.is_some_and(|i| {
-            i.name.ends_with("_sword") || i.name.ends_with("_axe") || i.name.ends_with("_trident")
+            i.name.ends_with("_sword")
+                || i.name.ends_with("_axe")
+                || i.name.ends_with("_trident")
+                || i.name == "minecraft:mace"
         });
         let yaw = f64::from(p.yaw).to_radians();
         let away = [-yaw.sin(), yaw.cos()];
@@ -109,9 +116,15 @@ impl World {
         let knockback = KNOCKBACK
             + if sprint_hit { SPRINT_KNOCKBACK } else { 0.0 }
             + 0.5 * f64::from(enchants.level_of("minecraft:knockback"));
-        if !self.hit_target(target, damage, attacker, away, knockback, false) {
+        self.smashing = smash.is_some();
+        let hit = self.hit_target(target, damage, attacker, away, knockback, false);
+        self.smashing = false;
+        if !hit {
             self.attack_sound(attacker_pos, "minecraft:entity.player.attack.nodamage");
             return;
+        }
+        if let Some(fallen) = smash {
+            self.smashed(attacker, target, pos, fallen);
         }
         self.sets_alight(target, &enchants);
         if sprint_hit {
@@ -207,6 +220,8 @@ impl World {
     ) -> bool {
         let (kind, by) = if jab {
             (Damage::Stab(attacker), "minecraft:spear")
+        } else if self.smashing {
+            (Damage::Player(attacker), "minecraft:mace_smash")
         } else {
             (Damage::Player(attacker), "minecraft:player_attack")
         };

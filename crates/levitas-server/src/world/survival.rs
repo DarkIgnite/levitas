@@ -388,7 +388,9 @@ impl World {
         );
         p.health = (p.health - amount).max(0.0);
         p.exhaustion += 0.1;
-        let dead = p.health <= 0.0;
+        let last = p.health <= 0.0;
+        let dead = last && (kind.bypasses_creative() || !self.saved_by_totem(id));
+        let p = self.players.get_mut(&id).expect("player exists");
         let health = health_packet(p);
         p.health_dirty = false;
 
@@ -466,8 +468,10 @@ impl World {
     fn thorns(&mut self, id: i32, attacker: i32) {
         // Not what flies right now, if anything does.
         let missile = self.missile.take();
+        let smashing = std::mem::take(&mut self.smashing);
         self.thorns_strike(id, attacker);
         self.missile = missile;
+        self.smashing = smashing;
     }
 
     fn thorns_strike(&mut self, id: i32, attacker: i32) {
