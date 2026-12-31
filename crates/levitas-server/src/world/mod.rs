@@ -54,6 +54,8 @@ mod devices;
 pub mod dimension;
 mod dispensing;
 mod doings;
+#[cfg(test)]
+mod doings_tests;
 mod dolphins;
 mod dragon;
 mod dragon_egg;
