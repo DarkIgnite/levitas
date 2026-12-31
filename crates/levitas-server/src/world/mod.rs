@@ -685,6 +685,8 @@ struct Player {
     saved_extra: levitas_nbt::Compound,
     /// The enchantment attributes the client was last sent (None: send them again).
     sent_attributes: Option<attributes::Modifiers>,
+    /// What `/attribute` changed.
+    attributes: command_attributes::Tuned,
     /// Tick the attack charge last started over (after an attack or switching items).
     attack_reset: u64,
     /// Hand and start tick of a bow being drawn.
@@ -816,6 +818,7 @@ impl Player {
             arrived: None,
             saved_extra: levitas_nbt::Compound::new(),
             sent_attributes: None,
+            attributes: Default::default(),
             attack_reset: 0,
             drawing: None,
             xp_level: 0,
@@ -897,6 +900,8 @@ impl Player {
             yaw.cos() * pitch.cos(),
         ];
         let reach = if self.survival() { 4.5 } else { 5.0 };
+        let id = levitas_registry::attribute::BLOCK_INTERACTION_RANGE;
+        let reach = self.attributes.apply(id, 4.5, reach);
         (eye, look, reach)
     }
 

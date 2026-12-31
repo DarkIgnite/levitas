@@ -685,7 +685,7 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
         return;
     };
     if let Some(attacker) = attacker.filter(|_| mob.kind != MobKind::ZombifiedPiglin) {
-        let range = mob.kind.follow_range();
+        let range = mob.follow_range();
         for (&other, m) in w.mobs.iter_mut() {
             if other != id
                 && m.kind == mob.kind

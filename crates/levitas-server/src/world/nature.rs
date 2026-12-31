@@ -259,6 +259,15 @@ impl World {
         } else {
             pos
         };
+        self.grow_at(base, tree)
+    }
+
+    /// Grows a tree without there being a sapling, as `/place` does.
+    pub(super) fn grow_tree_at(&mut self, pos: BlockPos, sapling: u16) -> bool {
+        tree_of(sapling).is_some_and(|tree| self.grow_at(pos, tree))
+    }
+
+    fn grow_at(&mut self, base: BlockPos, tree: Tree) -> bool {
         let rng = &mut self.rng;
         let blocks = grow(tree, base, &mut |n| rng.below(n));
         let fits = blocks.iter().all(|&(p, s)| {

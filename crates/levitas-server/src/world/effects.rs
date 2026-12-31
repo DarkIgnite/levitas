@@ -70,7 +70,10 @@ impl Player {
     /// Most health the player can have: 20, and 4 more a level of Health Boost.
     pub fn max_health(&self) -> f32 {
         let boost = self.effect_level(mob_effect::HEALTH_BOOST);
-        MAX_HEALTH + 4.0 * boost as f32
+        let own = f64::from(MAX_HEALTH);
+        let id = levitas_registry::attribute::MAX_HEALTH;
+        let value = own + 4.0 * f64::from(boost);
+        self.attributes.apply(id, own, value) as f32
     }
 
     pub fn effect_level(&self, id: i32) -> u32 {

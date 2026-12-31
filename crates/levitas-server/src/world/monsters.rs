@@ -123,7 +123,7 @@ impl World {
         if super::piglins::is_piglin(mob.kind) {
             mob.anger = mob.anger.saturating_sub(1);
         }
-        let range = mob.kind.follow_range();
+        let range = mob.follow_range();
         let head = BlockPos::new(
             mob.pos[0].floor() as i32,
             (mob.pos[1] + mob.size().1 * 0.85).floor() as i32,

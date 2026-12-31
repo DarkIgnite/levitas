@@ -44,7 +44,7 @@ pub(super) fn provoke(w: &mut World, victim: i32, foe: i32) {
 pub(super) fn held(w: &World, mob: &mut Mob) -> Option<i32> {
     let foe = mob.grudge?;
     let near = w.mobs.get(&foe).is_some_and(|f| {
-        f.alive() && horizontal_distance(f.pos, mob.pos) <= mob.kind.follow_range()
+        f.alive() && horizontal_distance(f.pos, mob.pos) <= mob.follow_range()
     });
     if near {
         mob.hunting = None;

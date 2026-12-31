@@ -289,6 +289,36 @@ impl Functions {
         self.lock().tags.contains_key(id)
     }
 
+    /// A structure template: one the world saved, or else a data pack's.
+    pub fn template(&self, id: &str) -> Option<Compound> {
+        let id = crate::snbt::full_id(id)?;
+        let (space, path) = id.split_once(':')?;
+        if [space, path].iter().any(|p| p.split('/').any(|p| p.starts_with('.'))) {
+            return None;
+        }
+        let (dir, packs) = {
+            let l = self.lock();
+            (l.dir.clone(), l.enabled())
+        };
+        let read = |bytes: Vec<u8>| Some(levitas_nbt::from_gzip(&bytes).ok()?.1);
+        for folder in ["structure", "structures"] {
+            let file = dir.join("generated").join(space).join(folder);
+            if let Ok(bytes) = std::fs::read(file.join(format!("{path}.nbt"))) {
+                return read(bytes);
+            }
+        }
+        let wanted = format!("data/{space}/structure/{path}.nbt");
+        packs.iter().rev().find_map(|name| {
+            let pack = dir.join("datapacks").join(name.trim_start_matches("file/"));
+            if pack.is_dir() {
+                return read(std::fs::read(pack.join(&wanted)).ok()?);
+            }
+            let mut found = None;
+            read_zip(&pack, &|n| n == wanted, &mut |_, bytes| found = read(bytes));
+            found
+        })
+    }
+
     /// The names of functions and their tags, or of what is scheduled.
     pub fn names(&self, all: bool) -> Vec<String> {
         let l = self.lock();

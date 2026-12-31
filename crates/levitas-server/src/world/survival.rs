@@ -446,6 +446,11 @@ impl World {
             .iter()
             .filter_map(|&slot| ItemInfo::get(p.inventory.slots[slot].item))
             .fold((0.0, 0.0), |(a, t), i| (a + i.armor, t + i.toughness));
+        let tuned = &p.attributes;
+        let (armor, toughness) = (
+            tuned.apply(levitas_registry::attribute::ARMOR, 0.0, armor.into()) as f32,
+            tuned.apply(levitas_registry::attribute::ARMOR_TOUGHNESS, 0.0, toughness.into()) as f32,
+        );
         if armor <= 0.0 {
             return amount;
         }

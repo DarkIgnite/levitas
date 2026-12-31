@@ -1155,6 +1155,8 @@ impl MobKind {
 
 pub struct Mob {
     pub kind: MobKind,
+    /// What `/attribute` changed (`command_attributes.rs`).
+    pub(super) attributes: super::command_attributes::Tuned,
     pub(super) uuid: u128,
     pub pos: [f64; 3],
     pub(super) vel: [f64; 3],
@@ -1437,13 +1439,35 @@ impl Mob {
             spear: None,
             grudge: None,
             conversion: Default::default(),
+            attributes: Default::default(),
         };
         super::equipment::give_defaults(&mut mob);
         mob
     }
 
-    /// Full health: tamed wolves have far more than wild ones.
     pub fn max_health(&self) -> f32 {
+        let own = self.natural_health();
+        let base = f64::from(own);
+        let id = levitas_registry::attribute::MAX_HEALTH;
+        self.attributes.apply(id, base, base) as f32
+    }
+
+    /// Walking speed in blocks per tick.
+    pub(super) fn speed(&self) -> f64 {
+        let own = self.kind.stats().map_or(0.0, |s| s.speed);
+        let id = levitas_registry::attribute::MOVEMENT_SPEED;
+        self.kind.speed() * self.attributes.factor(id, own)
+    }
+
+    /// How far away it notices whom it hunts.
+    pub(super) fn follow_range(&self) -> f64 {
+        let own = self.kind.follow_range();
+        let id = levitas_registry::attribute::FOLLOW_RANGE;
+        self.attributes.apply(id, own, own)
+    }
+
+    /// Full health: tamed wolves have far more than wild ones.
+    pub(super) fn natural_health(&self) -> f32 {
         if let Some(h) = &self.horse {
             h.max_health
         } else if let Some(max) = super::kin::max_health(self) {
@@ -1467,6 +1491,9 @@ impl Mob {
     /// Hitbox width and height: babies are half size, magma cubes grow with theirs.
     pub fn size(&self) -> (f64, f64) {
         let (width, height) = super::fish::size(self).unwrap_or_else(|| self.kind.size());
+        let scale = levitas_registry::attribute::SCALE;
+        let scale = self.attributes.apply(scale, 1.0, 1.0);
+        let (width, height) = (width * scale, height * scale);
         if self.kind.family() == MobKind::MagmaCube {
             let s = f64::from(self.slime_size);
             return (width * s, height * s);
@@ -1490,6 +1517,9 @@ impl Mob {
             (MobKind::MagmaCube, _) => 6.0,
             (kind, _) => kind.attack_damage() + super::equipment::attack_bonus(self),
         };
+        let own = f64::from(self.kind.attack_damage());
+        let id = levitas_registry::attribute::ATTACK_DAMAGE;
+        let base = self.attributes.apply(id, own, f64::from(base)) as f32;
         let strength = self.effect_level(levitas_registry::mob_effect::STRENGTH) as f32;
         let weakness = self.effect_level(levitas_registry::mob_effect::WEAKNESS) as f32;
         (base + 3.0 * strength - 4.0 * weakness).max(0.0)
@@ -1624,6 +1654,7 @@ impl Mob {
         for effect in &self.effects {
             packets.push(super::effects::update_packet(id, effect));
         }
+        packets.extend(self.attributes_packet(id));
         packets
     }
 
@@ -1748,6 +1779,7 @@ impl Mob {
             );
         }
         super::horses::write_nbt(self, self.kept.as_deref(), &mut nbt);
+        self.write_attributes(&mut nbt);
         super::bees::write_nbt(self, &mut nbt);
         super::critters::write_nbt(self, &mut nbt);
         super::kin::write_nbt(self, &mut nbt);
@@ -1788,6 +1820,7 @@ impl Mob {
             return None;
         };
         let mut mob = Mob::new(kind, [x, y, z], rng);
+        mob.read_attributes(nbt);
         if let Some(&[a, b, c, d]) = nbt.int_array("UUID") {
             mob.uuid = (u128::from(a as u32) << 96)
                 | (u128::from(b as u32) << 64)
@@ -2162,7 +2195,7 @@ impl World {
             ];
             mob.fly_goal = self.in_water(goal).then_some(goal);
         }
-        let speed = mob.kind.speed() * if mob.panic > 0 { 2.5 } else { 1.0 };
+        let speed = mob.speed() * if mob.panic > 0 { 2.5 } else { 1.0 };
         let goal = mob.fly_goal.unwrap_or(mob.pos);
         let d = [0, 1, 2].map(|i| goal[i] - mob.pos[i]);
         let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -2714,8 +2747,8 @@ impl World {
     fn fly_mob(&mut self, mob: &mut Mob) {
         mob.target = None;
         let (wander, mut speed) = match mob.kind {
-            MobKind::Ghast => (16.0, mob.kind.speed()),
-            _ => (6.0, mob.kind.speed()),
+            MobKind::Ghast => (16.0, mob.speed()),
+            _ => (6.0, mob.speed()),
         };
         let speed_boost = mob.effect_level(levitas_registry::mob_effect::SPEED);
         let slowness = mob.effect_level(levitas_registry::mob_effect::SLOWNESS);
@@ -2790,7 +2823,7 @@ impl World {
         if let Some((target, _)) = mob.target {
             let (dx, dz) = (target[0] - mob.pos[0], target[1] - mob.pos[2]);
             let distance = dx.hypot(dz).max(1e-6);
-            let mut speed = mob.kind.speed() * if mob.panic > 0 { 2.0 } else { 1.0 };
+            let mut speed = mob.speed() * if mob.panic > 0 { 2.0 } else { 1.0 };
             speed *= super::jockeys::speed_factor(mob)
                 * super::caravans::speed_factor(mob)
                 * super::rabbits::speed_factor(mob);
@@ -4229,7 +4262,8 @@ fn within_reach(p: &Player, mob: &Mob) -> bool {
     let height = mob.size().1;
     let centre = [mob.pos[0], mob.pos[1] + height / 2.0, mob.pos[2]];
     let d: f64 = (0..3).map(|i| (eye[i] - centre[i]).powi(2)).sum();
-    d.sqrt() <= REACH
+    let id = levitas_registry::attribute::ENTITY_INTERACTION_RANGE;
+    d.sqrt() <= p.attributes.apply(id, 3.0, REACH)
 }
 
 #[cfg(test)]

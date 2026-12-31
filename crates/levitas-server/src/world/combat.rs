@@ -78,6 +78,9 @@ impl World {
         let slot = p.hand_slot(0);
         let item = ItemInfo::get(p.inventory.slots[slot].item);
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
+        let tuned = &p.attributes;
+        let damage = tuned.apply(levitas_registry::attribute::ATTACK_DAMAGE, 1.0, damage.into()) as f32;
+        let speed = tuned.apply(levitas_registry::attribute::ATTACK_SPEED, 4.0, speed.into()) as f32;
         let cooldown = p.attack_ticks(speed);
         let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
         let base_damage = (damage + p.attack_bonus()).max(0.0);
@@ -328,5 +331,6 @@ fn within_reach(p: &Player, pos: [f64; 3], height: f64) -> bool {
     let (eye, _, _) = p.eye_ray();
     let centre = [pos[0], pos[1] + height / 2.0, pos[2]];
     let d: f64 = (0..3).map(|i| (eye[i] - centre[i]).powi(2)).sum();
-    d.sqrt() <= REACH
+    let id = levitas_registry::attribute::ENTITY_INTERACTION_RANGE;
+    d.sqrt() <= p.attributes.apply(id, 3.0, REACH)
 }

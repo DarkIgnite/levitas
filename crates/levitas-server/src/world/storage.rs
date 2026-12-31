@@ -589,6 +589,9 @@ impl Player {
             out.remove(key);
         }
         super::parrots::write_nbt(self, &mut nbt);
+        out.remove("attributes");
+        let own = super::command_attributes::base_of_player;
+        self.attributes.write(&mut nbt, own);
         for (key, tag) in nbt.iter() {
             out.insert(key, tag.clone());
         }
@@ -598,6 +601,10 @@ impl Player {
     /// Applies saved data. A player saved while dead comes back alive at spawn.
     pub(super) fn load_nbt(&mut self, nbt: &Compound) {
         self.saved_extra = nbt.clone();
+        self.attributes = super::command_attributes::Tuned::read(
+            nbt,
+            super::command_attributes::base_of_player,
+        );
         super::parrots::read_nbt(self, nbt);
         if let Some(mode) = nbt.int("playerGameType").filter(|m| (0..=3).contains(m)) {
             self.mode = mode as u8;
@@ -685,7 +692,7 @@ impl Player {
         if health <= 0.0 {
             return;
         }
-        self.health = health.min(MAX_HEALTH);
+        self.health = health.min(self.max_health().max(MAX_HEALTH));
         self.food = nbt.int("foodLevel").unwrap_or(20).clamp(0, 20) as i32;
         self.saturation = nbt.float("foodSaturationLevel").unwrap_or(5.0) as f32;
         self.exhaustion = nbt.float("foodExhaustionLevel").unwrap_or(0.0) as f32;

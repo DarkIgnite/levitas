@@ -11,12 +11,13 @@ use std::sync::OnceLock;
 use levitas_registry::{attribute, ENCHANTMENTS_JSON};
 use serde_json::Value;
 
+use super::command_attributes::base_of_player;
 use super::*;
 
 /// A modifier as the attributes packet carries it: its ID, amount and operation.
 pub(super) type Modifier = (String, f64, u8);
-/// Each attribute with the modifiers on it.
-pub(super) type Modifiers = Vec<(i32, Vec<Modifier>)>;
+/// Each attribute with its base value and the modifiers on it.
+pub(super) type Modifiers = Vec<(i32, f64, Vec<Modifier>)>;
 
 /// One `minecraft:attributes` effect of an enchantment.
 struct AttributeEffect {
@@ -105,18 +106,6 @@ fn level_value(v: &Value, level: u32) -> f64 {
     }
 }
 
-/// The value an attribute has with no modifiers, for a player.
-fn base_value(id: i32) -> f64 {
-    match id {
-        attribute::SUBMERGED_MINING_SPEED => 0.2,
-        attribute::SNEAKING_SPEED => 0.3,
-        attribute::BURNING_TIME => 1.0,
-        attribute::MAX_HEALTH => 20.0,
-        attribute::ATTACK_SPEED => 4.0,
-        _ => 0.0,
-    }
-}
-
 /// Whether an enchantment slot group (`mainhand`, `armor`, `any`, ...) covers `slot`.
 fn covers(group: &str, slot: &str) -> bool {
     group == slot
@@ -125,10 +114,10 @@ fn covers(group: &str, slot: &str) -> bool {
         || (group == "hand" && matches!(slot, "mainhand" | "offhand"))
 }
 
-/// The modifiers a player's equipment puts on each attribute enchantments touch, as
-/// `(attribute, [(modifier id, amount, operation)])`, every such attribute listed (so a
-/// removed enchantment clears its modifier).
-fn modifiers(p: &Player) -> Modifiers {
+/// The modifiers a player's equipment puts on each attribute enchantments touch, every
+/// such attribute listed (so a removed enchantment clears its modifier), and what
+/// `/attribute` changed.
+pub(super) fn modifiers(p: &Player) -> Modifiers {
     let equipment = [
         ("mainhand", p.inventory.held(p.held)),
         ("offhand", p.inventory.slots[OFFHAND]),
@@ -139,8 +128,8 @@ fn modifiers(p: &Player) -> Modifiers {
     ];
     let mut out: Modifiers = Vec::new();
     for e in effects() {
-        if !out.iter().any(|(a, _)| *a == e.attribute) {
-            out.push((e.attribute, Vec::new()));
+        if !out.iter().any(|(a, ..)| *a == e.attribute) {
+            out.push((e.attribute, base_of_player(e.attribute), Vec::new()));
         }
         for (slot, stack) in equipment {
             if stack.is_empty() || !e.slots.iter().any(|g| covers(g, slot)) {
@@ -157,9 +146,9 @@ fn modifiers(p: &Player) -> Modifiers {
             let amount = level_value(&e.amount, level);
             let list = &mut out
                 .iter_mut()
-                .find(|(a, _)| *a == e.attribute)
+                .find(|(a, ..)| *a == e.attribute)
                 .expect("listed")
-                .1;
+                .2;
             // Vanilla names each modifier after the enchantment and its slot.
             list.push((format!("{}/{slot}", e.id), amount, e.operation));
         }
@@ -174,11 +163,54 @@ fn modifiers(p: &Player) -> Modifiers {
             0,
         ));
     }
-    out.push((attribute::MAX_HEALTH, health));
-    out.push((attribute::ATTACK_SPEED, attack_speed(p)));
     let (armor, toughness) = armor(p);
-    out.push((attribute::ARMOR, armor));
-    out.push((attribute::ARMOR_TOUGHNESS, toughness));
+    for (id, list) in [
+        (attribute::MAX_HEALTH, health),
+        (attribute::ATTACK_SPEED, attack_speed(p)),
+        (attribute::ARMOR, armor),
+        (attribute::ARMOR_TOUGHNESS, toughness),
+    ] {
+        out.push((id, base_of_player(id), list));
+    }
+    let tuned = &p.attributes;
+    // One that was changed is told of from then on, so that it can go back.
+    let before = p.sent_attributes.iter().flatten().map(|(a, ..)| *a);
+    for id in tuned.touched().chain(before) {
+        if out.iter().any(|(a, ..)| *a == id) {
+            continue;
+        }
+        let own = match id {
+            attribute::MOVEMENT_SPEED => movement_speed(p),
+            _ => Vec::new(),
+        };
+        out.push((id, base_of_player(id), own));
+    }
+    if !tuned.is_empty() {
+        for (id, base, list) in &mut out {
+            *base = tuned.base.get(id).copied().unwrap_or(*base);
+            list.extend(tuned.added.get(id).into_iter().flatten().cloned());
+        }
+    }
+    out
+}
+
+/// What sprinting and effects do to walking: the client knows them by itself until it is
+/// told of the attribute.
+fn movement_speed(p: &Player) -> Vec<Modifier> {
+    use levitas_registry::mob_effect::{SLOWNESS, SPEED};
+    let mut out = Vec::new();
+    if p.sprinting {
+        out.push(("minecraft:sprinting".to_owned(), 0.3, 2));
+    }
+    for (name, effect, each) in [
+        ("minecraft:effect.speed", SPEED, 0.2),
+        ("minecraft:effect.slowness", SLOWNESS, -0.15),
+    ] {
+        let level = p.effect_level(effect);
+        if level > 0 {
+            out.push((name.to_owned(), each * f64::from(level), 2));
+        }
+    }
     out
 }
 
@@ -190,7 +222,7 @@ fn attack_speed(p: &Player) -> Vec<Modifier> {
     let held = p.inventory.held(p.held);
     let item = ItemInfo::get(held.item).filter(|_| !held.is_empty());
     let own = item.map_or(0.0, |i| {
-        f64::from(i.attack_speed) - base_value(attribute::ATTACK_SPEED)
+        f64::from(i.attack_speed) - base_of_player(attribute::ATTACK_SPEED)
     });
     if own != 0.0 {
         out.push(("minecraft:base_attack_speed".to_owned(), own, 0));
@@ -231,14 +263,14 @@ fn armor(p: &Player) -> (Vec<Modifier>, Vec<Modifier>) {
     out
 }
 
-fn attributes_packet(id: i32, attrs: &[(i32, Vec<Modifier>)]) -> Writer {
+pub(super) fn attributes_packet(id: i32, attrs: &Modifiers) -> Writer {
     let mut packet = Writer::packet(clientbound::UPDATE_ATTRIBUTES)
         .varint(id)
         .varint(attrs.len() as i32);
-    for (attribute, mods) in attrs {
+    for (attribute, base, mods) in attrs {
         packet = packet
             .varint(*attribute)
-            .f64(base_value(*attribute))
+            .f64(*base)
             .varint(mods.len() as i32);
         for (name, amount, operation) in mods {
             packet = packet.string(name).f64(*amount).u8(*operation);
@@ -303,7 +335,7 @@ mod tests {
         p.inventory.slots[slot] = tool;
         p.inventory.slots[5] = hat;
         let mods = modifiers(&p);
-        let of = |a: i32| &mods.iter().find(|(x, _)| *x == a).unwrap().1;
+        let of = |a: i32| &mods.iter().find(|(x, ..)| *x == a).unwrap().2;
         // Efficiency III: 3 squared plus 1.
         assert_eq!(of(attribute::MINING_EFFICIENCY)[0].1, 10.0);
         // Aqua affinity multiplies the total by 1 + 4: 0.2 becomes 1.

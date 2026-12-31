@@ -515,7 +515,7 @@ impl World {
         }
 
         let (frozen, alerter) = self.creaking_watchers(mob);
-        let range = mob.kind.follow_range();
+        let range = mob.follow_range();
         if !c.active {
             if let Some(pid) = alerter {
                 c.active = true;
@@ -586,7 +586,7 @@ impl World {
     /// Whether a player who minds creakings watches this one (and does not wear a
     /// carved pumpkin), and the nearest player within 12 blocks who sees it at all.
     fn creaking_watchers(&self, mob: &Mob) -> (bool, Option<i32>) {
-        let range = mob.kind.follow_range();
+        let range = mob.follow_range();
         let pumpkin = ItemInfo::id_of("minecraft:carved_pumpkin");
         let mut frozen = false;
         let mut alerter: Option<(i32, f64)> = None;

@@ -655,7 +655,7 @@ impl World {
     /// foe's body is and whether the breeze sees it.
     fn breeze_foe(&mut self, mob: &Mob, b: &mut Breeze, eye: [f64; 3]) -> Option<([f64; 3], bool)> {
         if let Some(foe) = b.foe {
-            let forget = mob.kind.follow_range().max(RANGE);
+            let forget = mob.follow_range().max(RANGE);
             if let Some(body) = self
                 .breeze_foe_body(foe)
                 .filter(|&body| distance(body, mob.pos) <= forget)

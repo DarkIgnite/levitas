@@ -401,6 +401,16 @@ pub(super) fn attack_bonus(mob: &Mob) -> f32 {
 
 /// The mob's armour points and toughness: its natural armour and what it wears.
 pub(super) fn armor(mob: &Mob) -> (f32, f32) {
+    use levitas_registry::attribute::{ARMOR, ARMOR_TOUGHNESS};
+    let (armor, toughness) = natural_armor(mob);
+    let own = mob.kind.stats().map_or(0.0, |s| f64::from(s.armor));
+    (
+        mob.attributes.apply(ARMOR, own, armor.into()) as f32,
+        mob.attributes.apply(ARMOR_TOUGHNESS, 0.0, toughness.into()) as f32,
+    )
+}
+
+fn natural_armor(mob: &Mob) -> (f32, f32) {
     let natural = if mob.kind == MobKind::MagmaCube {
         // Three points a size, as its page has it: 3, 6 and 12 (slimes have none).
         3.0 * f32::from(mob.slime_size)
