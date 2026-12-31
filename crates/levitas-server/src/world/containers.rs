@@ -92,7 +92,12 @@ pub struct Furnace {
     cook: i32,
     cook_total: i32,
     viewers: HashSet<i32>,
-    /// Experience earned by what was cooked, waiting for a player to take the result.
+    /// What was cooked, by recipe and how often, since a player took the result: that is
+    /// when they learn the recipes and get the experience.
+    pub used: Vec<(u16, i32)>,
+    /// Recipes used that there are none of any more, kept as saved.
+    used_unknown: Vec<(String, i32)>,
+    /// Experience saved by Levitas before it kept the recipes.
     pub experience: f32,
 }
 
@@ -181,9 +186,18 @@ impl BlockEntity {
             nbt.insert("lit_total_time", short(f.burn_total));
             nbt.insert("cooking_time_spent", short(f.cook));
             if f.experience > 0.0 {
-                // Vanilla keeps the recipes used instead; Levitas keeps the sum.
                 nbt.insert("levitas:experience", f.experience);
             }
+            let mut used = Compound::new();
+            for (recipe, times) in &f.used {
+                if let Some(name) = super::recipe_book::name_of(*recipe) {
+                    used.insert(name, *times);
+                }
+            }
+            for (name, times) in &f.used_unknown {
+                used.insert(name.clone(), *times);
+            }
+            nbt.insert("RecipesUsed", used);
             nbt.insert("cooking_total_time", short(f.cook_total));
         }
         if let BlockEntity::Campfire(c) = self {
@@ -342,6 +356,17 @@ impl BlockEntity {
             f.cook = int("cooking_time_spent", "CookTime");
             f.experience = nbt.float("levitas:experience").unwrap_or(0.0).max(0.0) as f32;
             f.cook_total = int("cooking_total_time", "CookTimeTotal");
+            for (name, times) in nbt
+                .compound("RecipesUsed")
+                .into_iter()
+                .flat_map(|c| c.iter())
+            {
+                let times = times.as_f64().unwrap_or(0.0) as i32;
+                match super::recipe_book::id_of(name) {
+                    Some(recipe) => f.used.push((recipe, times)),
+                    None => f.used_unknown.push((name.to_owned(), times)),
+                }
+            }
         }
         if let BlockEntity::Campfire(c) = &mut entity {
             c.read_nbt(nbt);
@@ -1002,6 +1027,7 @@ impl World {
             | View::Brewing(..) => {
                 // Taking a furnace's result pays out the experience its cooking earned.
                 let mut earned = 0.0;
+                let mut used = Vec::new();
                 if let View::Furnace(pos, _) = view {
                     if let Some(BlockEntity::Furnace(f)) = self.block_entities.get_mut(&pos) {
                         let taken = f.items[FURNACE_OUTPUT].count > slots[FURNACE_OUTPUT].count
@@ -1009,19 +1035,17 @@ impl World {
                                 && slots[FURNACE_OUTPUT].is_empty());
                         if taken {
                             earned = std::mem::take(&mut f.experience);
+                            used = std::mem::take(&mut f.used);
+                            f.used_unknown.clear();
                         }
                     }
                 }
-                if earned > 0.0 {
-                    let whole = earned.floor();
-                    let mut xp = whole as i32;
-                    if self.rng.f64() < f64::from(earned - whole) {
-                        xp += 1;
-                    }
-                    if let Some(at) = self.players.get(&id).map(|p| p.pos) {
-                        self.spawn_xp(at, xp);
-                    }
+                let xp = self.cooking_xp(earned, &used);
+                if let Some(at) = self.players.get(&id).map(|p| p.pos).filter(|_| xp > 0) {
+                    self.spawn_xp(at, xp);
                 }
+                let used: Vec<u16> = used.iter().map(|&(recipe, _)| recipe).collect();
+                self.learn(id, &used);
                 for (part, first) in view.parts() {
                     if let Some(entity) = self.block_entities.get_mut(&part) {
                         let items = entity.items_mut();
@@ -1586,6 +1610,12 @@ impl World {
         for &stack in entity.items() {
             self.drop_at_block(pos, stack);
         }
+        if let BlockEntity::Furnace(f) = &entity {
+            let xp = self.cooking_xp(f.experience, &f.used);
+            if xp > 0 {
+                self.spawn_xp([pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5), xp);
+            }
+        }
         // Only now: a chest among the contents must not take this one's name.
         self.broken = kept;
     }
@@ -1604,6 +1634,23 @@ impl World {
             .chain(self.movers_shown((cx, cz)))
             .chain(self.portals_shown((cx, cz)))
             .collect()
+    }
+
+    /// The experience for cooking: `earned` and that of the recipes used, each with its
+    /// last part of a point as a chance.
+    pub(super) fn cooking_xp(&mut self, earned: f32, used: &[(u16, i32)]) -> i32 {
+        let of = |&(recipe, times): &(u16, i32)| {
+            super::recipe_book::experience(recipe) * times.max(0) as f32
+        };
+        let mut xp = 0;
+        for points in used.iter().map(of).chain([earned]) {
+            let whole = points.floor();
+            xp += whole as i32;
+            if points > whole && self.rng.f64() < f64::from(points - whole) {
+                xp += 1;
+            }
+        }
+        xp
     }
 
     pub(super) fn tick_furnaces(&mut self) {
@@ -1671,7 +1718,10 @@ impl World {
                         } else {
                             out.count += r.result.count;
                         }
-                        f.experience += r.experience;
+                        match f.used.iter_mut().find(|(id, _)| *id == r.id) {
+                            Some((_, times)) => *times = times.saturating_add(1),
+                            None => f.used.push((r.id, 1)),
+                        }
                         changed.extend([FURNACE_INPUT, FURNACE_OUTPUT]);
                     }
                 }
@@ -1780,6 +1830,8 @@ mod tests {
         let mut furnace = Furnace::default();
         furnace.items[FURNACE_OUTPUT] = Stack::new(ingot, 3);
         furnace.experience = 2.1;
+        let recipe = "minecraft:iron_ingot_from_smelting_raw_iron";
+        furnace.used = vec![(super::super::recipe_book::id_of(recipe).unwrap(), 3)];
         w.block_entities
             .insert(pos, BlockEntity::Furnace(Box::new(furnace)));
         let view = View::Furnace(pos, Cooker::Furnace);
@@ -1791,5 +1843,7 @@ mod tests {
             panic!("no furnace");
         };
         assert_eq!(f.experience, 0.0);
+        assert!(f.used.is_empty());
+        assert!(w.players[&1].recipe_book.knows(recipe), "cooked, so known");
     }
 }

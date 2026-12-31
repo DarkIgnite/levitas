@@ -58,6 +58,8 @@ struct Entry {
     rest: Vec<u8>,
     /// Whether learning it shows a toast.
     notify: bool,
+    /// What cooking by it earns.
+    experience: f32,
     /// How it is laid out: whether in a shape of this width, and what goes in each cell.
     shaped: bool,
     width: usize,
@@ -106,6 +108,17 @@ fn book() -> &'static Book {
 pub fn id_of(name: &str) -> Option<u16> {
     let full = full_id(name);
     book().by_name.get(&full).copied()
+}
+
+/// The name of a recipe by its ID.
+pub fn name_of(id: u16) -> Option<&'static str> {
+    book().names.get(usize::from(id)).map(String::as_str)
+}
+
+/// The experience cooking by a recipe earns each time.
+pub fn experience(id: u16) -> f32 {
+    let entry = book().entries.get(usize::from(id)).and_then(Option::as_ref);
+    entry.map_or(0.0, |e| e.experience)
 }
 
 /// Every recipe name the book can hold.
@@ -316,6 +329,7 @@ fn entry(r: &Value, group: Option<usize>) -> Option<Entry> {
         display: display.into_bytes(),
         rest: rest.into_bytes(),
         notify: r["show_notification"].as_bool().unwrap_or(true),
+        experience: r["experience"].as_f64().unwrap_or(0.0) as f32,
         shaped: width > 0,
         width: width.max(1),
         cells: cells
@@ -794,5 +808,227 @@ impl World {
         self.unlock_recipes(id, names.iter().map(String::as_str));
         self.stat(id, levitas_registry::stat_type::USED, stack.item, 1);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::doings_tests::{hold, stack, world_with_player};
+    use super::*;
+    use levitas_protocol::Reader;
+
+    const PICKAXE: &str = "minecraft:wooden_pickaxe";
+    const CHEST: &str = "minecraft:chest";
+
+    /// The packets of this ID sent since the last call.
+    fn sent(frames: &mut mpsc::Receiver<Frame>, packet: i32) -> Vec<Vec<u8>> {
+        let mut found = Vec::new();
+        while let Ok(frame) = frames.try_recv() {
+            let body: &[u8] = &frame;
+            let mut r = Reader::new(body);
+            r.varint().unwrap();
+            if r.varint().unwrap() == packet {
+                let mut rest = Vec::new();
+                while let Ok(b) = r.u8() {
+                    rest.push(b);
+                }
+                found.push(rest);
+            }
+        }
+        found
+    }
+
+    fn put(w: &mut World, id: i32, slot: usize, name: &str, count: i32) {
+        let p = w.players.get_mut(&id).unwrap();
+        p.inventory.slots[slot] = stack(name).with_count(count);
+    }
+
+    fn slots(w: &World, id: i32) -> &[Stack] {
+        &w.players[&id].inventory.slots
+    }
+
+    #[test]
+    fn finding_an_ingredient_unlocks_recipes_with_a_toast() {
+        let (mut w, id, mut frames) = world_with_player();
+        w.advance(id, crate::world::advancements::Trigger::InventoryChanged);
+        sent(&mut frames, 0);
+        put(&mut w, id, 9, "minecraft:oak_planks", 1);
+        w.advance(id, crate::world::advancements::Trigger::InventoryChanged);
+        assert!(w.players[&id].recipe_book.knows("minecraft:oak_slab"));
+        assert!(!w.players[&id].recipe_book.knows("minecraft:furnace"));
+        let added = sent(&mut frames, clientbound::RECIPE_BOOK_ADD);
+        assert!(!added.is_empty());
+        assert_eq!(added[0].last(), Some(&0), "added to those known");
+        // Known once is known: not sent again.
+        put(&mut w, id, 10, "minecraft:oak_planks", 1);
+        w.advance(id, crate::world::advancements::Trigger::InventoryChanged);
+        assert!(sent(&mut frames, clientbound::RECIPE_BOOK_ADD).is_empty());
+    }
+
+    #[test]
+    fn every_recipe_the_book_holds_is_written_whole() {
+        // Read back field by field as the protocol page lays them out.
+        fn display(r: &mut Reader<'_>) {
+            let kind = r.varint().unwrap();
+            match kind {
+                k if k == slot_display::EMPTY || k == slot_display::ANY_FUEL => {}
+                k if k == slot_display::ITEM => {
+                    r.varint().unwrap();
+                }
+                k if k == slot_display::TAG => {
+                    r.string(256).unwrap();
+                }
+                k if k == slot_display::WITH_REMAINDER || k == slot_display::DYED => {
+                    display(r);
+                    display(r);
+                }
+                k if k == slot_display::COMPOSITE => {
+                    for _ in 0..r.varint().unwrap() {
+                        display(r);
+                    }
+                }
+                k if k == slot_display::ITEM_STACK => {
+                    r.varint().unwrap();
+                    r.varint().unwrap();
+                    let (added, removed) = (r.varint().unwrap(), r.varint().unwrap());
+                    if added > 0 {
+                        // Components have layouts of their own: the rest is not read.
+                        panic!("components");
+                    }
+                    for _ in 0..removed {
+                        r.varint().unwrap();
+                    }
+                }
+                other => panic!("slot display {other}"),
+            }
+        }
+        let mut read = 0;
+        for (name, e) in book().names.iter().zip(&book().entries) {
+            let Some(e) = e else { continue };
+            let whole = std::panic::catch_unwind(|| {
+                let mut r = Reader::new(&e.display);
+                match r.varint().unwrap() {
+                    DISPLAY_SHAPELESS => {
+                        for _ in 0..r.varint().unwrap() {
+                            display(&mut r);
+                        }
+                        display(&mut r);
+                        display(&mut r);
+                    }
+                    DISPLAY_SHAPED => {
+                        let (across, down) = (r.varint().unwrap(), r.varint().unwrap());
+                        let n = r.varint().unwrap();
+                        assert_eq!(n, across * down);
+                        for _ in 0..n + 2 {
+                            display(&mut r);
+                        }
+                    }
+                    DISPLAY_FURNACE => {
+                        for _ in 0..4 {
+                            display(&mut r);
+                        }
+                        assert!(r.varint().unwrap() > 0);
+                        r.f32().unwrap();
+                    }
+                    DISPLAY_STONECUTTER => (0..3).for_each(|_| display(&mut r)),
+                    DISPLAY_SMITHING => (0..5).for_each(|_| display(&mut r)),
+                    other => panic!("display {other}"),
+                }
+                assert!(r.u8().is_err(), "nothing left over");
+            });
+            match whole {
+                Ok(()) => read += 1,
+                // Only results with components of their own cannot be read here.
+                Err(e) => {
+                    let why = e.downcast_ref::<&str>().copied();
+                    assert_eq!(why, Some("components"), "{name}");
+                }
+            }
+        }
+        assert!(read > 1300, "{read}");
+    }
+
+    #[test]
+    fn a_recipe_is_laid_out_once_and_as_often_as_there_is() {
+        let (mut w, id, mut frames) = world_with_player();
+        put(&mut w, id, 9, "minecraft:oak_planks", 20);
+        put(&mut w, id, 10, "minecraft:birch_planks", 13);
+        let chest = i32::from(id_of(CHEST).unwrap());
+        // Not known: nothing moves.
+        w.place_recipe(id, 0, chest, false);
+        assert_eq!(slots(&w, id)[9].count, 20);
+        w.unlock_recipes(id, [CHEST, "minecraft:crafting_table"].into_iter());
+        // A chest does not fit the inventory's grid, a table does.
+        w.place_recipe(id, 0, chest, false);
+        assert_eq!(slots(&w, id)[9].count, 20);
+        let table = i32::from(id_of("minecraft:crafting_table").unwrap());
+        w.place_recipe(id, 0, table, false);
+        assert!(slots(&w, id)[0].is_named("minecraft:crafting_table"));
+        assert!((1..5).all(|s| slots(&w, id)[s].count == 1));
+        w.place_recipe(id, 0, table, false);
+        assert!((1..5).all(|s| slots(&w, id)[s].count == 2), "one more");
+        w.place_recipe(id, 0, table, true);
+        let total: i32 = slots(&w, id)[1..46].iter().map(|s| s.count).sum();
+        assert_eq!(total, 33, "none lost or made");
+        assert!(slots(&w, id)[1].count >= 6);
+        // Without planks the client shows a ghost instead.
+        for s in 1..46 {
+            w.players.get_mut(&id).unwrap().inventory.slots[s] = Stack::EMPTY;
+        }
+        sent(&mut frames, 0);
+        w.place_recipe(id, 0, table, false);
+        let ghosts = sent(&mut frames, clientbound::PLACE_GHOST_RECIPE);
+        assert_eq!(ghosts.len(), 1);
+        assert_eq!(ghosts[0][0], 0, "the window");
+        assert_eq!(ghosts[0][1], DISPLAY_SHAPED as u8);
+    }
+
+    #[test]
+    fn only_known_recipes_are_crafted_when_crafting_is_limited() {
+        let (mut w, id, _frames) = world_with_player();
+        let recipe = w.recipes.find(&[stack("minecraft:oak_log")], 1).unwrap().1;
+        assert!(!w.players[&id].recipe_book.allows(recipe));
+        w.learn(id, &[recipe]);
+        assert!(w.players[&id].recipe_book.allows(recipe));
+        let grid = [stack("minecraft:birch_log")];
+        let book = &w.players[&id].recipe_book;
+        assert!(click::crafted(&w.recipes, &grid, 1, Some(book)).is_empty());
+        assert!(!click::crafted(&w.recipes, &grid, 1, None).is_empty());
+    }
+
+    #[test]
+    fn the_book_is_saved_as_vanilla_saves_it() {
+        let (mut w, id, _frames) = world_with_player();
+        w.unlock_recipes(id, [PICKAXE, CHEST].into_iter());
+        w.recipe_seen(id, i32::from(id_of(CHEST).unwrap()));
+        w.recipe_book_settings(id, 2, true, true);
+        w.recipe_book_settings(id, 9, true, true); // there is no such book
+        let p = w.players.get_mut(&id).unwrap();
+        p.recipe_book.kept.push(Tag::String("pack:odd".to_owned()));
+        let nbt = p.recipe_book.to_nbt();
+        let fresh = nbt.list("toBeDisplayed").unwrap();
+        assert_eq!(fresh, [Tag::String(PICKAXE.to_owned())]);
+        assert_eq!(nbt.int("isBlastingFurnaceGuiOpen"), Some(1));
+        assert_eq!(nbt.int("isGuiOpen"), Some(0));
+        assert_eq!(nbt.list("recipes").unwrap().len(), 3);
+        assert_eq!(RecipeBook::from_nbt(&nbt).to_nbt(), nbt);
+    }
+
+    #[test]
+    fn a_knowledge_book_teaches_and_is_used_up() {
+        let (mut w, id, mut frames) = world_with_player();
+        let recipes = vec![Tag::String(PICKAXE.to_owned())];
+        let book = stack("minecraft:knowledge_book")
+            .with_component("minecraft:recipes", Some(Tag::List(recipes)));
+        let slot = hold(&mut w, id, book);
+        w.use_item(id, 0, 1);
+        assert!(w.players[&id].recipe_book.knows(PICKAXE));
+        assert!(slots(&w, id)[slot].is_empty());
+        sent(&mut frames, 0);
+        assert_eq!(w.forget_recipes(id, [PICKAXE].into_iter()), 1);
+        let gone = sent(&mut frames, clientbound::RECIPE_BOOK_REMOVE);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0][0], 1, "one of them");
+        assert!(!w.players[&id].recipe_book.knows(PICKAXE));
     }
 }

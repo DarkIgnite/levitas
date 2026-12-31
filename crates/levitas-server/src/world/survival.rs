@@ -934,6 +934,7 @@ impl World {
             || self.throw_eye(id, hand)
             || self.use_spyglass(id, hand)
             || self.open_empty_map(id, hand)
+            || self.use_knowledge_book(id, hand)
         {
             return;
         }

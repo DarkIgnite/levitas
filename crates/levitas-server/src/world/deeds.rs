@@ -300,6 +300,8 @@ impl World {
         for made in crafted {
             self.stat(id, stat_type::CRAFTED, made.result.item, made.result.count);
             if let Some(recipe) = made.recipe {
+                // What a player makes they know from then on.
+                self.learn(id, &[recipe]);
                 let name = self.recipes.name(recipe).to_owned();
                 self.recipe_made(id, name, made.ingredients);
             }
