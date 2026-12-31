@@ -711,14 +711,7 @@ impl Stack {
                 .and_then(|c| c.get("minecraft:custom_name"))
                 .map(crate::names::plain_text)
                 .and_then(|n| crate::names::intern(&n)),
-            potion: components
-                .and_then(|c| c.get("minecraft:potion_contents"))
-                .and_then(|p| match p {
-                    // A potion name alone is the short form.
-                    Tag::String(name) => crate::potions::id(&full_id(name)),
-                    Tag::Compound(c) => crate::potions::id(&full_id(c.str("potion")?)),
-                    _ => None,
-                }),
+            potion: components.and_then(potion_of),
             trim: components
                 .and_then(|c| c.compound("minecraft:trim"))
                 .and_then(|t| Trim::named(t.str("material")?, t.str("pattern")?)),
@@ -774,12 +767,18 @@ impl Stack {
             charged: components
                 .and_then(|c| c.list("minecraft:charged_projectiles"))
                 .and_then(|l| {
-                    let first = Stack::from_nbt(l.first()?.as_compound()?);
-                    (!first.is_empty()).then_some(Charged {
-                        item: first.item,
+                    // Only what `Charged` keeps is read: a projectile may be loaded with
+                    // projectiles of its own, and so on.
+                    let first = l.first()?.as_compound()?;
+                    let own = first.compound("components");
+                    let item = crate::components::entry_id("minecraft:item", first.str("id")?)?;
+                    (item != 0 && first.int("count").unwrap_or(1) > 0).then_some(Charged {
+                        item,
                         count: l.len().min(3) as u8,
-                        potion: first.potion,
-                        firework: first.firework,
+                        potion: own.and_then(potion_of),
+                        firework: own
+                            .and_then(|c| c.compound("minecraft:fireworks"))
+                            .and_then(crate::fireworks::rocket_from),
                     })
                 }),
             ominous: components
@@ -792,6 +791,16 @@ impl Stack {
         };
         stack.extra = components.and_then(|c| crate::item_extras::beyond(c, &stack));
         stack
+    }
+}
+
+/// The potion named in a stack's components.
+fn potion_of(components: &Compound) -> Option<u8> {
+    match components.get("minecraft:potion_contents")? {
+        // A potion name alone is the short form.
+        Tag::String(name) => crate::potions::id(&full_id(name)),
+        Tag::Compound(c) => crate::potions::id(&full_id(c.str("potion")?)),
+        _ => None,
     }
 }
 

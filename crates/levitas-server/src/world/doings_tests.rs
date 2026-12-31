@@ -81,9 +81,10 @@ fn a_totem_saves_from_death_but_not_from_the_void() {
 
 #[test]
 fn a_mace_smashes_after_a_fall_and_forgives_it() {
-    let (mut w, id, _frames) = world_with_player();
+    let (mut w, id, mut frames) = world_with_player();
     hold(&mut w, id, stack("minecraft:mace"));
-    let golem = Mob::new(MobKind::IronGolem, [4.5, -60.0, 6.0], &mut w.rng);
+    let mut golem = Mob::new(MobKind::IronGolem, [4.5, -60.0, 6.0], &mut w.rng);
+    golem.on_ground = true;
     let health = golem.health;
     let target = next_entity_id();
     w.mobs.insert(target, golem);
@@ -103,12 +104,17 @@ fn a_mace_smashes_after_a_fall_and_forgives_it() {
     assert_eq!(w.players[&id].fall_distance, 0.0);
     assert!(w.mobs[&pig].vel[1] > 0.0, "thrown back");
     assert_eq!(w.players[&id].inventory.held(0).damage, 1);
+    let dust = 2013i32.to_be_bytes();
+    let told = std::iter::from_fn(|| frames.try_recv().ok())
+        .any(|frame| frame.windows(4).any(|part| part == dust));
+    assert!(told, "dust is raised");
 }
 
 #[test]
 fn a_vault_opens_once_for_each_player_and_gives_its_loot() {
     let (mut w, id, _frames) = world_with_player();
     let pos = BlockPos::new(4, -60, 6);
+    w.tick += 1_000_000;
     w.set_block(pos, state("minecraft:vault"));
     let shown = |w: &mut World| {
         crate::blocks::prop(w.block(pos), "vault_state")
@@ -129,6 +135,8 @@ fn a_vault_opens_once_for_each_player_and_gives_its_loot() {
     assert!(w.players[&id].inventory.slots[slot].is_empty());
     assert_eq!(shown(&mut w), "unlocking");
     assert!(done(&w, id, "minecraft:adventure/under_lock_and_key"));
+    // As if its chunk were now in a world whose clock is far behind.
+    w.tick -= 900_000;
     for _ in 0..600 {
         w.tick += 1;
         w.tick_vaults();
@@ -249,6 +257,33 @@ fn a_cake_is_eaten_slice_by_slice_and_notes_and_talks_count() {
     hold(&mut w, id, stack("minecraft:beef"));
     w.use_item_on(id, 0, pos, 1, [0.5; 3], 10);
     assert_eq!(custom(&w, id, stat::INTERACT_WITH_CAMPFIRE), 1);
+}
+
+#[test]
+fn a_candle_goes_on_a_cake_is_lit_and_falls_off() {
+    let (mut w, id, _frames) = world_with_player();
+    let pos = BlockPos::new(4, -60, 6);
+    w.set_block(pos, state("minecraft:cake"));
+    w.players.get_mut(&id).unwrap().food = 4;
+    hold(&mut w, id, stack("minecraft:red_candle").with_count(2));
+    w.use_item_on(id, 0, pos, 1, [0.5; 3], 1);
+    assert_eq!(
+        crate::blocks::name(w.block(pos)),
+        "minecraft:red_candle_cake"
+    );
+    let p = &w.players[&id];
+    assert_eq!((p.inventory.held(p.held).count, p.food), (1, 4));
+    // Hungry or not, a flint and steel lights it.
+    hold(&mut w, id, stack("minecraft:flint_and_steel"));
+    w.use_item_on(id, 0, pos, 1, [0.5; 3], 2);
+    assert_eq!(crate::blocks::prop(w.block(pos), "lit"), Some("true"));
+    assert_eq!(w.players[&id].food, 4);
+    // Any other hand eats, and the candle falls off.
+    hold(&mut w, id, Stack::EMPTY);
+    let before = w.items.len();
+    w.use_item_on(id, 0, pos, 1, [0.5; 3], 3);
+    assert_eq!(crate::blocks::prop(w.block(pos), "bites"), Some("1"));
+    assert_eq!((w.items.len(), w.players[&id].food), (before + 1, 6));
 }
 
 #[test]

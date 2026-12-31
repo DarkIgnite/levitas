@@ -469,3 +469,25 @@ fn bundles_take_items_and_give_them_back() {
     assert_eq!(t.carried, stack("dirt", 40));
     assert_eq!(inside(&t.slots[6]), [24]);
 }
+
+#[test]
+fn a_bundle_keeps_what_a_slot_does_not_take() {
+    // Dirt is no payment for a beacon: nothing leaves the bundle.
+    let mut t = Test::new(Layout::Beacon);
+    let mut bundle = stack("bundle", 1);
+    crate::bundles::insert(&mut bundle, &stack("dirt", 40));
+    t.carried = bundle;
+    t.click(0, 1, PICKUP);
+    assert_eq!((t.slots[0], t.carried), (Stack::EMPTY, bundle));
+    // Of ingots it takes one; an over-full bundle keeps the others all the same.
+    let text = "bundle[bundle_contents=[{id:gold_ingot,count:64},{id:stone,count:64}]]";
+    let (item, _) = crate::item_syntax::item_stack(text).unwrap();
+    t.carried = item.stack(1);
+    t.click(0, 1, PICKUP);
+    assert_eq!(t.slots[0], stack("gold_ingot", 1));
+    let left: Vec<i32> = crate::bundles::contents(&t.carried)
+        .iter()
+        .map(|s| s.count)
+        .collect();
+    assert_eq!(left, [63, 64]);
+}

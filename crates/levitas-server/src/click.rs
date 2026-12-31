@@ -719,16 +719,17 @@ fn use_bundle(w: &mut Window, s: usize, left: bool) -> bool {
             return true;
         }
         if !left && slot.is_empty() {
-            let Some(out) = crate::bundles::take(w.carried, None) else {
+            let mut bundle = carried;
+            let Some(out) = crate::bundles::take(&mut bundle, None) else {
                 return false;
             };
-            let put = match w.layout.may_place(s, &out) {
-                true => out.count.min(w.layout.limit(s, &out)),
-                false => 0,
-            };
-            w.slots[s] = out.with_count(put);
-            // What does not go there goes back in, first again.
-            crate::bundles::insert(w.carried, &out.with_count(out.count - put));
+            if w.layout.may_place(s, &out) {
+                let put = out.count.min(w.layout.limit(s, &out));
+                w.slots[s] = out.with_count(put);
+                // What does not go there goes back in, first again.
+                crate::bundles::put_back(&mut bundle, out.with_count(out.count - put));
+                *w.carried = bundle;
+            }
             return true;
         }
     }

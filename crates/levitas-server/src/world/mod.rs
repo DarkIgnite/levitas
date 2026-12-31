@@ -258,11 +258,13 @@ const RELEASE_USE_ITEM: i32 = 5;
 const SWAP_HANDS: i32 = 6;
 const STAB: i32 = 7;
 const SPECTATOR: u8 = 3;
-/// Creative clients set this slot to drop an item from the inventory screen.
 /// How many items a player may throw from the creative inventory in this many ticks. The
 /// wiki has no number: more than anyone clicks.
 const CREATIVE_DROPS: u32 = 100;
 const CREATIVE_DROPS_TICKS: u64 = 100;
+/// Up to how many points of wear Unbreaking has its say about each one.
+const MOST_WEAR_ROLLS: i32 = 10_000;
+/// Creative clients set this slot to drop an item from the inventory screen.
 const CREATIVE_DROP_SLOT: i16 = -1;
 
 /// A length-prefixed packet, shared by every player it is sent to.
@@ -438,13 +440,13 @@ pub enum Event {
         recipe: i32,
         all: bool,
     },
-    /// One of the four recipe books opened or closed, or its filter switched.
     /// The player scrolled to an item of a bundle in the open window (-1: to none).
     BundlePick {
         id: i32,
         slot: i32,
         item: i32,
     },
+    /// One of the four recipe books opened or closed, or its filter switched.
     RecipeBookSettings {
         id: i32,
         book: i32,
@@ -2181,16 +2183,18 @@ impl World {
         let unbreaking = stack.enchants.level_of("minecraft:unbreaking");
         let amount = if unbreaking > 0 {
             let armor = (5..9).contains(&slot);
-            (0..amount)
-                .filter(|_| {
-                    let r = self.rng.f64();
-                    if armor {
-                        r < 0.6 + 0.4 / f64::from(unbreaking + 1)
-                    } else {
-                        r < 1.0 / f64::from(unbreaking + 1)
-                    }
-                })
-                .count() as i32
+            let share = if armor {
+                0.6 + 0.4 / f64::from(unbreaking + 1)
+            } else {
+                1.0 / f64::from(unbreaking + 1)
+            };
+            // Components of items can ask for wear by the billion: what comes to the same
+            // is worked out at once.
+            if amount > MOST_WEAR_ROLLS {
+                (f64::from(amount) * share) as i32
+            } else {
+                (0..amount).filter(|_| self.rng.f64() < share).count() as i32
+            }
         } else {
             amount
         };
@@ -2199,7 +2203,7 @@ impl World {
         }
         self.durability_changed(id, stack, amount);
         let p = self.players.get_mut(&id).expect("player exists");
-        stack.damage += amount;
+        stack.damage = stack.damage.saturating_add(amount);
         let broke = stack.damage >= max;
         p.inventory.slots[slot] = if broke { Stack::EMPTY } else { stack };
         if broke {

@@ -350,7 +350,9 @@ impl World {
         let Some(vault) = self.vault(pos) else {
             return;
         };
-        if now < vault.resumes {
+        // Never longer than it can take: a saved vault may come from another world, whose
+        // clock was ahead.
+        if now < vault.resumes && vault.resumes - now <= EJECT_TICKS {
             return;
         }
         vault.resumes = now + EJECT_TICKS;

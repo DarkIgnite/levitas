@@ -162,7 +162,10 @@ impl World {
     /// A player's `before` in a slot wore by `by`.
     pub(super) fn durability_changed(&mut self, id: i32, before: Stack, by: i32) {
         self.happened(id, "minecraft:item_durability_changed", |_| {
-            let left = before.max_damage() - before.damage - by;
+            let left = before
+                .max_damage()
+                .saturating_sub(before.damage)
+                .saturating_sub(by);
             vec![
                 ("item", Part::Item(before)),
                 ("durability", Part::Number(f64::from(left))),

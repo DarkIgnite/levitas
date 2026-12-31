@@ -29,9 +29,14 @@ const COLORS: [&str; 16] = [
     "white",
 ];
 
-/// The sound form of a text, or `None` if there is none.
+/// The sound form of a text, or `None` if there is none. A text that is only its words is
+/// a plain string, as the game writes it.
 pub fn checked(tag: &Tag) -> Option<Tag> {
-    check(tag, 0)
+    let text = check(tag, 0)?;
+    match text.as_compound() {
+        Some(c) if c.len() == 1 && c.str("text").is_some() => c.get("text").cloned(),
+        _ => Some(text),
+    }
 }
 
 /// Texts as one list, whose elements NBT wants all of one type: plain strings unless one
@@ -47,6 +52,24 @@ pub fn list(parts: Vec<Tag>) -> Tag {
                 Tag::Compound(_) => t,
                 Tag::List(_) => Tag::Compound(Compound::new().with("text", "").with("extra", t)),
                 other => Tag::Compound(Compound::new().with("text", other)),
+            })
+            .collect(),
+    )
+}
+
+/// The pages of a book as one list: a page is a text, or `{raw: text, filtered: text}`,
+/// which all of them are if one is.
+pub fn pages(parts: Vec<Tag>) -> Tag {
+    let pair = |t: &Tag| t.as_compound().is_some_and(|c| c.get("raw").is_some());
+    if !parts.iter().any(pair) {
+        return list(parts);
+    }
+    Tag::List(
+        parts
+            .into_iter()
+            .map(|t| match pair(&t) {
+                true => t,
+                false => Tag::Compound(Compound::new().with("raw", t)),
             })
             .collect(),
     )

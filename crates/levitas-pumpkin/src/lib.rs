@@ -5,6 +5,9 @@
 //! its `pumpkin-world` crate as a library and translates each generated chunk. Its block
 //! states and biomes are matched to 26.3's by name and properties.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::{block, BlockInfo, SyncedRegistry};
 use levitas_world::chunk::{Section, SECTIONS};
@@ -62,7 +65,16 @@ pub struct PumpkinTerrain {
     /// The biome registry index of every Pumpkin biome, by Pumpkin biome ID.
     biomes: Box<[u16]>,
     biome_kind: Kind,
+    /// The pieces of structures already worked out for [`Self::structure_pieces`].
+    starts: Mutex<Starts>,
 }
+
+/// The lowest and highest blocks of each piece of a structure, by structure and the chunk
+/// it starts in; none where the site does not hold it after all.
+type Starts = HashMap<(StructureKeys, i32, i32), Arc<[[[i32; 3]; 2]]>>;
+
+/// How many structures [`PumpkinTerrain::structure_pieces`] keeps before it starts over.
+const KEPT_STARTS: usize = 1024;
 
 impl PumpkinTerrain {
     /// Overworld terrain.
@@ -153,6 +165,13 @@ impl PumpkinTerrain {
                 if !should_generate_structure(&set.placement, calculator, cx, cz, cache) {
                     continue;
                 }
+                // Working one out takes milliseconds, and it is near for many chunks.
+                let known = self.starts.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(known) = known.get(&(key, cx, cz)) {
+                    pieces.extend_from_slice(known);
+                    continue;
+                }
+                drop(known);
                 // Working out where a chunk's structures start leaves them in the cache.
                 let proto = ProtoChunk::new(cx, cz, &self.generator);
                 let mut grid = Grid {
@@ -166,14 +185,20 @@ impl PumpkinTerrain {
                 // Of a set of several (a fortress or a bastion) only the one that was
                 // settled on is there.
                 let start = cache.get_or_compute_structure_start(key, cx, cz, || None);
-                let Some(start) = start else {
-                    continue;
-                };
-                let collector = start.collector.lock().unwrap_or_else(|e| e.into_inner());
-                pieces.extend(collector.pieces.iter().map(|piece| {
-                    let b = piece.bounding_box();
-                    [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]]
-                }));
+                let found: Arc<[[[i32; 3]; 2]]> = start.map_or(Arc::default(), |start| {
+                    let collector = start.collector.lock().unwrap_or_else(|e| e.into_inner());
+                    let boxes = collector.pieces.iter().map(|piece| {
+                        let b = piece.bounding_box();
+                        [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]]
+                    });
+                    boxes.collect()
+                });
+                pieces.extend_from_slice(&found);
+                let mut known = self.starts.lock().unwrap_or_else(|e| e.into_inner());
+                if known.len() >= KEPT_STARTS {
+                    known.clear();
+                }
+                known.insert((key, cx, cz), found);
             }
         }
         Some(pieces)
@@ -206,6 +231,7 @@ impl PumpkinTerrain {
             states,
             biomes,
             biome_kind: Kind::biomes(registry.entries.len()),
+            starts: Mutex::default(),
         }
     }
 
@@ -842,6 +868,19 @@ mod tests {
             .structure_pieces("minecraft:trial_chambers", at[0] >> 4, at[2] >> 4)
             .unwrap();
         assert!(pieces.len() > 5, "{} pieces", pieces.len());
+        // Asked again it is the same, without being worked out again.
+        let worked_out = t.starts.lock().unwrap().len();
+        let again = t
+            .structure_pieces("minecraft:trial_chambers", at[0] >> 4, at[2] >> 4)
+            .unwrap();
+        assert_eq!(again, pieces);
+        assert_eq!(t.starts.lock().unwrap().len(), worked_out);
+        assert!(t
+            .starts
+            .lock()
+            .unwrap()
+            .values()
+            .any(|p| p.len() == pieces.len()));
         let nether = PumpkinTerrain::nether(4);
         let found = ["minecraft:fortress", "minecraft:bastion_remnant"]
             .iter()

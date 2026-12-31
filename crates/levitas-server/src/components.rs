@@ -814,7 +814,11 @@ fn take(shape: &Shape, r: &mut Reader<'_>) -> Option<Tag> {
             for _ in 0..n {
                 list.push(take(of, r)?);
             }
-            Tag::List(list)
+            match of {
+                // Plain and styled lines side by side.
+                Shape::Text => crate::item_text::list(list),
+                _ => Tag::List(list),
+            }
         }
         Shape::Fields(fields) => {
             let mut c = Compound::new();
@@ -1915,5 +1919,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn plain_and_styled_lines_survive_together() {
+        let lore = parse_snbt("['one',{text:two,color:red}]").unwrap();
+        let bytes = encode("minecraft:lore", &lore).unwrap();
+        let back = decode("minecraft:lore", &bytes).unwrap();
+        let c = Compound::new().with("lore", back);
+        let saved = levitas_nbt::from_bytes(&levitas_nbt::to_bytes("", &c)).unwrap();
+        let lines = saved.1.list("lore").unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(crate::names::plain_text(&lines[0]), "one");
+    }
+
+    #[test]
+    fn crossbows_loaded_with_crossbows_are_read_in_no_time() {
+        let mut item = Compound::new().with("id", "minecraft:arrow");
+        for _ in 0..60 {
+            let loaded =
+                Compound::new().with("minecraft:charged_projectiles", vec![Tag::Compound(item)]);
+            item = Compound::new()
+                .with("id", "minecraft:crossbow")
+                .with("count", 1)
+                .with("components", loaded);
+        }
+        let start = std::time::Instant::now();
+        let stack = Stack::from_nbt(&item);
+        assert!(stack.charged.is_some());
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 }

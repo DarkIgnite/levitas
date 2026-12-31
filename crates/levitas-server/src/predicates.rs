@@ -66,6 +66,12 @@ pub fn same(a: &Tag, b: &Tag) -> bool {
     }
 }
 
+/// Whether a component has just this value, however either is written: a potion by its
+/// name alone, a default spelled out, names in enchantments without a namespace.
+pub fn is_value(name: &str, has: &Tag, wanted: &Tag) -> bool {
+    same(has, wanted) || crate::item_extras::equal(name, has, wanted)
+}
+
 /// Whether `value` holds everything `wanted` does (NBT tests: extra tags are ignored, and
 /// each wanted element of a list must be somewhere in it).
 pub fn contains(value: &Tag, wanted: &Tag) -> bool {
@@ -121,7 +127,8 @@ pub fn components(
 ) -> bool {
     let exact = match p.get("components") {
         Some(Tag::Compound(c)) => c.iter().all(|(name, value)| {
-            has(&full_id(name)).is_some_and(|component| same(&component, value))
+            let name = full_id(name);
+            has(&name).is_some_and(|component| is_value(&name, &component, value))
         }),
         Some(_) => false,
         None => true,

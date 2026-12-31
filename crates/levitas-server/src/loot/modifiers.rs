@@ -160,7 +160,11 @@ impl LootTables {
             "minecraft:set_lore" => {
                 let there = list_of(stack.component("minecraft:lore").as_ref());
                 let lines = list_of(Some(&from_json(&f["lore"])));
-                set(stack, "minecraft:lore", Tag::List(listed(there, lines, f)));
+                set(
+                    stack,
+                    "minecraft:lore",
+                    crate::item_text::list(listed(there, lines, f)),
+                );
             }
             "minecraft:set_custom_data" => {
                 let tag = match &f["tag"] {
@@ -280,7 +284,7 @@ impl LootTables {
                     f,
                 );
                 book.remove("pages");
-                book.insert("pages", Tag::List(pages));
+                book.insert("pages", crate::item_text::pages(pages));
                 for key in ["author", "title"] {
                     if written && book.get(key).is_none() {
                         book.insert(key, "");
@@ -491,6 +495,31 @@ mod tests {
                    "offset": 1, "size": 2}),
             "stick[lore=[\"a\",\"x\"]]",
         );
+        // A styled line among plain ones: saved and read again, both are there.
+        let mixed = modified(
+            "stick[lore=[\"a\"]]",
+            json!({"type": "minecraft:set_lore", "lore": [{"text": "b", "color": "red"}],
+                   "mode": "append"}),
+        );
+        let (want, _) =
+            crate::item_syntax::item_predicate("stick[lore=[\"a\",{text:\"b\",color:red}]]")
+                .unwrap();
+        assert!(want.matches(&mixed), "{mixed:?}");
+        let bytes = levitas_nbt::to_bytes("", &mixed.to_nbt());
+        let saved = levitas_nbt::from_bytes(&bytes).unwrap().1;
+        assert!(want.matches(&Stack::from_nbt(&saved)), "{saved:?}");
+        let book = modified(
+            "written_book[written_book_content={title:t,author:a,pages:[{raw:\"one\"}]}]",
+            json!({"type": "minecraft:set_written_book_pages", "pages": ["two"],
+                   "mode": "append"}),
+        );
+        let bytes = levitas_nbt::to_bytes("", &book.to_nbt());
+        let saved = levitas_nbt::from_bytes(&bytes).unwrap().1;
+        let content = saved
+            .compound("components")
+            .and_then(|c| c.compound("minecraft:written_book_content"));
+        let pages = content.and_then(|c| c.list("pages")).unwrap();
+        assert_eq!(pages.len(), 2, "{saved:?}");
         check(
             "stick[custom_data={a:{b:1},c:2}]",
             json!([{"type": "minecraft:set_custom_data", "tag": "{a:{d:3}}"},

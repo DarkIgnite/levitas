@@ -6,7 +6,7 @@
 use levitas_nbt::Tag;
 
 use super::*;
-use crate::components::full_id;
+use crate::components::{full_id, is_id};
 
 /// The groups a player cannot use now, and the tick each is over.
 #[derive(Default)]
@@ -34,8 +34,12 @@ fn cooldown(stack: &Stack) -> Option<(String, u64)> {
     let Some(Tag::Compound(c)) = stack.component("minecraft:use_cooldown") else {
         return None;
     };
-    let ticks = (c.float("seconds").unwrap_or(0.0) * 20.0).round();
-    let group = match c.str("cooldown_group") {
+    // As many as the packet can tell.
+    let ticks = (c.float("seconds").unwrap_or(0.0) * 20.0)
+        .round()
+        .min(f64::from(i32::MAX));
+    // Clients cannot read a group that is no name.
+    let group = match c.str("cooldown_group").filter(|g| is_id(g)) {
         Some(group) => full_id(group),
         None => stack.info()?.name.to_owned(),
     };

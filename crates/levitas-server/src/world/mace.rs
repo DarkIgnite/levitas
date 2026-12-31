@@ -3,7 +3,7 @@
 //! three blocks fallen, 2 for each of the next five and 1 for each after that, and half a
 //! point more a block and level of Density. The fall is forgiven, and whoever is within
 //! two and a half blocks of what was struck is thrown back. With Wind Burst the player is
-//! thrown up again.
+//! thrown up again. Breach (the wiki's "Breach" page) lets blows of any height past armour.
 //!
 //! The wiki does not say how hard the others are thrown: here as hard as
 //! [`SHOCK`] next to the target, less further away.
@@ -33,6 +33,14 @@ pub(super) fn smash_bonus(fallen: f64, enchants: &Enchantments) -> f32 {
     (first * 4.0 + next * 2.0 + rest + fallen * 0.5 * density) as f32
 }
 
+/// The level event of a smash, told how many particles it raises: the wiki does not say
+/// how many.
+const LEVEL_EVENT_SMASH: i32 = 2013;
+const SMASH_PARTICLES: i32 = 500;
+
+/// The share of a blow each level of Breach gets past armour that would stop it.
+const BREACH: f32 = 0.15;
+
 /// How far `p` has fallen, if hitting something with a mace now smashes it.
 pub(super) fn smashes(p: &Player) -> Option<f64> {
     let falls = !p.on_ground
@@ -47,6 +55,19 @@ pub(super) fn smashes(p: &Player) -> Option<f64> {
 }
 
 impl World {
+    /// What is left of a melee blow of `amount` by player `by`, of which armour let `past`
+    /// through: Breach takes from what armour stops.
+    pub(super) fn breached(&self, by: i32, amount: f32, past: f32) -> f32 {
+        let level = self.players.get(&by).map_or(0, |p| {
+            let held = p.inventory.held(p.held);
+            held.enchants.level_of("minecraft:breach")
+        });
+        if level == 0 || past >= amount {
+            return past;
+        }
+        (past + amount * BREACH * level as f32).min(amount)
+    }
+
     /// A smash attack of `attacker` after a fall of `fallen` blocks hit `target`, which
     /// stood at `at`.
     pub(super) fn smashed(&mut self, attacker: i32, target: Target, at: [f64; 3], fallen: f64) {
@@ -71,6 +92,22 @@ impl World {
             (true, true) => "minecraft:item.mace.smash_ground_heavy",
         };
         self.play_sound_at(sound, from, 1.0, 1.0, None);
+        if grounded {
+            // Dust of what the target stands on.
+            let below = BlockPos::new(
+                at[0].floor() as i32,
+                (at[1] - 0.1).floor() as i32,
+                at[2].floor() as i32,
+            );
+            self.broadcast(
+                Writer::packet(clientbound::LEVEL_EVENT)
+                    .i32(LEVEL_EVENT_SMASH)
+                    .position(below)
+                    .i32(SMASH_PARTICLES)
+                    .bool(false),
+                None,
+            );
+        }
         self.shock(attacker, target, at);
         let push = match burst {
             // The velocity set cancels their fall, so that the next smash can follow.

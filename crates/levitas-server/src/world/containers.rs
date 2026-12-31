@@ -1660,9 +1660,9 @@ impl World {
         let mut xp = 0;
         for points in used.iter().map(of).chain([earned]) {
             let whole = points.floor();
-            xp += whole as i32;
+            xp = i32::saturating_add(xp, whole as i32);
             if points > whole && self.rng.f64() < f64::from(points - whole) {
-                xp += 1;
+                xp = xp.saturating_add(1);
             }
         }
         xp

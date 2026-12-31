@@ -131,7 +131,7 @@ pub fn defaults(item: i32) -> &'static Compound {
 
 /// Whether two saved values are one component: by what clients would get, or, for those
 /// not sent, by their contents.
-fn equal(name: &str, a: &Tag, b: &Tag) -> bool {
+pub fn equal(name: &str, a: &Tag, b: &Tag) -> bool {
     if a == b {
         return true;
     }
@@ -483,12 +483,16 @@ fn changed(base: &ItemInfo, c: &Compound) -> ItemInfo {
                         )
                 })
                 .filter_map(|m| m.float("amount"))
+                // Far beyond the bounds of any attribute, and never adding up to NaN.
+                .filter(|amount| !amount.is_nan())
+                .map(|amount| amount.clamp(-1e6, 1e6))
                 .sum::<f64>() as f32
         };
-        info.attack_damage = 1.0 + sum("minecraft:attack_damage", true);
-        info.attack_speed = (4.0 + sum("minecraft:attack_speed", true)).max(0.0);
-        info.armor = sum("minecraft:armor", false);
-        info.toughness = sum("minecraft:armor_toughness", false);
+        // Within the bounds of the attributes.
+        info.attack_damage = (1.0 + sum("minecraft:attack_damage", true)).clamp(0.0, 2048.0);
+        info.attack_speed = (4.0 + sum("minecraft:attack_speed", true)).clamp(0.0, 1024.0);
+        info.armor = sum("minecraft:armor", false).clamp(-30.0, 30.0);
+        info.toughness = sum("minecraft:armor_toughness", false).clamp(-20.0, 20.0);
     }
     info
 }

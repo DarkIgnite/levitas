@@ -108,8 +108,15 @@ impl World {
         }
     }
 
-    /// A box in item form was destroyed at `at`: what was in it falls out.
+    /// A box in item form was destroyed at `at`: what was in it falls out, for each of a
+    /// pile.
     pub(super) fn spill_box(&mut self, stack: &Stack, at: [f64; 3]) {
+        for _ in 0..stack.count.clamp(0, 99) {
+            self.spill_one(stack, at);
+        }
+    }
+
+    fn spill_one(&mut self, stack: &Stack, at: [f64; 3]) {
         if crate::bundles::is_bundle(stack) {
             for s in crate::bundles::contents(stack) {
                 self.scatter_item(at, s);

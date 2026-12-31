@@ -66,10 +66,16 @@ fn filled(items: &[Stack], deep: u32) -> f64 {
         .sum()
 }
 
-/// Puts as much of `stack` into `bundle` as fits. Returns how many items went in.
+/// Puts as much of `stack` into `bundle` as fits. Returns how many items went in. Bundles
+/// in a pile (a data pack may let them stack) hold the same things: neither this nor
+/// [`take`] works on more than one, or the items would be there for each.
 pub fn insert(bundle: &mut Stack, stack: &Stack) -> i32 {
     let boxed = |i: &levitas_registry::ItemInfo| item_has_tag(i.name, "minecraft:shulker_boxes");
-    if stack.is_empty() || stack.info().is_none_or(boxed) || !crate::item_extras::has_room() {
+    if bundle.count != 1
+        || stack.is_empty()
+        || stack.info().is_none_or(boxed)
+        || !crate::item_extras::has_room()
+    {
         return 0;
     }
     let mut items = contents(bundle);
@@ -91,13 +97,24 @@ pub fn insert(bundle: &mut Stack, stack: &Stack) -> i32 {
 /// Takes the item at `index` out of a bundle, or the last one put in.
 pub fn take(bundle: &mut Stack, index: Option<usize>) -> Option<Stack> {
     let mut items = contents(bundle);
-    if items.is_empty() {
+    if bundle.count != 1 || items.is_empty() {
         return None;
     }
     let index = index.filter(|&i| i < items.len()).unwrap_or(0);
     let taken = items.remove(index);
     *bundle = with_contents(*bundle, &items);
     Some(taken)
+}
+
+/// Puts what [`take`] took out, or the rest of it, back as the last thing put in. Unlike
+/// [`insert`] this always works: it was in there before.
+pub fn put_back(bundle: &mut Stack, stack: Stack) {
+    if stack.is_empty() {
+        return;
+    }
+    let mut items = contents(bundle);
+    items.insert(0, stack);
+    *bundle = with_contents(*bundle, &items);
 }
 
 #[cfg(test)]
@@ -131,6 +148,16 @@ mod tests {
         take(&mut bundle, None);
         assert!(take(&mut bundle, None).is_none());
         assert!(bundle.same_kind(&stack("bundle", 1)), "empty as new");
+    }
+
+    #[test]
+    fn a_pile_of_bundles_neither_takes_nor_gives() {
+        let mut full = stack("bundle", 1);
+        insert(&mut full, &stack("diamond", 3));
+        let mut pile = full.with_count(2);
+        assert!(take(&mut pile, None).is_none());
+        assert_eq!(insert(&mut pile, &stack("diamond", 1)), 0);
+        assert_eq!(pile, full.with_count(2));
     }
 
     #[test]

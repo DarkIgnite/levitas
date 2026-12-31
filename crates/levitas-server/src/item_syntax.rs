@@ -108,7 +108,7 @@ impl Check {
             Check::Has(name) => stack.component(name).is_some(),
             Check::Equals(name, value) => stack
                 .component(name)
-                .is_some_and(|has| crate::predicates::same(&has, value)),
+                .is_some_and(|has| crate::predicates::is_value(name, &has, value)),
             Check::Matches(name, predicate) => crate::predicates::component(name, predicate, stack),
         }
     }
@@ -702,6 +702,11 @@ mod tests {
             "diamond_sword[damage=2]",
             1
         ));
+        // However the value is written.
+        let potion = "potion[potion_contents='swiftness']";
+        assert!(is("*[potion_contents={potion:'swiftness'}]", potion, 1));
+        assert!(is("*[potion_contents='swiftness']", potion, 1));
+        assert!(!is("*[potion_contents='healing']", potion, 1));
         assert!(item_predicate("*[nope]").is_err());
         assert!(item_predicate("#nope").is_err());
     }

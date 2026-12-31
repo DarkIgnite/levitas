@@ -110,7 +110,7 @@ impl World {
             self.damage_item(id, slot, wear as i32, event);
         }
         let scale = blocks.float("disable_cooldown_scale").unwrap_or(1.0) as f32;
-        let down = (disables * scale * 20.0).round() as u64;
+        let down = (disables * scale * 20.0).round().clamp(0.0, 1e9) as u64;
         if down > 0 {
             self.lower_shield(id);
             let p = self.players.get_mut(&id).expect("player exists");

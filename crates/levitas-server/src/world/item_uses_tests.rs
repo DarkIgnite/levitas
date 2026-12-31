@@ -221,3 +221,110 @@ fn a_stack_stays_small() {
     let size = std::mem::size_of::<Stack>();
     assert!(size <= 208, "{size}");
 }
+
+#[test]
+fn components_with_absurd_numbers_do_no_harm() {
+    let (mut w, id, _frames) = world_with_player();
+    w.tick += 1000;
+    // Wear by the billion on a shield with Unbreaking, which stays down as long.
+    let shield = item(
+        "stick[max_damage=2147483647,damage=5,enchantments={unbreaking:3},blocks_attacks={\
+         disable_cooldown_scale:1e30f,item_damage:{threshold:0,base:1e30f,factor:1e30f}}]",
+    );
+    w.players.get_mut(&id).unwrap().inventory.slots[OFFHAND] = shield;
+    w.players.get_mut(&id).unwrap().yaw = 0.0;
+    let start = std::time::Instant::now();
+    for n in 0..3 {
+        w.players.get_mut(&id).unwrap().shield_ready = 0;
+        w.use_item(id, 1, n);
+        w.shield_blocks(id, 6.0, [4.5, -60.0, 6.0], 1e6, "minecraft:mob_attack");
+    }
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    // A cooldown without end.
+    let slow = item("stick[use_cooldown={seconds:3e38f}]");
+    w.start_cooldown(id, &slow);
+    assert!(w.on_cooldown(id, &slow));
+}
+
+#[test]
+fn attributes_of_items_stay_within_their_bounds() {
+    let (mut w, id, _frames) = world_with_player();
+    use levitas_registry::attribute as a;
+    let with = |w: &mut World, kind: &str, amount: &str, operation: &str| {
+        hold(
+            w,
+            id,
+            item(&format!(
+                "stick[attribute_modifiers=[{{type:'{kind}',id:'a:b',amount:{amount},\
+                 operation:{operation},slot:any}}]]"
+            )),
+        );
+        w.refresh_item_modifiers(id);
+    };
+    with(&mut w, "max_health", "1e308", "add_multiplied_total");
+    assert_eq!(w.players[&id].max_health(), 1024.0);
+    with(&mut w, "max_health", "-1e308", "add_value");
+    assert_eq!(w.players[&id].max_health(), 1.0);
+    with(&mut w, "fall_damage_multiplier", "-5.0", "add_value");
+    let share = w.players[&id].with_items(a::FALL_DAMAGE_MULTIPLIER, 1.0);
+    assert_eq!(share, 0.0, "falls do not heal");
+    // Armour counts from the hand too.
+    let hurt = |w: &mut World| {
+        let p = w.players.get_mut(&id).unwrap();
+        (p.health, p.hurt_ticks, p.food) = (20.0, 0, 10);
+        w.damage(id, 4.0, Damage::Mob("minecraft:mob_attack"));
+        20.0 - w.players[&id].health
+    };
+    w.players.get_mut(&id).unwrap().item_modifiers.clear();
+    let bare = hurt(&mut w);
+    with(&mut w, "armor", "20.0", "add_value");
+    let armoured = hurt(&mut w);
+    assert!(armoured < bare * 0.5, "{armoured} of {bare}");
+    let info = item(
+        "iron_sword[attribute_modifiers=[{type:attack_damage,id:'a:b',amount:1e300,\
+                     operation:add_value,slot:mainhand}]]",
+    );
+    assert_eq!(info.info().unwrap().attack_damage, 2048.0);
+}
+
+#[test]
+fn breach_gets_past_armour() {
+    let (mut w, id, _frames) = world_with_player();
+    let mut hit = |mace: &str| {
+        let target = next_entity_id();
+        let mut mob = Mob::new(MobKind::Zombie, [4.5, -60.0, 6.0], &mut w.rng);
+        super::equipment::set(
+            &mut mob,
+            super::equipment::CHEST,
+            stack("minecraft:diamond_chestplate"),
+        );
+        let full = mob.health;
+        w.mobs.insert(target, mob);
+        hold(&mut w, id, item(mace));
+        w.hit_mob(
+            target,
+            10.0,
+            Some(id),
+            [0.0, 0.0],
+            "minecraft:player_attack",
+        );
+        full - w.mobs.remove(&target).unwrap().health
+    };
+    let plain = hit("mace");
+    let breached = hit("mace[enchantments={breach:1}]");
+    assert!(plain < 10.0);
+    assert!(
+        (breached - (plain + 1.5)).abs() < 1e-3,
+        "{breached} {plain}"
+    );
+    assert_eq!(hit("mace[enchantments={breach:4}]"), 10.0, "never more");
+}
+
+#[test]
+fn a_burnt_pile_of_bundles_leaves_what_each_held() {
+    let (mut w, _, _frames) = world_with_player();
+    let full = item("bundle[bundle_contents=[{id:diamond,count:3}]]");
+    w.spill_box(&full.with_count(2), [4.5, -60.0, 4.5]);
+    let left: i32 = w.items.values().map(|i| i.stack().count).sum();
+    assert_eq!(left, 6);
+}

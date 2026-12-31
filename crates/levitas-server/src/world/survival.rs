@@ -378,7 +378,11 @@ impl World {
             self.fox_defences.push((id, attacker));
         }
         let amount = if kind.reduced_by_armor() {
-            self.through_armor(id, amount, kind.type_name())
+            let past = self.through_armor(id, amount, kind.type_name());
+            match kind {
+                Damage::Player(by) => self.breached(by, amount, past),
+                _ => past,
+            }
         } else {
             amount
         };
@@ -538,9 +542,12 @@ impl World {
             .iter()
             .filter_map(|&slot| p.inventory.slots[slot].info())
             .fold((0.0, 0.0), |(a, t), i| (a + i.armor, t + i.toughness));
-        if p.inventory.slots[5..9].iter().all(Stack::is_empty) {
-            return amount;
-        }
+        // What is held can protect too, and items can multiply what armour does.
+        use levitas_registry::attribute::{ARMOR, ARMOR_TOUGHNESS};
+        let armor = p.with_items(ARMOR, armor.into()).clamp(0.0, 30.0) as f32;
+        let toughness = p
+            .with_items(ARMOR_TOUGHNESS, toughness.into())
+            .clamp(0.0, 20.0) as f32;
         let wear = ((amount / 4.0).floor() as i32).max(1);
         for slot in ARMOR_SLOTS {
             let worn = self.players[&id].inventory.slots[slot];

@@ -43,6 +43,22 @@ pub(super) fn base_value(id: i32) -> f64 {
     }
 }
 
+/// The least and most an attribute can come to, of those the server goes by.
+fn limits(id: i32) -> (f64, f64) {
+    match id {
+        attribute::MAX_HEALTH => (1.0, 1024.0),
+        attribute::ARMOR => (0.0, 30.0),
+        attribute::ARMOR_TOUGHNESS => (0.0, 20.0),
+        attribute::ATTACK_DAMAGE => (0.0, 2048.0),
+        attribute::ATTACK_SPEED | attribute::MOVEMENT_SPEED => (0.0, 1024.0),
+        attribute::ENTITY_INTERACTION_RANGE | attribute::BLOCK_INTERACTION_RANGE => (0.0, 64.0),
+        attribute::FALL_DAMAGE_MULTIPLIER => (0.0, 100.0),
+        attribute::KNOCKBACK_RESISTANCE => (-2.0, 1.0),
+        attribute::SAFE_FALL_DISTANCE => (-1024.0, 1024.0),
+        _ => (f64::MIN, f64::MAX),
+    }
+}
+
 /// Whether players have an attribute: a client does not know those of mobs on them.
 fn of_players(id: i32) -> bool {
     !matches!(
@@ -124,7 +140,8 @@ pub(super) fn of_equipment(p: &Player) -> Vec<(i32, Modifier)> {
 
 impl Player {
     /// `value`, with the modifiers of what the player has on for the attribute `id`: the
-    /// sums added first, then the shares of the base, then each share of the total.
+    /// sums added first, then the shares of the base, then each share of the total, within
+    /// what the attribute allows.
     pub(super) fn with_items(&self, id: i32, value: f64) -> f64 {
         if self.item_modifiers.is_empty() {
             return value;
@@ -136,7 +153,13 @@ impl Player {
         };
         let base = value + of(0).sum::<f64>();
         let share = base * (1.0 + of(1).sum::<f64>());
-        of(2).fold(share, |total, m| total * (1.0 + m))
+        let total = of(2).fold(share, |total, m| total * (1.0 + m));
+        // Amounts too large to add up cancel out into nothing sensible.
+        if total.is_nan() {
+            return value;
+        }
+        let (least, most) = limits(id);
+        total.clamp(least, most)
     }
 }
 

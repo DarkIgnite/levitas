@@ -3264,7 +3264,18 @@ impl World {
             return false;
         }
         let mut damage = super::shulkers::through_shell(&mob, damage);
-        damage = super::equipment::after_armor(&mob, damage, damage_type);
+        let past = super::equipment::after_armor(&mob, damage, damage_type);
+        damage = match by_player {
+            Some(by)
+                if matches!(
+                    damage_type,
+                    "minecraft:mace_smash" | "minecraft:player_attack"
+                ) =>
+            {
+                self.breached(by, damage, past)
+            }
+            _ => past,
+        };
         let resistance = mob.effect_level(levitas_registry::mob_effect::RESISTANCE);
         if resistance > 0 {
             damage *= (1.0 - 0.2 * resistance as f32).max(0.0);

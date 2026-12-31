@@ -399,7 +399,9 @@ impl<'a> Reader<'a> {
                 if element == END && len > 0 {
                     return Err(Error::InvalidTagType(END));
                 }
-                let mut list = Vec::with_capacity(len);
+                // Lists in lists may each claim all the bytes left: room is only made for a
+                // few elements ahead of reading them.
+                let mut list = Vec::with_capacity(len.min(64));
                 for _ in 0..len {
                     list.push(self.payload(element, depth + 1)?);
                 }
@@ -555,5 +557,19 @@ mod tests {
             deep.extend_from_slice(&[10, 0, 0]);
         }
         assert_eq!(from_bytes(&deep), Err(Error::TooDeep));
+    }
+
+    #[test]
+    fn lists_in_lists_do_not_claim_memory_they_do_not_fill() {
+        // Each of 500 lists says it has as many elements as there are bytes left.
+        let mut data = vec![LIST];
+        for _ in 0..500 {
+            data.push(LIST);
+            data.extend_from_slice(&1_000_000i32.to_be_bytes());
+        }
+        data.resize(data.len() + 1_100_000, 0);
+        let start = std::time::Instant::now();
+        assert!(from_network(&data).is_err());
+        assert!(start.elapsed().as_secs() < 5);
     }
 }
