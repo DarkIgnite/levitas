@@ -1165,6 +1165,7 @@ impl World {
             rename: rename.as_deref(),
             crafted: Vec::new(),
             known: limited.then_some(&p.recipe_book),
+            picked: p.bundle_pick.take(),
         };
         let thrown = click::click(&mut w, click::Click { slot, button, mode });
         let used = w.used;

@@ -1009,6 +1009,7 @@ mod tests {
             rename: None,
             crafted: Vec::new(),
             known: None,
+            picked: None,
         };
         for s in [2, 3, 4] {
             click(

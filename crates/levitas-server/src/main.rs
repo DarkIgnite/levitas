@@ -4,6 +4,7 @@ mod banners;
 mod blocks;
 mod books;
 mod buckets;
+mod bundles;
 mod click;
 mod components;
 mod config;

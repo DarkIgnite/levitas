@@ -394,6 +394,8 @@ pub struct Window<'a> {
     pub crafted: Vec<Crafted>,
     /// What the player knows, when only that can be crafted (`limited_crafting`).
     pub known: Option<&'a RecipeBook>,
+    /// The item picked in a bundle by scrolling: the bundle's slot and the item's place.
+    pub picked: Option<(usize, usize)>,
 }
 
 /// One craft of a crafting grid, stonecutter or smithing table.
@@ -706,6 +708,47 @@ fn take_result(w: &mut Window) -> Stack {
     result
 }
 
+/// Clicks with or on a bundle: a left click puts items in, a right click takes one out.
+/// Returns whether the click did either.
+fn use_bundle(w: &mut Window, s: usize, left: bool) -> bool {
+    let (slot, carried) = (w.slots[s], *w.carried);
+    if crate::bundles::is_bundle(&carried) {
+        if left && !slot.is_empty() {
+            let moved = crate::bundles::insert(w.carried, &slot);
+            w.slots[s] = slot.with_count(slot.count - moved);
+            return true;
+        }
+        if !left && slot.is_empty() {
+            let Some(out) = crate::bundles::take(w.carried, None) else {
+                return false;
+            };
+            let put = match w.layout.may_place(s, &out) {
+                true => out.count.min(w.layout.limit(s, &out)),
+                false => 0,
+            };
+            w.slots[s] = out.with_count(put);
+            // What does not go there goes back in, first again.
+            crate::bundles::insert(w.carried, &out.with_count(out.count - put));
+            return true;
+        }
+    }
+    if crate::bundles::is_bundle(&slot) {
+        if left && !carried.is_empty() && w.layout.may_place(s, &slot) {
+            let moved = crate::bundles::insert(&mut w.slots[s], &carried);
+            *w.carried = carried.with_count(carried.count - moved);
+            return true;
+        }
+        if !left && carried.is_empty() {
+            let picked = w.picked.filter(|p| p.0 == s).map(|p| p.1);
+            if let Some(out) = crate::bundles::take(&mut w.slots[s], picked) {
+                *w.carried = out;
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn pickup(w: &mut Window, s: usize, left: bool) {
     let layout = w.layout;
     if Some(s) == layout.result_slot() {
@@ -722,6 +765,9 @@ fn pickup(w: &mut Window, s: usize, left: bool) {
             };
             *w.carried = taken.with_count(count + taken.count);
         }
+        return;
+    }
+    if use_bundle(w, s, left) {
         return;
     }
     let slot = w.slots[s];

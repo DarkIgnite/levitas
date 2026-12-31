@@ -935,6 +935,7 @@ impl World {
             || self.use_spyglass(id, hand)
             || self.open_empty_map(id, hand)
             || self.use_knowledge_book(id, hand)
+            || self.empty_bundle(id, hand)
         {
             return;
         }

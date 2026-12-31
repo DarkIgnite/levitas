@@ -110,6 +110,12 @@ impl World {
 
     /// A box in item form was destroyed at `at`: what was in it falls out.
     pub(super) fn spill_box(&mut self, stack: &Stack, at: [f64; 3]) {
+        if crate::bundles::is_bundle(stack) {
+            for s in crate::bundles::contents(stack) {
+                self.scatter_item(at, s);
+            }
+            return;
+        }
         if stack
             .info()
             .is_none_or(|i| !levitas_registry::item_has_tag(i.name, "minecraft:shulker_boxes"))
@@ -119,6 +125,28 @@ impl World {
         for (_, s) in contents(stack) {
             self.scatter_item(at, s);
         }
+    }
+
+    /// Using a bundle throws out what was put in last. Returns whether one is held.
+    pub(super) fn empty_bundle(&mut self, id: i32, hand: i32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let slot = p.hand_slot(hand);
+        if !p.alive || !crate::bundles::is_bundle(&p.inventory.slots[slot]) {
+            return false;
+        }
+        let Some(out) = crate::bundles::take(&mut p.inventory.slots[slot], None) else {
+            return true;
+        };
+        let (bundle, at) = (p.inventory.slots[slot], p.pos);
+        let update = p.inventory.set_slot_packet(slot);
+        self.send(id, update);
+        self.throw_from_player(id, out);
+        let sound = "minecraft:item.bundle.drop_contents";
+        self.play_sound_at(sound, at, 0.8, 0.8, Some(id));
+        self.stat(id, levitas_registry::stat_type::USED, bundle.item, 1);
+        true
     }
 
     /// In creative mode nothing drops, except a box with something in it.

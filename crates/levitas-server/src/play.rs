@@ -258,6 +258,11 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
             open: r.bool()?,
             filter: r.bool()?,
         },
+        serverbound::BUNDLE_ITEM_SELECTED => Event::BundlePick {
+            id,
+            slot: r.varint()?,
+            item: r.varint()?,
+        },
         serverbound::RECIPE_BOOK_SEEN_RECIPE => Event::RecipeSeen {
             id,
             recipe: r.varint()?,

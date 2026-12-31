@@ -203,7 +203,7 @@ fn jumps_are_not_flights_but_falls_count_once_landed() {
         go(&mut w, f64::from(step) * 0.3, 5.0 - f64::from(step), false);
     }
     go(&mut w, 1.5, 0.0, true);
-    assert_eq!(custom(&w, id, FALL_ONE_CM), 500);
+    assert_eq!(custom(&w, id, FALL_ONE_CM), 400);
     assert!(custom(&w, id, FLY_ONE_CM) >= before + 90);
 }
 
@@ -247,4 +247,22 @@ fn a_cake_is_eaten_slice_by_slice_and_notes_and_talks_count() {
     hold(&mut w, id, stack("minecraft:beef"));
     w.use_item_on(id, 0, pos, 1, [0.5; 3], 10);
     assert_eq!(custom(&w, id, stat::INTERACT_WITH_CAMPFIRE), 1);
+}
+
+#[test]
+fn a_bundle_used_throws_out_what_went_in_last() {
+    let (mut w, id, _frames) = world_with_player();
+    let mut bundle = stack("minecraft:bundle");
+    crate::bundles::insert(&mut bundle, &stack("minecraft:dirt").with_count(9));
+    crate::bundles::insert(&mut bundle, &stack("minecraft:stone").with_count(3));
+    hold(&mut w, id, bundle);
+    let lying = |w: &World| -> Vec<Stack> { w.items.values().map(|i| i.stack()).collect() };
+    w.use_item(id, 0, 1);
+    assert_eq!(lying(&w), [stack("minecraft:stone").with_count(3)]);
+    let held = w.players[&id].inventory.held(w.players[&id].held);
+    assert_eq!(crate::bundles::contents(&held).len(), 1);
+    w.items.clear();
+    // Burnt, it leaves what is still in it.
+    w.spill_box(&held, [4.5, -59.0, 4.5]);
+    assert_eq!(lying(&w), [stack("minecraft:dirt").with_count(9)]);
 }

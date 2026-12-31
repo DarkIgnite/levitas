@@ -428,6 +428,12 @@ pub enum Event {
         all: bool,
     },
     /// One of the four recipe books opened or closed, or its filter switched.
+    /// The player scrolled to an item of a bundle in the open window (-1: to none).
+    BundlePick {
+        id: i32,
+        slot: i32,
+        item: i32,
+    },
     RecipeBookSettings {
         id: i32,
         book: i32,
@@ -742,6 +748,8 @@ struct Player {
     pub shoulders: [Option<levitas_nbt::Compound>; 2],
     /// The recipes they know, and how they have their recipe book open.
     pub recipe_book: recipe_book::RecipeBook,
+    /// The item scrolled to in a bundle: the bundle's window slot and the item's place.
+    bundle_pick: Option<(usize, usize)>,
 }
 
 impl Player {
@@ -834,6 +842,7 @@ impl Player {
             hurt_by: None,
             shoulders: [None, None],
             recipe_book: recipe_book::RecipeBook::default(),
+            bundle_pick: None,
         }
     }
 
@@ -1304,6 +1313,11 @@ impl World {
                 recipe,
                 all,
             } => self.place_recipe(id, window, recipe, all),
+            Event::BundlePick { id, slot, item } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.bundle_pick = usize::try_from(slot).ok().zip(usize::try_from(item).ok());
+                }
+            }
             Event::RecipeBookSettings {
                 id,
                 book,
