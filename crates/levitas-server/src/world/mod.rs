@@ -20,6 +20,7 @@ mod block_index;
 mod block_ticks;
 mod boats;
 mod border;
+mod bossbars;
 mod breeding;
 mod breezes;
 mod brewing;
@@ -33,8 +34,15 @@ mod cauldron;
 mod chorus;
 mod clouds;
 mod combat;
+mod command_attributes;
+mod command_board;
+mod command_data;
+mod command_players;
+mod command_runs;
+#[cfg(test)]
+mod command_tests;
+mod command_world;
 mod commands;
-mod commands_extra;
 mod conduit;
 mod containers;
 mod conversions;
@@ -59,7 +67,9 @@ mod end_fight;
 mod end_portal;
 #[cfg(test)]
 mod end_tests;
+mod entity_data;
 mod equipment;
+mod execute;
 mod experience;
 mod explosion;
 mod falling;
@@ -72,9 +82,12 @@ mod fishing;
 mod fluids;
 mod foxes;
 mod frogs;
+mod functions;
+mod gamemodes;
 mod gateways;
 mod goats;
 mod golems;
+mod grammar;
 mod grudges;
 mod hanging;
 mod happy_ghasts;
@@ -100,6 +113,7 @@ mod mobs;
 mod monsters;
 mod natural_spawning;
 mod nature;
+mod news;
 mod ocelots;
 mod orders;
 #[cfg(test)]
@@ -115,6 +129,7 @@ mod player_looks;
 mod player_spears;
 mod portal;
 mod portal_index;
+mod predicates;
 mod rabbits;
 mod raids;
 mod ranged;
@@ -126,6 +141,7 @@ mod riding_input;
 mod rockets;
 mod saved_entities;
 mod saved_flights;
+mod scoreboard;
 mod selectors;
 #[cfg(test)]
 mod sensing_tests;
@@ -134,6 +150,7 @@ mod shields;
 mod shulker_boxes;
 mod shulkers;
 mod signs;
+mod slots;
 mod sniffers;
 mod spawners;
 mod spears;
@@ -146,6 +163,7 @@ mod sulfur;
 mod survival;
 mod tablist;
 mod targets;
+mod teams;
 mod thrown;
 mod time;
 mod tnt;
@@ -187,6 +205,7 @@ use crate::loot::{LootContext, LootTables};
 use crate::recipes::Recipes;
 use crate::rng::Rng;
 use crate::terrain::{default_workers, Generated, GenerationPool, Terrain};
+use crate::text::{Text, WriteText};
 use containers::{BlockEntity, Open};
 use items::ItemEntity;
 use levitas_pumpkin::PumpkinTerrain;
@@ -207,6 +226,7 @@ const TICK: Duration = Duration::from_millis(50);
 
 pub const GAME_MODE_SURVIVAL: u8 = 0;
 pub const GAME_MODE_CREATIVE: u8 = 1;
+pub const GAME_MODE_ADVENTURE: u8 = 2;
 const GAME_EVENT_CHANGE_GAME_MODE: u8 = 3;
 /// Heightmap kinds in the chunk packet.
 const HEIGHTMAP_WORLD_SURFACE: i32 = 1;
@@ -283,18 +303,8 @@ pub enum Event {
     PearlsVanish {
         owner: u128,
     },
-    /// Something a command does to players or entities here, and what came of it in
-    /// another dimension.
-    Errand(Box<orders::Errand>),
-    Answer {
-        ticket: u64,
-        tally: orders::Tally,
-        more: usize,
-    },
-    /// A command takes someone to a player here.
-    Fetch(Box<orders::Fetch>),
     /// A command goes on here.
-    Relay(Box<orders::Relay>),
+    Command2(Box<command_runs::Run>),
     /// Everything is to be saved now.
     Save,
     /// What time it is in the overworld.
@@ -508,6 +518,27 @@ pub enum Event {
         id: i32,
         command: String,
     },
+    /// The client asks what may come next in a command.
+    Suggest {
+        id: i32,
+        request: i32,
+        text: String,
+    },
+    /// The client asks for another game mode (F3+N and F3+F4).
+    ChangeMode {
+        id: i32,
+        mode: i32,
+    },
+    /// A spectator clicked on an entity, to look through its eyes.
+    Spectate {
+        id: i32,
+        target: Option<i32>,
+    },
+    /// A spectator picked someone in the teleport menu.
+    SpectatorTeleport {
+        id: i32,
+        to: u128,
+    },
     /// Save everything and disconnect everyone; `done` is signalled when finished.
     Shutdown {
         done: oneshot::Sender<()>,
@@ -544,8 +575,15 @@ pub fn spawn(dir: impl Into<PathBuf>, new: NewWorld) -> mpsc::Sender<Event> {
         .collect();
     let overworld_tx = senders[&Dimension::Overworld].clone();
     let tab = tablist::TabList::default();
+    // The scoreboard and the data packs are the whole server's.
+    let (board, functions) = {
+        let first = &worlds[0].0;
+        (first.board.clone(), first.functions.clone())
+    };
     for ((mut world, generated), (_, rx)) in worlds.into_iter().zip(channels) {
         world.tab = tab.clone();
+        world.board = board.clone();
+        world.functions = functions.clone();
         world.links = senders
             .iter()
             .filter(|(&d, _)| d != world.dimension)
@@ -571,6 +609,13 @@ struct Player {
     profile: Profile,
     out: mpsc::Sender<Frame>,
     mode: u8,
+    /// The game mode before this one, which the F3+N key goes back to.
+    previous_mode: Option<u8>,
+    /// Whose eyes a spectator looks through.
+    camera: Option<i32>,
+    /// What the scoreboard last knew of them, and how much news of it they heard.
+    followed: Option<(u64, scoreboard::State)>,
+    heard: u64,
     pos: [f64; 3],
     yaw: f32,
     pitch: f32,
@@ -711,7 +756,11 @@ impl Player {
         Self {
             profile,
             out,
-            mode: GAME_MODE_SURVIVAL,
+            mode: gamemodes::default(),
+            previous_mode: None,
+            camera: None,
+            followed: None,
+            heard: 0,
             pos: spawn,
             yaw: 0.0,
             pitch: 0.0,
@@ -808,8 +857,9 @@ impl Player {
         }
     }
 
+    /// Whether they can be hurt and use things up, as in survival and adventure mode.
     fn survival(&self) -> bool {
-        self.mode == GAME_MODE_SURVIVAL
+        matches!(self.mode, GAME_MODE_SURVIVAL | GAME_MODE_ADVENTURE)
     }
 
     /// Where the player's eyes are, which way they look, and how far they reach.
@@ -856,6 +906,14 @@ struct World {
     forwarders: HashMap<Dimension, mpsc::UnboundedSender<Event>>,
     /// The player list of the whole server, shared with the other dimensions.
     tab: tablist::TabList,
+    /// The server's scoreboard, teams, boss bars and command storage, and what of it
+    /// matters every tick.
+    board: scoreboard::Shared,
+    glance: scoreboard::Glance,
+    /// Its data packs.
+    functions: functions::Functions,
+    /// Markers, interactions and displays.
+    stills: HashMap<i32, entity_data::Still>,
     /// Nether portals in the chunks not in memory, for travellers to come out of.
     portals: portal_index::Portals,
     /// Who and what is on the way between this dimension and the others.
@@ -1038,6 +1096,10 @@ impl World {
             links: HashMap::new(),
             forwarders: HashMap::new(),
             tab: tablist::TabList::default(),
+            board: Default::default(),
+            glance: Default::default(),
+            functions: Default::default(),
+            stills: HashMap::new(),
             portals: portal_index::Portals::load(&folder),
             border: border::Border::load(&folder),
             crossing: Default::default(),
@@ -1119,6 +1181,10 @@ impl World {
         };
         let mut world = world;
         world.load_raids();
+        if dimension == Dimension::Overworld {
+            world.board.load(&world.dir);
+            world.functions.load(&world.dir, storage::data_packs(&world.dir).as_ref());
+        }
         (world, generated)
     }
 
@@ -1153,6 +1219,9 @@ impl World {
     }
 
     fn handle(&mut self, event: Event) {
+        let Some(event) = self.allowed_to_spectators(event) else {
+            return;
+        };
         match event {
             Event::Join {
                 id,
@@ -1171,14 +1240,7 @@ impl World {
             Event::Cross(traveller) => self.entity_comes(traveller),
             Event::PearlsVanish { owner } => self.pearls_vanish(owner),
             Event::Pearl { owner, to, pos } => self.pearl_calls(owner, to, pos),
-            Event::Errand(errand) => self.errand_comes(errand),
-            Event::Answer {
-                ticket,
-                tally,
-                more,
-            } => self.answered(ticket, tally, more),
-            Event::Fetch(fetch) => self.fetch_comes(fetch),
-            Event::Relay(relay) => self.relayed(relay),
+            Event::Command2(run) => self.go_on(run),
             Event::Save => self.save_all(),
             Event::Time { day_time } => self.clock_set(day_time),
             Event::Stopping { from, done } => self.stopped_sending(from, done),
@@ -1384,13 +1446,21 @@ impl World {
                 }
             }
             Event::Chat { id, message } => {
-                if let Some(p) = self.players.get(&id) {
-                    let line = format!("<{}> {message}", p.profile.name);
-                    info!("{line}");
-                    self.announce(system_chat(&line));
+                if self.players.contains_key(&id) {
+                    let line = Text::tr(
+                        "chat.type.text",
+                        "<%s> %s",
+                        vec![self.shown_name(id), message.as_str().into()],
+                    );
+                    info!("{}", line.plain());
+                    self.announce(chat(&line));
                 }
             }
             Event::Command { id, command } => self.command(id, &command),
+            Event::Suggest { id, request, text } => self.suggest(id, request, &text),
+            Event::ChangeMode { id, mode } => self.mode_asked(id, mode),
+            Event::Spectate { id, target } => self.spectator_clicked(id, target),
+            Event::SpectatorTeleport { id, to } => self.spectator_teleports(id, to),
             Event::Shutdown { done } => {
                 // The overworld, where shutdown starts, has the other dimensions save
                 // too; `done` waits for all of them.
@@ -1468,7 +1538,7 @@ impl World {
     /// everyone else.
     fn welcome(&mut self, id: i32) {
         let name = self.players[&id].profile.name.clone();
-        let mode = self.players[&id].mode;
+        let mode = (self.players[&id].mode, self.players[&id].previous_mode);
 
         let mut login = Writer::packet(clientbound::LOGIN)
             .i32(id)
@@ -1513,6 +1583,7 @@ impl World {
             self.broadcast(packet, Some(id));
         }
         self.send(id, player_data(id, &self.players[&id]));
+        self.greet_with_board(id);
         self.send_entities_to(id);
 
         self.update_view(id);
@@ -1533,7 +1604,14 @@ impl World {
         );
         self.mount_comes_along(id);
         self.pearls_come_along(id);
-        self.announce_except(system_chat(&format!("{name} joined the game")), id);
+        let shown = self.shown_name(id);
+        self.announce_except(
+            chat(
+                &Text::tr("multiplayer.player.joined", "%s joined the game", vec![shown])
+                    .with("color", "yellow"),
+            ),
+            id,
+        );
         info!(name, "joined the world ({} online)", self.players.len());
     }
 
@@ -1574,7 +1652,11 @@ impl World {
             );
         }
         let name = player.profile.name.clone();
-        self.announce(system_chat(&format!("{name} left the game")));
+        let shown = self.dressed(&name, name.as_str().into());
+        self.announce(chat(
+            &Text::tr("multiplayer.player.left", "%s left the game", vec![shown])
+                .with("color", "yellow"),
+        ));
         info!(name, "left the game ({} online)", self.players.len());
     }
 
@@ -2657,7 +2739,7 @@ pub(super) fn chunk_of(pos: [f64; 3]) -> (i32, i32) {
 /// The spawn information shared by the login and respawn packets.
 fn spawn_info(
     packet: Writer,
-    mode: u8,
+    (mode, previous): (u8, Option<u8>),
     dimension: Dimension,
     death: Option<(&str, BlockPos)>,
 ) -> Writer {
@@ -2666,7 +2748,7 @@ fn spawn_info(
         .string(dimension.name())
         .i64(0) // hashed seed
         .varint(i32::from(mode))
-        .varint(0) // previous game mode: none
+        .varint(previous.map_or(0, |m| i32::from(m) + 1)) // 0: none
         .bool(false) // debug world
         .bool(true); // flat world
     if let Some((dim, pos)) = death {
@@ -2691,6 +2773,13 @@ fn position_packet(pos: [f64; 3], yaw: f32, pitch: f32) -> Writer {
         .f32(yaw)
         .f32(pitch)
         .i32(0) // all values absolute
+}
+
+/// A text in chat.
+fn chat(text: &Text) -> Writer {
+    Writer::packet(clientbound::SYSTEM_CHAT)
+        .component(text)
+        .bool(false) // chat, not the action bar
 }
 
 fn system_chat(text: &str) -> Writer {

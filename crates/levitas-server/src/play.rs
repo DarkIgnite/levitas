@@ -439,10 +439,33 @@ fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
             id,
             message: r.string(256)?.to_owned(),
         },
-        serverbound::CHAT_COMMAND => Event::Command {
+        // The signatures of a signed one are not looked at: Levitas sends system chat.
+        serverbound::CHAT_COMMAND | serverbound::CHAT_COMMAND_SIGNED => Event::Command {
             id,
             command: r.string(32767)?.to_owned(),
         },
+        serverbound::COMMAND_SUGGESTION => Event::Suggest {
+            id,
+            request: r.varint()?,
+            text: r.string(32500)?.to_owned(),
+        },
+        serverbound::CHANGE_GAME_MODE => Event::ChangeMode {
+            id,
+            mode: r.varint()?,
+        },
+        // Zero is a click on nothing, other numbers are one more than the entity's.
+        serverbound::SPECTATOR_ACTION => Event::Spectate {
+            id,
+            target: r.varint()?.checked_sub(1).filter(|&t| t >= 0),
+        },
+        serverbound::TELEPORT_TO_ENTITY => {
+            let high = r.i64()? as u64;
+            let low = r.i64()? as u64;
+            Event::SpectatorTeleport {
+                id,
+                to: u128::from(high) << 64 | u128::from(low),
+            }
+        }
         _ => return Ok(None),
     };
     Ok(Some(event))

@@ -9,10 +9,12 @@
 use std::path::Path;
 
 use super::dimension::Dimension;
-use super::orders::{coordinate, Source};
+use super::commands::{fail, Args};
 use super::storage::{save_data, saved_data};
 use super::survival::Damage;
 use super::*;
+use crate::snbt::Parsed;
+use crate::text::Text;
 use levitas_nbt::Compound;
 
 /// The largest border, and the furthest its center may be.
@@ -183,20 +185,6 @@ impl Border {
     }
 }
 
-/// A time in ticks, or with a suffix in seconds (`s`) or days (`d`).
-fn time(word: &str) -> Option<i64> {
-    let (number, each) = match word.as_bytes().last()? {
-        b's' => (&word[..word.len() - 1], 20.0),
-        b'd' => (&word[..word.len() - 1], 24_000.0),
-        b't' => (&word[..word.len() - 1], 1.0),
-        _ => (word, 1.0),
-    };
-    let ticks = number.parse::<f64>().ok()? * each;
-    (0.0..=f64::from(i32::MAX))
-        .contains(&ticks)
-        .then_some(ticks.round() as i64)
-}
-
 impl World {
     pub(super) fn send_border(&mut self, id: i32) {
         let packet = self.border.packet();
@@ -252,128 +240,237 @@ impl World {
         let spawn = super::block_index::cell_of(self.spawn);
         radius > 0 && (pos.x - spawn.x).abs().max((pos.z - spawn.z).abs()) <= radius
     }
+}
 
-    /// `/worldborder ...`, for the border of this dimension.
-    pub(super) fn worldborder_command(&mut self, src: &Source, args: &[&str]) -> String {
-        self.change_border(src, args).unwrap_or_else(|e| e)
-    }
+/// What came of changing a border: a translation key, its English, what goes into it, and
+/// the command's result.
+type Changed = Parsed<(&'static str, &'static str, Vec<Text>, i32)>;
 
-    fn change_border(&mut self, src: &Source, args: &[&str]) -> Result<String, String> {
-        const USAGE: &str = "Usage: /worldborder add|set <distance> [time], center <x> <z>, \
-                             damage amount|buffer <value>, get, warning distance|time <value>";
-        let number = |w: &str| w.parse::<f64>().ok().filter(|v| v.is_finite());
-        let positive = |w: &str| number(w).filter(|&v| v >= 0.0).ok_or(USAGE);
+fn wrong(key: &str, english: &str, with: Vec<Text>) -> Changed {
+    Err(fail(&format!("commands.worldborder.{key}"), english, with))
+}
+
+fn two(v: f64) -> Text {
+    format!("{v:.2}").into()
+}
+
+impl World {
+    /// Resizes the border to `size` within `ticks`.
+    fn resize_border(&mut self, size: f64, ticks: i64) -> Changed {
         let b = &mut self.border;
-        let (said, packet) = match args {
-            ["get"] => {
-                return Ok(format!(
-                    "The world border is currently {:.0} block(s) wide",
-                    b.size
-                ))
-            }
-            [what @ ("add" | "set"), distance, rest @ ..] if rest.len() < 2 => {
-                let distance = number(distance).ok_or(USAGE)?;
-                let ticks = match rest.first() {
-                    Some(t) => time(t).ok_or(USAGE)?,
-                    None => 0,
-                };
-                let size = if *what == "add" {
-                    b.size + distance
-                } else {
-                    distance
-                };
-                if size == b.size {
-                    return Err("Nothing changed. The world border is already that size".into());
-                }
-                if size < 1.0 {
-                    return Err("World border cannot be smaller than 1 block wide".into());
-                }
-                if size > WIDEST {
-                    return Err(format!(
-                        "World border cannot be bigger than {WIDEST:.0} blocks wide"
-                    ));
-                }
-                let how = match (ticks, size > b.size) {
-                    (0, _) => format!("Set the world border to {size:.1} block(s) wide"),
-                    (_, grows) => format!(
-                        "{} the world border to {size:.1} blocks wide over {:.1} second(s)",
-                        if grows { "Growing" } else { "Shrinking" },
-                        ticks as f64 / 20.0
-                    ),
-                };
-                b.target = size;
-                b.ticks = ticks;
-                if ticks == 0 {
-                    b.size = size;
-                }
-                (how, b.size_packet())
-            }
-            ["center", x, z] => {
-                let at = [coordinate(x, src.pos[0]), coordinate(z, src.pos[2])];
-                let [Some(x), Some(z)] = at else {
-                    return Err(USAGE.to_owned());
-                };
-                if x.abs() > FURTHEST || z.abs() > FURTHEST {
-                    return Err(format!(
-                        "World border cannot be further out than {FURTHEST:.0} blocks"
-                    ));
-                }
-                if b.center == [x, z] {
-                    return Err(
-                        "Nothing changed. The world border is already centered there".into(),
-                    );
-                }
-                b.center = [x, z];
-                (
-                    format!("Set the center of the world border to {x:.2}, {z:.2}"),
-                    Writer::packet(clientbound::SET_BORDER_CENTER).f64(x).f64(z),
-                )
-            }
-            ["damage", what @ ("amount" | "buffer"), value] => {
-                let value = positive(value)?;
-                let (old, name) = match *what {
-                    "amount" => (&mut b.damage, "damage to"),
-                    _ => (&mut b.buffer, "damage buffer to"),
-                };
-                if *old == value {
-                    return Err("Nothing changed. The world border damage is already that".into());
-                }
-                *old = value;
-                // The clients have no need to know.
-                return Ok(format!("Set the world border {name} {value:.2}"));
-            }
-            ["warning", "distance", value] => {
-                let value = value.parse().ok().filter(|&v: &i32| v >= 0).ok_or(USAGE)?;
-                if b.warning_blocks == value {
-                    return Err("Nothing changed. The world border warning is already that".into());
-                }
-                b.warning_blocks = value;
-                (
-                    format!("Set the world border warning distance to {value} block(s)"),
-                    Writer::packet(clientbound::SET_BORDER_WARNING_DISTANCE).varint(value),
-                )
-            }
-            ["warning", "time", value] => {
-                let value = time(value).ok_or(USAGE)? as i32;
-                if b.warning_time == value {
-                    return Err("Nothing changed. The world border warning is already that".into());
-                }
-                b.warning_time = value;
-                (
-                    format!("Set the world border warning time to {} ticks", value),
-                    Writer::packet(clientbound::SET_BORDER_WARNING_DELAY).varint(value),
-                )
-            }
-            _ => return Err(USAGE.to_owned()),
+        if size == b.size {
+            return wrong(
+                "set.failed.nochange",
+                "Nothing changed. The world border is already that size",
+                vec![],
+            );
+        }
+        if size < 1.0 {
+            return wrong(
+                "set.failed.small",
+                "World border cannot be smaller than 1 block wide",
+                vec![],
+            );
+        }
+        if size > WIDEST {
+            return wrong(
+                "set.failed.big",
+                "World border cannot be bigger than %s blocks wide",
+                vec![format!("{WIDEST:.0}").into()],
+            );
+        }
+        let grown = (size - b.size) as i32;
+        let wide = Text::from(format!("{size:.1}"));
+        let seconds = Text::from(format!("{:.1}", ticks as f64 / 20.0));
+        let said = match (ticks, size > b.size) {
+            (0, _) => (
+                "commands.worldborder.set.immediate",
+                "Set the world border to %s block(s) wide",
+                vec![wide],
+                grown,
+            ),
+            (_, true) => (
+                "commands.worldborder.set.grow",
+                "Growing the world border to %s blocks wide over %s seconds",
+                vec![wide, seconds],
+                grown,
+            ),
+            (_, false) => (
+                "commands.worldborder.set.shrink",
+                "Shrinking the world border to %s blocks wide over %s second(s)",
+                vec![wide, seconds],
+                grown,
+            ),
         };
+        b.target = size;
+        b.ticks = ticks;
+        if ticks == 0 {
+            b.size = size;
+        }
+        let packet = b.size_packet();
         self.broadcast(packet, None);
         Ok(said)
+    }
+
+    fn move_border(&mut self, [x, z]: [f64; 2]) -> Changed {
+        if x.abs() > FURTHEST || z.abs() > FURTHEST {
+            return wrong(
+                "set.failed.far",
+                "World border cannot be further out than %s blocks",
+                vec![format!("{FURTHEST:.0}").into()],
+            );
+        }
+        if self.border.center == [x, z] {
+            return wrong(
+                "center.failed",
+                "Nothing changed. The world border is already centered there",
+                vec![],
+            );
+        }
+        self.border.center = [x, z];
+        self.broadcast(
+            Writer::packet(clientbound::SET_BORDER_CENTER).f64(x).f64(z),
+            None,
+        );
+        Ok((
+            "commands.worldborder.center.success",
+            "Set the center of the world border to %s, %s",
+            vec![two(x), two(z)],
+            0,
+        ))
+    }
+
+    fn harm_border(&mut self, buffer: bool, value: f64) -> Changed {
+        let b = &mut self.border;
+        let old = if buffer { &mut b.buffer } else { &mut b.damage };
+        if *old == value {
+            return match buffer {
+                true => wrong(
+                    "damage.buffer.failed",
+                    "Nothing changed. The world border damage buffer is already that distance",
+                    vec![],
+                ),
+                false => wrong(
+                    "damage.amount.failed",
+                    "Nothing changed. The world border damage is already that amount",
+                    vec![],
+                ),
+            };
+        }
+        *old = value;
+        // The clients have no need to know.
+        let said = match buffer {
+            true => (
+                "commands.worldborder.damage.buffer.success",
+                "Set the world border damage buffer to %s block(s)",
+            ),
+            false => (
+                "commands.worldborder.damage.amount.success",
+                "Set the world border damage to %s per block each second",
+            ),
+        };
+        Ok((said.0, said.1, vec![two(value)], value as i32))
+    }
+
+    fn warn_border(&mut self, time: bool, value: i32) -> Changed {
+        let b = &mut self.border;
+        let old = if time {
+            &mut b.warning_time
+        } else {
+            &mut b.warning_blocks
+        };
+        if *old == value {
+            return match time {
+                true => wrong(
+                    "warning.time.failed",
+                    "Nothing changed. The world border warning is already that amount of time",
+                    vec![],
+                ),
+                false => wrong(
+                    "warning.distance.failed",
+                    "Nothing changed. The world border warning is already that distance",
+                    vec![],
+                ),
+            };
+        }
+        *old = value;
+        let packet = if time {
+            clientbound::SET_BORDER_WARNING_DELAY
+        } else {
+            clientbound::SET_BORDER_WARNING_DISTANCE
+        };
+        self.broadcast(Writer::packet(packet).varint(value), None);
+        Ok(match time {
+            true => (
+                "commands.worldborder.warning.time.success",
+                "Set the world border warning time to %s second(s)",
+                vec![format!("{:.1}", f64::from(value) / 20.0).into()],
+                value,
+            ),
+            false => (
+                "commands.worldborder.warning.distance.success",
+                "Set the world border warning distance to %s block(s)",
+                vec![value.into()],
+                value,
+            ),
+        })
+    }
+}
+
+impl Args<'_> {
+    /// `/worldborder ...`, for the border of the dimension it runs in.
+    pub(super) async fn border(self) -> Parsed<i32> {
+        let at = self.src.dimension;
+        let value = |name: &str| self.number::<f64>(name).unwrap_or(0.0);
+        let what = self.after("worldborder");
+        if what == "get" {
+            let size = self.cx.at(at, |w| w.border.size).await?;
+            self.answer(
+                "commands.worldborder.get",
+                "The world border is currently %s block(s) wide",
+                vec![format!("{size:.0}").into()],
+            )
+            .await;
+            return Ok((size + 0.5).floor() as i32);
+        }
+        let (key, english, with, result) = match what {
+            "center" => {
+                let to = self.flat("pos")?;
+                self.cx.at(at, move |w| w.move_border(to)).await??
+            }
+            "damage" => {
+                let buffer = self.has("buffer");
+                let v = value(if buffer { "distance" } else { "damagePerBlock" });
+                self.cx.at(at, move |w| w.harm_border(buffer, v)).await??
+            }
+            "warning" => {
+                let time = self.after("warning") == "time";
+                let v = match time {
+                    true => self.ticks("time"),
+                    false => self.int("distance", 0),
+                };
+                self.cx.at(at, move |w| w.warn_border(time, v)).await??
+            }
+            _ => {
+                let (add, distance) = (what == "add", value("distance"));
+                let ticks = self.get("time").map_or(0, |_| self.ticks("time"));
+                self.cx
+                    .at(at, move |w| {
+                        let from = if add { w.border.size } else { 0.0 };
+                        w.resize_border(from + distance, i64::from(ticks))
+                    })
+                    .await??
+            }
+        };
+        self.say(key, english, with).await;
+        Ok(result)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::crossing_tests::Realm;
+    use super::super::orders::Source;
     use super::*;
 
     fn dir(name: &str) -> std::path::PathBuf {
@@ -455,14 +552,5 @@ mod tests {
         assert!(w.is_protected(16, at(16, -16)));
         assert!(!w.is_protected(16, at(17, 0)));
         assert!(!w.is_protected(0, at(0, 0)));
-    }
-
-    #[test]
-    fn times_have_units() {
-        assert_eq!(time("30"), Some(30));
-        assert_eq!(time("1.5s"), Some(30));
-        assert_eq!(time("2d"), Some(48_000));
-        assert_eq!(time("-1"), None);
-        assert_eq!(time("s"), None);
     }
 }

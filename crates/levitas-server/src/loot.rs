@@ -174,6 +174,59 @@ impl LootTables {
         true
     }
 
+    /// What table `name` gives, of whatever kind it is.
+    pub fn named(&self, name: &str, ctx: &mut LootContext) -> Option<Vec<Stack>> {
+        let mut out = Vec::new();
+        self.roll(self.table(name)?, ctx, &mut out);
+        Some(out)
+    }
+
+    /// What a table written out in a command gives.
+    pub fn inline(&self, table: Value, ctx: &mut LootContext) -> Vec<Stack> {
+        let mut out = Vec::new();
+        self.roll(&normalize(table, &serde_json::Map::new()), ctx, &mut out);
+        out
+    }
+
+    /// Runs an item modifier, or a list of them, on a stack.
+    pub fn modify(&self, modifier: &Value, mut stack: Stack, ctx: &mut LootContext) -> Stack {
+        let list = match modifier {
+            Value::Array(all) => all.clone(),
+            one => vec![one.clone()],
+        };
+        let whole = serde_json::json!({ "modifier": list });
+        let whole = normalize(whole, &serde_json::Map::new());
+        for function in array(&whole["functions"]) {
+            if conditions(function, ctx) {
+                self.apply_to(function, &mut stack, ctx);
+            }
+        }
+        if stack.count <= 0 {
+            return Stack::EMPTY;
+        }
+        stack.with_count(stack.count.min(stack.max_stack()))
+    }
+
+    /// Every table there is.
+    pub fn names(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (kind, tables) in [
+            ("blocks", &self.blocks),
+            ("entities", &self.entities),
+            ("chests", &self.chests),
+            ("gameplay", &self.gameplay),
+            ("archaeology", &self.archaeology),
+            ("pots", &self.pots),
+        ] {
+            out.extend(tables.keys().map(|name| {
+                let path = name.strip_prefix("minecraft:").unwrap_or(name);
+                format!("minecraft:{kind}/{path}")
+            }));
+        }
+        out.sort();
+        out
+    }
+
     /// The table a `minecraft:loot_table` entry refers to.
     fn table(&self, name: &str) -> Option<&Value> {
         let path = name.strip_prefix("minecraft:").unwrap_or(name);
