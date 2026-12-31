@@ -332,7 +332,7 @@ pub(super) fn command_tree(op: bool) -> Writer {
     entities(&mut t, kill);
     let clear = t.literal(root, "clear", true);
     let who = player(&mut t, clear);
-    let item = t.argument(who, "item", command_argument::ITEM_STACK, Vec::new());
+    let item = t.argument(who, "item", command_argument::ITEM_PREDICATE, Vec::new());
     t.argument(item, "maxCount", integer, at_least(0));
 
     let pos = |t: &mut Tree, parent: usize, name: &'static str| {
@@ -495,7 +495,21 @@ pub(super) fn command_tree(op: bool) -> Writer {
         t.literal(who, "everything", true);
         let only = t.literal(who, "only", false);
         let name = command_argument::RESOURCE_LOCATION;
-        t.argument(only, "advancement", name, Vec::new());
+        let one = t.argument(only, "advancement", name, Vec::new());
+        // The rest of the line, as the names of some criteria are not single words.
+        t.argument(one, "criterion", word, vec![2]);
+        for branch in ["from", "through", "until"] {
+            let node = t.literal(who, branch, false);
+            t.argument(node, "advancement", name, Vec::new());
+        }
+    }
+    let recipe = t.literal(root, "recipe", false);
+    for what in ["give", "take"] {
+        let node = t.literal(recipe, what, false);
+        let who = player(&mut t, node);
+        t.literal(who, "*", true);
+        let name = command_argument::RESOURCE_LOCATION;
+        t.argument(who, "recipe", name, Vec::new());
     }
     execute_tree(&mut t, root);
 

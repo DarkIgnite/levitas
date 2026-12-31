@@ -415,6 +415,26 @@ impl Tree {
         y
     }
 
+    /// A criterion of an advancement, by both their names.
+    pub fn criterion(&self, advancement: &str, name: &str) -> Option<(usize, usize)> {
+        let a = self.index(advancement)?;
+        let c = self.list[a].criteria.iter().position(|c| c.name == name)?;
+        Some((a, c))
+    }
+
+    /// The advancements before one, the nearest first.
+    pub fn ancestors(&self, a: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(self.list[a].parent, |&a| self.list[a].parent)
+    }
+
+    /// Adds the advancements after one, each branch to its end before the next.
+    pub fn descendants(&self, a: usize, all: &mut Vec<usize>) {
+        for &child in &self.children[a] {
+            all.push(child);
+            self.descendants(child, all);
+        }
+    }
+
     pub fn index(&self, id: &str) -> Option<usize> {
         self.by_id.get(id).copied()
     }
@@ -1015,24 +1035,16 @@ impl World {
         }
     }
 
-    /// Grants or takes back an advancement, or all of them. Returns how many changed.
-    pub(super) fn advancement_by_command(
-        &mut self,
-        id: i32,
-        grant: bool,
-        only: Option<&str>,
-    ) -> usize {
+    /// Grants `which` to a player or takes them back. Returns how many changed.
+    pub(super) fn change_progress(&mut self, id: i32, grant: bool, which: &[usize]) -> usize {
         let t = tree();
         let Some(p) = self.players.get_mut(&id) else {
             return 0;
         };
-        let which: Vec<usize> = match only {
-            Some(name) => t.index(name).into_iter().collect(),
-            None => (0..t.list.len()).collect(),
-        };
         if grant {
             let open: Vec<usize> = which
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|&a| !p.advancements.is_done(a) && !t.list[a].criteria.is_empty())
                 .collect();
             let criteria: Vec<(usize, usize)> = open
@@ -1044,9 +1056,13 @@ impl World {
             }
             return open.len();
         }
-        let begun: Vec<usize> = which
-            .into_iter()
-            .filter(|&a| p.advancements.met.keys().any(|&(b, _)| a == b))
+        let which: HashSet<usize> = which.iter().copied().collect();
+        let begun: HashSet<usize> = p
+            .advancements
+            .met
+            .keys()
+            .map(|&(a, _)| a)
+            .filter(|a| which.contains(a))
             .collect();
         p.advancements.met.retain(|(a, _), _| !begun.contains(a));
         p.advancements.looked.clear();
@@ -1054,6 +1070,24 @@ impl World {
             self.sync_advancements(id, &[], true);
         }
         begun.len()
+    }
+
+    /// Grants a player one criterion or takes it back. Returns whether that changed it.
+    pub(super) fn change_criterion(&mut self, id: i32, grant: bool, key: (usize, usize)) -> bool {
+        let Some(p) = self.players.get_mut(&id) else {
+            return false;
+        };
+        if p.advancements.has(key.0, key.1) == grant {
+            return false;
+        }
+        if grant {
+            self.grant(id, &[key]);
+        } else {
+            p.advancements.met.remove(&key);
+            p.advancements.looked.clear();
+            self.sync_advancements(id, &[], true);
+        }
+        true
     }
 
     /// Sends the player the advancements they can now see that they had not been sent,

@@ -124,6 +124,7 @@ mod player_looks;
 mod player_spears;
 mod portal;
 mod portal_index;
+mod progress_commands;
 mod rabbits;
 mod raids;
 mod ranged;

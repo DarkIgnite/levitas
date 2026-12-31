@@ -590,11 +590,9 @@ fn fires(trigger: &str, w: &mut World, id: i32, c: &Compound) {
             rider.vehicle = Some(Box::new(boat));
             let test = predicate(c.get("player").unwrap()).clone();
             assert!(w.entity_passes(&Tag::Compound(test), &rider, None));
-            w.advancement_by_command(
-                id,
-                true,
-                Some("minecraft:husbandry/ride_a_boat_with_a_goat"),
-            );
+            let boat = "minecraft:husbandry/ride_a_boat_with_a_goat";
+            let key = super::advancements::tree().criterion(boat, "ride_a_boat_with_a_goat");
+            w.change_criterion(id, true, key.unwrap());
         }
         "summoned_entity" => {
             let set = predicate(c.get("entity").unwrap())

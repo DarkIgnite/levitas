@@ -10,9 +10,11 @@
 
 use super::dimension::Dimension;
 use super::effects::{effect_id, effect_name};
+use super::progress_commands::{recipe_words, Scope};
 use super::selectors::{by_dimension, full_name, mode_name, Selector};
 use super::*;
 use crate::enchanting::definition;
+use crate::item_syntax::{item_predicate, item_stack, ItemInput, ItemPredicate};
 use levitas_registry::Effect;
 
 /// Ticks to wait for other dimensions to answer.
@@ -150,14 +152,14 @@ pub enum Said {
 pub enum Order {
     Kill,
     Give {
-        item: i32,
+        stack: Stack,
         name: String,
         count: i32,
     },
     GameMode(u8),
-    /// Takes this item, or anything, up to so many; with 0 it only counts.
+    /// Takes items that pass, or anything, up to so many; with 0 it only counts.
     Clear {
-        item: Option<i32>,
+        item: Option<ItemPredicate>,
         limit: Option<i32>,
     },
     AddEffect(Effect),
@@ -192,10 +194,15 @@ pub enum Order {
         enchantment: i32,
         level: u32,
     },
-    /// Grants or takes back one advancement, or all.
+    /// Grants or takes back advancements.
     Advancement {
         grant: bool,
-        only: Option<String>,
+        scope: Scope,
+    },
+    /// Teaches or takes back a recipe, or all.
+    Recipe {
+        give: bool,
+        recipe: Option<String>,
     },
     Teleport {
         to: Dimension,
@@ -643,13 +650,13 @@ impl World {
         let p = self.players.get_mut(&id)?;
         Some(match order {
             Order::Kill | Order::Teleport { .. } => unreachable!("done above"),
-            &Order::Give { item, count, .. } => self.hand_out(id, item, count),
+            &Order::Give { stack, count, .. } => self.hand_out(id, stack, count),
             &Order::GameMode(mode) => {
                 self.set_game_mode(id, mode);
                 0
             }
-            &Order::Clear { item, limit } => {
-                let taken = self.take_items(id, item, limit);
+            Order::Clear { item, limit } => {
+                let taken = self.take_items(id, item.as_ref(), *limit);
                 if taken == 0 {
                     return None;
                 }
@@ -762,8 +769,14 @@ impl World {
                 self.send(id, update);
                 0
             }
-            Order::Advancement { grant, only } => {
-                match self.advancement_by_command(id, *grant, only.as_deref()) {
+            Order::Advancement { grant, scope } => {
+                match self.change_advancements(id, *grant, scope) {
+                    0 => return None,
+                    n => n as i64,
+                }
+            }
+            Order::Recipe { give, recipe } => {
+                match self.change_recipes(id, *give, recipe.as_deref()) {
                     0 => return None,
                     n => n as i64,
                 }
@@ -908,6 +921,7 @@ impl World {
             "advancement" => {
                 advancement_order(args).map(|(who, order)| self.give_order(src, who, order))
             }
+            "recipe" => recipe_order(args).map(|(who, order)| self.give_order(src, who, order)),
             _ => return None,
         };
         Some(run.unwrap_or_else(|e| e))
@@ -930,42 +944,42 @@ impl World {
         Ok(self.give_order(src, who, Order::GameMode(mode)))
     }
 
-    /// `/give <targets> <item> [count]`, and `/give <item> [count]` for oneself.
+    /// `/give <targets> <item> [count]`, and `/give <item> [count]` for oneself. The item
+    /// may have components, with spaces in them.
     fn give_command(&mut self, src: &Source, args: &[&str]) -> Result<String, String> {
         const USAGE: &str = "Usage: /give [player] <item> [count]";
-        let number = |w: &str| w.parse::<i32>().ok();
-        let (who, item, count) = match args {
-            [item] => ("@s", item, Some(1)),
-            [item, count] if number(count).is_some() => ("@s", item, number(count)),
-            [who, item] => (*who, item, Some(1)),
-            [who, item, count] => (*who, item, number(count)),
-            _ => return Err(USAGE.to_owned()),
+        let text = args.join(" ");
+        // Whichever makes sense: an item and perhaps a number, or a player before that.
+        let read = |text: &str| -> Result<(ItemInput, i32), String> {
+            let (input, used) = item_stack(text).map_err(|e| e.to_string())?;
+            let count = match text[used..].trim() {
+                "" => 1,
+                n => n.parse().ok().filter(|&n| n > 0).ok_or(USAGE)?,
+            };
+            Ok((input, count))
         };
-        let name = full_name(item);
-        let id = ItemInfo::id_of(&name)
-            .filter(|&i| i != 0)
-            .ok_or_else(|| format!("Unknown item: {name}"))?;
-        let count = count.filter(|&c| c > 0).ok_or(USAGE)?;
+        let (who, (input, count)) = match (read(&text), args.split_first()) {
+            (Ok(found), _) => ("@s", found),
+            (Err(_), Some((who, rest))) if !rest.is_empty() => (*who, read(&rest.join(" "))?),
+            (Err(e), _) => return Err(e),
+        };
+        let stack = input.stack(1);
+        let name = ItemInfo::get(input.item).map_or("", |i| i.name).to_owned();
         // A hundred stacks at most.
-        let most = 100 * ItemInfo::get(id).map_or(64, |i| i.max_stack as i32);
+        let most = 100 * stack.max_stack().max(1);
         if count > most {
             return Err(format!("Can't give more than {most} of [{name}]"));
         }
-        let order = Order::Give {
-            item: id,
-            name,
-            count,
-        };
-        Ok(self.give_order(src, who, order))
+        Ok(self.give_order(src, who, Order::Give { stack, name, count }))
     }
 
     /// Puts items into an inventory; what does not fit falls at the player's feet.
-    fn hand_out(&mut self, id: i32, item: i32, count: i32) -> i64 {
+    pub(super) fn hand_out(&mut self, id: i32, stack: Stack, count: i32) -> i64 {
         let Some(p) = self.players.get_mut(&id) else {
             return 0;
         };
         let pos = p.pos;
-        let (changed, mut left) = p.inventory.add(Stack::new(item, count));
+        let (changed, mut left) = p.inventory.add(stack.with_count(count));
         let updates: Vec<Writer> = changed
             .into_iter()
             .map(|slot| p.inventory.set_slot_packet(slot))
@@ -973,12 +987,10 @@ impl World {
         for update in updates {
             self.send(id, update);
         }
-        let most = ItemInfo::get(item)
-            .map_or(64, |i| i.max_stack as i32)
-            .max(1);
+        let most = stack.max_stack().max(1);
         while left > 0 {
             let some = left.min(most);
-            self.scatter_item([pos[0], pos[1] + 0.5, pos[2]], Stack::new(item, some));
+            self.scatter_item([pos[0], pos[1] + 0.5, pos[2]], stack.with_count(some));
             left -= some;
         }
         i64::from(count)
@@ -986,28 +998,22 @@ impl World {
 
     /// `/clear [targets] [item] [count]`.
     fn clear_command(&mut self, src: &Source, args: &[&str]) -> Result<String, String> {
+        const USAGE: &str = "Usage: /clear [player] [item] [count]";
         let who = args.first().copied().unwrap_or("@s");
-        let item = match args.get(1) {
-            Some(name) => {
-                let full = full_name(name);
-                let item = ItemInfo::id_of(&full).ok_or(format!("Unknown item: {full}"))?;
-                Some(item)
-            }
-            None => None,
-        };
-        let limit = match args.get(2) {
-            Some(n) => Some(
-                n.parse::<i32>()
-                    .ok()
-                    .filter(|&n| n >= 0)
-                    .ok_or("Usage: /clear [player] [item] [count]")?,
-            ),
-            None => None,
-        };
+        let rest = args.get(1..).unwrap_or_default().join(" ");
+        let (mut item, mut limit) = (None, None);
+        if !rest.is_empty() {
+            let (test, used) = item_predicate(&rest).map_err(|e| e.to_string())?;
+            item = Some(test);
+            limit = match rest[used..].trim() {
+                "" => None,
+                n => Some(n.parse().ok().filter(|&n: &i32| n >= 0).ok_or(USAGE)?),
+            };
+        }
         Ok(self.give_order(src, who, Order::Clear { item, limit }))
     }
 
-    fn take_items(&mut self, id: i32, item: Option<i32>, limit: Option<i32>) -> i64 {
+    fn take_items(&mut self, id: i32, item: Option<&ItemPredicate>, limit: Option<i32>) -> i64 {
         let Some(p) = self.players.get_mut(&id) else {
             return 0;
         };
@@ -1015,7 +1021,7 @@ impl World {
         let mut left = limit.unwrap_or(i32::MAX);
         for slot in 0..p.inventory.slots.len() {
             let stack = p.inventory.slots[slot];
-            if stack.is_empty() || item.is_some_and(|i| i != stack.item) {
+            if stack.is_empty() || item.is_some_and(|i| !i.matches(&stack)) {
                 continue;
             }
             if limit == Some(0) {
@@ -1548,24 +1554,20 @@ fn sound_order(src: &Source, args: &[&str]) -> Result<(String, Order), String> {
 
 /// `/advancement grant|revoke <targets> everything|only <advancement>`.
 fn advancement_order<'a>(args: &[&'a str]) -> Result<(&'a str, Order), String> {
-    const USAGE: &str =
-        "Usage: /advancement <grant|revoke> <targets> everything|only <advancement>";
     let [what @ ("grant" | "revoke"), who, which @ ..] = args else {
-        return Err(USAGE.to_owned());
+        return Err("Usage: /advancement <grant|revoke> <targets> ...".to_owned());
     };
-    let only = match which {
-        ["everything"] => None,
-        ["only", name] => {
-            let name = full_name(name);
-            if advancements::tree().index(&name).is_none() {
-                return Err(format!("Unknown advancement: {name}"));
-            }
-            Some(name)
-        }
-        _ => return Err(USAGE.to_owned()),
+    let (grant, scope) = (*what == "grant", Scope::parse(which)?);
+    Ok((who, Order::Advancement { grant, scope }))
+}
+
+/// `/recipe <give|take> <targets> <*|recipe>`.
+fn recipe_order<'a>(args: &[&'a str]) -> Result<(&'a str, Order), String> {
+    let [what @ ("give" | "take"), who, which @ ..] = args else {
+        return Err("Usage: /recipe <give|take> <targets> <*|recipe>".to_owned());
     };
-    let grant = *what == "grant";
-    Ok((who, Order::Advancement { grant, only }))
+    let (give, recipe) = (*what == "give", recipe_words(which)?);
+    Ok((who, Order::Recipe { give, recipe }))
 }
 
 /// What to tell whoever gave an order.
@@ -1596,6 +1598,8 @@ fn said(order: &Order, tally: &Tally, reply: &ReplyTo) -> String {
             Order::Advancement { .. } => {
                 "Nothing changed. There was no progress to grant or revoke".to_owned()
             }
+            Order::Recipe { give: true, .. } => "No new recipes were learned".to_owned(),
+            Order::Recipe { .. } => "No recipes could be forgotten".to_owned(),
             Order::Xp { .. } => "Cannot set experience points above the maximum points for \
                                  the player's current level"
                 .to_owned(),
@@ -1660,14 +1664,24 @@ fn said(order: &Order, tally: &Tally, reply: &ReplyTo) -> String {
         Order::Enchant { .. } => {
             format!("Applied enchantment to {players}")
         }
-        Order::Advancement { grant: true, only } => match only {
-            Some(name) => format!("Granted the advancement [{name}] to {players}"),
-            None => format!("Granted {n} advancements to {players}"),
-        },
-        Order::Advancement { only, .. } => match only {
-            Some(name) => format!("Revoked the advancement [{name}] from {players}"),
-            None => format!("Revoked {n} advancements from {players}"),
-        },
+        Order::Advancement { grant, scope } => {
+            let (did, to) = if *grant {
+                ("Granted", "to")
+            } else {
+                ("Revoked", "from")
+            };
+            match scope {
+                Scope::Only(name, None) => {
+                    format!("{did} the advancement [{name}] {to} {players}")
+                }
+                Scope::Only(name, Some(criterion)) => {
+                    format!("{did} criterion '{criterion}' of [{name}] {to} {players}")
+                }
+                _ => format!("{did} {n} advancements {to} {players}"),
+            }
+        }
+        Order::Recipe { give: true, .. } => format!("Unlocked {n} recipe(s) for {players}"),
+        Order::Recipe { .. } => format!("Took {n} recipe(s) from {players}"),
         Order::Teleport { to, pos, .. } => {
             if *pos == [0.0; 3] {
                 format!("Teleported {entities} to {}", to.name())
