@@ -24,9 +24,9 @@ mod breeding;
 mod breezes;
 mod brewing;
 mod building;
+mod cakes;
 mod camel_jockeys;
 mod camels;
-mod cakes;
 mod campfire;
 mod caravans;
 mod cats;
@@ -93,6 +93,10 @@ mod hoppers;
 mod horse_gear;
 mod horses;
 mod huge_mushroom;
+mod item_attributes;
+mod item_uses;
+#[cfg(test)]
+mod item_uses_tests;
 mod items;
 mod jockeys;
 mod jukebox;
@@ -670,6 +674,8 @@ struct Player {
     saved_extra: levitas_nbt::Compound,
     /// The enchantment attributes the client was last sent (None: send them again).
     sent_attributes: Option<attributes::Modifiers>,
+    /// What the items they hold and wear change (`item_attributes.rs`).
+    item_modifiers: Vec<(i32, attributes::Modifier)>,
     /// Tick the attack charge last started over (after an attack or switching items).
     attack_reset: u64,
     /// Hand and start tick of a bow being drawn.
@@ -800,6 +806,7 @@ impl Player {
             arrived: None,
             saved_extra: levitas_nbt::Compound::new(),
             sent_attributes: None,
+            item_modifiers: Vec::new(),
             attack_reset: 0,
             drawing: None,
             xp_level: 0,
@@ -1893,12 +1900,16 @@ impl World {
         } else {
             // Jump boost lets players fall further unhurt; slow falling saves them.
             let p = &self.players[&id];
-            let safe = 3.0 + f64::from(p.effect_level(levitas_registry::mob_effect::JUMP_BOOST));
+            use levitas_registry::attribute::{FALL_DAMAGE_MULTIPLIER, SAFE_FALL_DISTANCE};
+            let safe = p.with_items(SAFE_FALL_DISTANCE, 3.0)
+                + f64::from(p.effect_level(levitas_registry::mob_effect::JUMP_BOOST));
+            let share = p.with_items(FALL_DAMAGE_MULTIPLIER, 1.0);
             let slow = p
                 .effect(levitas_registry::mob_effect::SLOW_FALLING)
                 .is_some();
             if fallen > safe && !slow {
-                self.damage(id, (fallen - safe).ceil() as f32, survival::Damage::Fall);
+                let hurt = ((fallen - safe) * share).ceil() as f32;
+                self.damage(id, hurt, survival::Damage::Fall);
             }
         }
         if let Some((_, dy)) = moved {

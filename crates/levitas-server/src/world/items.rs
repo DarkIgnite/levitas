@@ -323,7 +323,8 @@ impl World {
             let in_lava = self
                 .loaded_block(cell)
                 .and_then(crate::blocks::fluid::fluid_at)
-                .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Lava);
+                .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Lava)
+                && !super::item_uses::resists(&item.stack, "minecraft:lava");
             if in_lava {
                 self.play_sound_at("minecraft:entity.generic.burn", item.pos, 0.4, 2.0, None);
                 self.spill_box(&item.stack, item.pos);

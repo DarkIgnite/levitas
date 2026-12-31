@@ -247,7 +247,10 @@ impl World {
             };
             let before = p.rode.replace((vehicle, at));
             if let Some((_, from)) = before.filter(|b| b.0 == vehicle && b.1 != at) {
-                let far = (0..3).map(|i| (at[i] - from[i]).powi(2)).sum::<f64>().sqrt();
+                let far = (0..3)
+                    .map(|i| (at[i] - from[i]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
                 // Longer than that it was moved, not ridden.
                 if far < 10.0 {
                     p.stats.custom(stat, cm(far));

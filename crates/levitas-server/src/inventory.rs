@@ -5,6 +5,7 @@ use levitas_nbt::{Compound, Tag};
 use levitas_protocol::{BlockPos, Writer};
 use levitas_registry::{component, ItemInfo, SyncedRegistry};
 
+use crate::components::full_id;
 use crate::enchanting::Enchantments;
 use crate::item_extras::{Applied, Extra};
 
@@ -283,8 +284,8 @@ impl Trim {
     /// A trim from its material and pattern names (`minecraft:gold`, `minecraft:bolt`).
     pub fn named(material: &str, pattern: &str) -> Option<Trim> {
         Some(Trim {
-            material: Self::registry("minecraft:trim_material")?.id_of(material)? as u16,
-            pattern: Self::registry("minecraft:trim_pattern")?.id_of(pattern)? as u16,
+            material: Self::registry("minecraft:trim_material")?.id_of(&full_id(material))? as u16,
+            pattern: Self::registry("minecraft:trim_pattern")?.id_of(&full_id(pattern))? as u16,
         })
     }
 
@@ -643,7 +644,7 @@ impl Stack {
                         Some(name) => ("!", name),
                         None => ("", key),
                     };
-                    let name = crate::components::full_id(name);
+                    let name = full_id(name);
                     full.insert(format!("{mark}{name}"), value.clone());
                 }
                 named = full;
@@ -714,8 +715,8 @@ impl Stack {
                 .and_then(|c| c.get("minecraft:potion_contents"))
                 .and_then(|p| match p {
                     // A potion name alone is the short form.
-                    Tag::String(name) => crate::potions::id(name),
-                    Tag::Compound(c) => crate::potions::id(c.str("potion")?),
+                    Tag::String(name) => crate::potions::id(&full_id(name)),
+                    Tag::Compound(c) => crate::potions::id(&full_id(c.str("potion")?)),
                     _ => None,
                 }),
             trim: components
@@ -738,7 +739,7 @@ impl Stack {
                 .and_then(|c| c.list("minecraft:suspicious_stew_effects"))
                 .and_then(|l| l.first()?.as_compound())
                 .and_then(|e| {
-                    let name = e.str("id")?;
+                    let name = full_id(e.str("id")?);
                     let id = levitas_registry::mob_effect::NAMES
                         .iter()
                         .position(|&n| n == name)?;
@@ -786,7 +787,7 @@ impl Stack {
                 .map(|a| a.clamp(0, 4) as u8),
             instrument: components
                 .and_then(|c| c.str("minecraft:instrument"))
-                .and_then(|n| instrument_registry()?.id_of(n))
+                .and_then(|n| instrument_registry()?.id_of(&full_id(n)))
                 .map(|i| i as u8),
         };
         stack.extra = components.and_then(|c| crate::item_extras::beyond(c, &stack));

@@ -23,7 +23,7 @@ pub struct Broken {
 }
 
 /// The stacks in a shulker box item, with their slots.
-fn contents(stack: &Stack) -> Vec<(usize, Stack)> {
+pub(super) fn contents(stack: &Stack) -> Vec<(usize, Stack)> {
     let Some(extra) = stack.extra.and_then(crate::item_extras::get) else {
         return Vec::new();
     };

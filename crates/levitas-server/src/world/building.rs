@@ -157,6 +157,9 @@ impl World {
                         if let Some(mut entity) = BlockEntity::for_block(state) {
                             super::bees::fill_from_item(&mut entity, &stack);
                             super::shulker_boxes::fill_from_item(&mut entity, &stack);
+                            if let BlockEntity::Chest(chest) = &mut entity {
+                                super::item_uses::fill_placed(self, chest, &stack);
+                            }
                             if let (BlockEntity::Pot(pot), Some(sides)) =
                                 (&mut entity, stack.sherds)
                             {

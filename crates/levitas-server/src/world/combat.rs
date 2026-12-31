@@ -80,7 +80,10 @@ impl World {
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
         let cooldown = p.attack_ticks(speed);
         let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
-        let base_damage = (damage + p.attack_bonus()).max(0.0);
+        let own = f64::from(damage + p.attack_bonus());
+        let base_damage = p
+            .with_items(levitas_registry::attribute::ATTACK_DAMAGE, own)
+            .max(0.0) as f32;
         let enchants = p.inventory.slots[slot].enchants;
         let mut damage = base_damage * (0.2 + (charge * charge) as f32 * 0.8)
             + self.enchant_damage(&enchants, target) * charge as f32;
@@ -99,12 +102,6 @@ impl World {
             && !sprint_hit
             && p.on_ground
             && item.is_some_and(|i| i.name.ends_with("_sword"));
-        let is_weapon = item.is_some_and(|i| {
-            i.name.ends_with("_sword")
-                || i.name.ends_with("_axe")
-                || i.name.ends_with("_trident")
-                || i.name == "minecraft:mace"
-        });
         let yaw = f64::from(p.yaw).to_radians();
         let away = [-yaw.sin(), yaw.cos()];
         let attacker_pos = p.pos;
@@ -162,9 +159,7 @@ impl World {
             let sweep_damage = SWEEP_DAMAGE + base_damage * edge / (edge + 1.0);
             self.sweep(attacker, target, pos, attacker_pos, away, sweep_damage);
         }
-        if is_weapon {
-            self.damage_item(attacker, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
-        }
+        self.weapon_used(attacker, slot);
     }
 
     /// Hits something that is neither a mob nor a player. Returns whether it is one.
@@ -344,5 +339,6 @@ fn within_reach(p: &Player, pos: [f64; 3], height: f64) -> bool {
     let (eye, _, _) = p.eye_ray();
     let centre = [pos[0], pos[1] + height / 2.0, pos[2]];
     let d: f64 = (0..3).map(|i| (eye[i] - centre[i]).powi(2)).sum();
-    d.sqrt() <= REACH
+    let id = levitas_registry::attribute::ENTITY_INTERACTION_RANGE;
+    d.sqrt() <= REACH + (p.with_items(id, 3.0) - 3.0).max(0.0)
 }

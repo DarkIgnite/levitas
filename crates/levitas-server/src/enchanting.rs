@@ -101,7 +101,10 @@ impl Enchantments {
         let c = c.compound("levels").unwrap_or(c);
         let mut e = Enchantments::NONE;
         for (name, tag) in c.iter() {
-            if let (Some(id), Some(level)) = (enchantment_id(name), tag.as_i64()) {
+            if let (Some(id), Some(level)) = (
+                enchantment_id(&crate::components::full_id(name)),
+                tag.as_i64(),
+            ) {
                 e.set(id, level.max(0) as u32);
             }
         }

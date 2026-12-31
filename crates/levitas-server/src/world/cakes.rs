@@ -38,7 +38,10 @@ impl World {
                 self.drop_at_block(pos, Stack::new(item, 1));
             }
         }
-        let eaten: u8 = prop(state, "bites").and_then(|b| b.parse().ok()).unwrap_or(0) + 1;
+        let eaten: u8 = prop(state, "bites")
+            .and_then(|b| b.parse().ok())
+            .unwrap_or(0)
+            + 1;
         let left = if eaten >= SLICES {
             block::AIR
         } else {

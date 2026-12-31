@@ -73,6 +73,8 @@ pub struct Chest {
     pub name: Option<&'static str>,
     /// The loot table it was filled from, until a player opens it.
     pub unopened: Option<Box<str>>,
+    /// The item predicate of what opens it, if it is locked.
+    pub lock: Option<Box<Compound>>,
 }
 
 /// Where a container no player opened yet keeps the loot table it was filled from.
@@ -172,6 +174,9 @@ impl BlockEntity {
         if let BlockEntity::Chest(c) = self {
             if let Some(name) = c.name {
                 nbt.insert("CustomName", name);
+            }
+            if let Some(lock) = &c.lock {
+                nbt.insert("lock", (**lock).clone());
             }
             if let Some(table) = &c.unopened {
                 nbt.insert(UNOPENED, &**table);
@@ -340,6 +345,7 @@ impl BlockEntity {
         }
         if let BlockEntity::Chest(c) = &mut entity {
             c.unopened = nbt.str(UNOPENED).map(Box::from);
+            c.lock = nbt.compound("lock").cloned().map(Box::new);
             c.name = nbt
                 .get("CustomName")
                 .and_then(|n| crate::names::intern(&crate::names::plain_text(n)));
@@ -393,6 +399,7 @@ impl BlockEntity {
                 cooldown: 0,
                 name: None,
                 unopened: None,
+                lock: None,
             }))
         };
         let chest = |kind| store(kind, CHEST_SLOTS);
@@ -776,6 +783,13 @@ impl World {
             ),
             _ => return false,
         };
+        if view
+            .parts()
+            .into_iter()
+            .any(|(part, _)| self.locked_to(id, part, title))
+        {
+            return true;
+        }
         for (part, _) in view.parts() {
             self.container_first_opened(id, part);
         }

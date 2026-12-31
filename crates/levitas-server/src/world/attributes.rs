@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 use levitas_registry::{attribute, ENCHANTMENTS_JSON};
 use serde_json::Value;
 
+use super::item_attributes::base_value;
 use super::*;
 
 /// A modifier as the attributes packet carries it: its ID, amount and operation.
@@ -105,18 +106,6 @@ fn level_value(v: &Value, level: u32) -> f64 {
     }
 }
 
-/// The value an attribute has with no modifiers, for a player.
-fn base_value(id: i32) -> f64 {
-    match id {
-        attribute::SUBMERGED_MINING_SPEED => 0.2,
-        attribute::SNEAKING_SPEED => 0.3,
-        attribute::BURNING_TIME => 1.0,
-        attribute::MAX_HEALTH => 20.0,
-        attribute::ATTACK_SPEED => 4.0,
-        _ => 0.0,
-    }
-}
-
 /// Whether an enchantment slot group (`mainhand`, `armor`, `any`, ...) covers `slot`.
 fn covers(group: &str, slot: &str) -> bool {
     group == slot
@@ -179,6 +168,42 @@ fn modifiers(p: &Player) -> Modifiers {
     let (armor, toughness) = armor(p);
     out.push((attribute::ARMOR, armor));
     out.push((attribute::ARMOR_TOUGHNESS, toughness));
+    // One an item changed is told of from then on, so that it can go back.
+    let before = p.sent_attributes.iter().flatten().map(|(a, _)| *a);
+    for id in p.item_modifiers.iter().map(|m| m.0).chain(before) {
+        if !out.iter().any(|(a, _)| *a == id) {
+            let own = match id {
+                attribute::MOVEMENT_SPEED => movement_speed(p),
+                _ => Vec::new(),
+            };
+            out.push((id, own));
+        }
+    }
+    for (id, modifier) in &p.item_modifiers {
+        if let Some((_, list)) = out.iter_mut().find(|(a, _)| a == id) {
+            list.push(modifier.clone());
+        }
+    }
+    out
+}
+
+/// What sprinting and effects do to walking: the client knows them by itself until it is
+/// told of the attribute.
+fn movement_speed(p: &Player) -> Vec<Modifier> {
+    use levitas_registry::mob_effect::{SLOWNESS, SPEED};
+    let mut out = Vec::new();
+    if p.sprinting {
+        out.push(("minecraft:sprinting".to_owned(), 0.3, 2));
+    }
+    for (name, effect, each) in [
+        ("minecraft:effect.speed", SPEED, 0.2),
+        ("minecraft:effect.slowness", SLOWNESS, -0.15),
+    ] {
+        let level = p.effect_level(effect);
+        if level > 0 {
+            out.push((name.to_owned(), each * f64::from(level), 2));
+        }
+    }
     out
 }
 
@@ -262,6 +287,7 @@ impl World {
 
     /// Sends a player their attributes if they changed.
     pub(super) fn sync_attributes(&mut self, id: i32) {
+        self.refresh_item_modifiers(id);
         let p = &self.players[&id];
         let now = modifiers(p);
         if p.sent_attributes.as_ref() == Some(&now) {

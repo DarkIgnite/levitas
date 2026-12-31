@@ -1303,11 +1303,14 @@ pub struct Acting {
     pub pos: [f64; 3],
     pub alive: bool,
     pub owner: Option<u128>,
+    /// The item in its hand and that item's own components: its weapon.
+    pub weapon: (i32, Option<crate::item_extras::Extra>),
 }
 
 impl Acting {
     pub fn new(id: i32, mob: &Mob) -> Self {
         Self {
+            weapon: super::equipment::weapon(mob),
             id,
             kind: mob.kind,
             pos: mob.pos,

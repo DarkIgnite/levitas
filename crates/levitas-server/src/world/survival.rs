@@ -245,6 +245,15 @@ pub fn health_packet(p: &Player) -> Writer {
 
 use crate::rules::Difficulty;
 
+/// Whether a worn stack is an elytra (or anything else with `minecraft:glider`) that is
+/// not worn out.
+fn glides(worn: &Stack) -> bool {
+    worn.has_component("minecraft:glider")
+        && worn
+            .info()
+            .is_some_and(|i| i.max_damage == 0 || worn.damage < i.max_damage - 1)
+}
+
 /// How long after a mob's hit a death still counts as killed by it (killed_by).
 const KILL_CREDIT_TICKS: u64 = 100;
 
@@ -288,9 +297,24 @@ impl World {
             amount
         };
         // A raised shield takes hits from mobs, players and their projectiles.
-        if let Some((from, axe)) = source.and_then(|s| self.attacker(s)) {
-            let axe = axe && matches!(kind, Damage::Player(_));
-            if kind.blockable() && self.shield_blocks(id, amount, from, axe) {
+        let mut amount = amount;
+        if let Some((from, disables)) = source.and_then(|s| self.attacker(s)) {
+            let melee = matches!(kind, Damage::Player(_) | Damage::Mob(_));
+            let disables = if melee { disables } else { 0.0 };
+            let left = kind
+                .blockable()
+                .then(|| self.shield_blocks(id, amount, from, disables, kind.type_name()))
+                .flatten();
+            // (Some items with `minecraft:blocks_attacks` stop a part of the blow only.)
+            if let Some(left) = left.filter(|&left| left > 0.0) {
+                self.stat(
+                    id,
+                    levitas_registry::stat_type::CUSTOM,
+                    levitas_registry::custom_stat::DAMAGE_BLOCKED_BY_SHIELD,
+                    ((amount - left) * 10.0).round() as i32,
+                );
+                amount = left;
+            } else if left.is_some() {
                 if let (
                     Some(attacker),
                     Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_) | Damage::Stab(_),
@@ -354,7 +378,7 @@ impl World {
             self.fox_defences.push((id, attacker));
         }
         let amount = if kind.reduced_by_armor() {
-            self.through_armor(id, amount)
+            self.through_armor(id, amount, kind.type_name())
         } else {
             amount
         };
@@ -507,22 +531,20 @@ impl World {
     /// What is left of `amount` after the player's armor, which wears down a little.
     /// Follows the wiki's formula: each armor point takes 4% off, less against hard
     /// hits unless the armor is tough.
-    fn through_armor(&mut self, id: i32, amount: f32) -> f32 {
+    fn through_armor(&mut self, id: i32, amount: f32, kind: &str) -> f32 {
         const ARMOR_SLOTS: [usize; 4] = [5, 6, 7, 8];
         let p = &self.players[&id];
         let (armor, toughness) = ARMOR_SLOTS
             .iter()
             .filter_map(|&slot| p.inventory.slots[slot].info())
             .fold((0.0, 0.0), |(a, t), i| (a + i.armor, t + i.toughness));
-        if armor <= 0.0 {
+        if p.inventory.slots[5..9].iter().all(Stack::is_empty) {
             return amount;
         }
         let wear = ((amount / 4.0).floor() as i32).max(1);
         for slot in ARMOR_SLOTS {
-            let worn = self.players[&id].inventory.slots[slot]
-                .info()
-                .is_some_and(|i| i.armor > 0.0);
-            if worn {
+            let worn = self.players[&id].inventory.slots[slot];
+            if super::item_uses::worn_down(&worn, kind) {
                 // Break events 49 to 52 are the head, chest, legs and feet slots.
                 let event = ENTITY_EVENT_HEAD_BREAK + (slot - 5) as i8;
                 self.damage_item(id, slot, wear, event);
@@ -764,10 +786,7 @@ impl World {
         let Some(p) = self.players.get_mut(&id) else {
             return;
         };
-        let elytra = p.inventory.slots[6].is_named("minecraft:elytra")
-            && p.inventory.slots[6]
-                .info()
-                .is_some_and(|i| p.inventory.slots[6].damage < i.max_damage - 1);
+        let elytra = glides(&p.inventory.slots[6]);
         // The client only asks while in the air; the server's view of the ground may be
         // a move behind, so it is not asked again.
         if !elytra || !p.alive {
@@ -779,11 +798,8 @@ impl World {
 
     /// Whether the player wears an elytra that still works.
     pub(super) fn wears_elytra(&self, id: i32) -> bool {
-        self.players.get(&id).is_some_and(|p| {
-            let chest = p.inventory.slots[6];
-            chest.is_named("minecraft:elytra")
-                && ItemInfo::get(chest.item).is_some_and(|i| chest.damage < i.max_damage - 1)
-        })
+        let worn = self.players.get(&id).map(|p| p.inventory.slots[6]);
+        worn.is_some_and(|s| glides(&s))
     }
 
     /// Chorus fruit: the eater goes to a random spot within `diameter` blocks across
@@ -937,9 +953,11 @@ impl World {
             || self.use_knowledge_book(id, hand)
             || self.empty_bundle(id, hand)
         {
+            self.leave_remainder(id, hand, held);
             return;
         }
-        if self.raise_shield(id, hand) {
+        let eaten = held.info().is_some_and(|i| i.consumable.is_some());
+        if !eaten && (self.wear_held(id, hand) || self.raise_shield(id, hand)) {
             return;
         }
         let tick = self.tick;
@@ -981,29 +999,11 @@ impl World {
         }
         if p.survival() {
             p.inventory.take(slot, 1);
-            // A bowl, bucket or bottle is left behind: in the hand if it is now empty.
-            if let Some(left) = consumable.remainder.and_then(ItemInfo::id_of) {
-                let left = Stack::new(left, 1);
-                if p.inventory.slots[slot].is_empty() {
-                    p.inventory.slots[slot] = left;
-                } else {
-                    let (changed, over) = p.inventory.add(left);
-                    let updates: Vec<Writer> = changed
-                        .into_iter()
-                        .map(|s| p.inventory.set_slot_packet(s))
-                        .collect();
-                    let pos = p.pos;
-                    for update in updates {
-                        self.send(id, update);
-                    }
-                    if over > 0 {
-                        self.scatter_item(pos, Stack::new(left.item, over));
-                    }
-                }
-            }
             let p = self.players.get_mut(&id).expect("player exists");
             let update = p.inventory.set_slot_packet(slot);
             self.send(id, update);
+            // A bowl, bucket or bottle is left behind: in the hand if it is now empty.
+            self.eaten_up(id, hand, &stack);
         }
         self.send(id, entity_event(id, ENTITY_EVENT_USE_ITEM_COMPLETE));
         for effect in stack

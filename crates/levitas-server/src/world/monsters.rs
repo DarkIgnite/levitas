@@ -750,6 +750,12 @@ impl World {
 
     /// Gives a player a push (knockback); the client moves itself.
     pub(super) fn push_player(&mut self, id: i32, velocity: [f64; 3]) {
+        // Some armour holds its ground, but for the way up.
+        let resists = self.players.get(&id).map_or(0.0, |p| {
+            p.with_items(levitas_registry::attribute::KNOCKBACK_RESISTANCE, 0.0)
+        });
+        let share = 1.0 - resists.clamp(-2.0, 1.0);
+        let velocity = [velocity[0] * share, velocity[1], velocity[2] * share];
         self.send(
             id,
             Writer::packet(clientbound::SET_ENTITY_MOTION)

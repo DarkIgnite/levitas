@@ -49,7 +49,7 @@ pub(super) fn hold(w: &mut World, id: i32, stack: Stack) -> usize {
     slot
 }
 
-fn state(name: &str) -> u16 {
+pub(super) fn state(name: &str) -> u16 {
     BlockInfo::by_name(name).unwrap().default_state
 }
 
@@ -242,8 +242,10 @@ fn a_cake_is_eaten_slice_by_slice_and_notes_and_talks_count() {
     w.use_item_on(id, 0, pos, 1, [0.5; 3], 9);
     assert_eq!(custom(&w, id, stat::TUNE_NOTEBLOCK), 1);
     w.set_block(pos, state("minecraft:campfire"));
-    w.block_entities
-        .insert(pos, BlockEntity::for_block(state("minecraft:campfire")).unwrap());
+    w.block_entities.insert(
+        pos,
+        BlockEntity::for_block(state("minecraft:campfire")).unwrap(),
+    );
     hold(&mut w, id, stack("minecraft:beef"));
     w.use_item_on(id, 0, pos, 1, [0.5; 3], 10);
     assert_eq!(custom(&w, id, stat::INTERACT_WITH_CAMPFIRE), 1);

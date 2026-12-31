@@ -215,6 +215,14 @@ pub(super) fn get(mob: &Mob, slot: usize) -> Stack {
     mob.gear.as_ref().map_or(Stack::EMPTY, |g| g.slots[slot])
 }
 
+/// The item in a mob's main hand and its own components.
+pub(super) fn weapon(mob: &Mob) -> (i32, Option<crate::item_extras::Extra>) {
+    mob.gear.as_ref().map_or((0, None), |g| {
+        let held = &g.slots[MAIN_HAND];
+        (held.item, held.extra)
+    })
+}
+
 /// Puts `stack` in `slot`, as spawned equipment.
 pub(super) fn set(mob: &mut Mob, slot: usize, stack: Stack) {
     gear(mob).slots[slot] = stack;

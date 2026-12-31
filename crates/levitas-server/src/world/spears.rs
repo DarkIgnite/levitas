@@ -658,7 +658,10 @@ fn strike_player(w: &mut World, player: i32, blow: &Blow) -> bool {
         if blow.kind.is_none() {
             w.dealt(by, damage);
         }
-    } else if w.shield_blocks(player, 0.0, blow.from, false) {
+    } else if w
+        .shield_blocks(player, 0.0, blow.from, 0.0, "minecraft:spear")
+        .is_some()
+    {
         return false;
     }
     let Some(p) = w.players.get(&player).filter(|p| p.alive) else {

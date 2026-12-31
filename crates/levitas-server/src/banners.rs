@@ -117,7 +117,7 @@ pub fn from_nbt(list: &[Tag]) -> Option<u32> {
         .iter()
         .filter_map(Tag::as_compound)
         .filter_map(|l| {
-            let pattern = reg.id_of(l.str("pattern")?)? as u16;
+            let pattern = reg.id_of(&crate::components::full_id(l.str("pattern")?))? as u16;
             let color = color_index(l.str("color").unwrap_or("white"))?;
             Some((pattern, color))
         })

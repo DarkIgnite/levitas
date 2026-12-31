@@ -119,7 +119,10 @@ mod tests {
     use levitas_registry::ItemInfo;
 
     fn stack(name: &str, count: i32) -> Stack {
-        Stack::new(ItemInfo::id_of(&format!("minecraft:{name}")).unwrap(), count)
+        Stack::new(
+            ItemInfo::id_of(&format!("minecraft:{name}")).unwrap(),
+            count,
+        )
     }
 
     #[test]

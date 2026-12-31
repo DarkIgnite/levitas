@@ -55,7 +55,7 @@ pub(super) fn end_stale_uses(w: &mut World) {
         });
         let blocking = p
             .blocking
-            .filter(|&(h, _)| holds(h, &|i| i.name == "minecraft:shield"));
+            .filter(|&(h, _)| super::shields::is_shield(&p.inventory.slots[p.hand_slot(h)]));
         let brushing = p
             .brushing
             .filter(|b| holds(b.hand, &|i| i.name == "minecraft:brush"));
