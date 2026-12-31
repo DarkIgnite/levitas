@@ -201,6 +201,9 @@ impl World {
                         notify_viewers = true;
                     }
                 }
+                if new_levels > 0 {
+                    self.beacon_built(pos, new_levels);
+                }
                 if level_changed {
                     self.send_beacon_update(pos);
                     self.dirty.insert(pos.chunk());

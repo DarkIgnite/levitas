@@ -4,13 +4,9 @@
 
 use levitas_nbt::{Compound, Tag};
 
-use super::command_players::ItemTest;
 use super::containers::View;
 use super::survival::Damage;
 use super::*;
-
-/// How far under smoke a campfire may be.
-const SMOKE: i32 = 5;
 
 impl mobs::Mob {
     /// Whoever hurt it last and that it has not forgotten.
@@ -329,7 +325,7 @@ impl World {
     pub(super) fn take_items(
         &mut self,
         id: i32,
-        test: Option<&ItemTest>,
+        test: Option<&crate::item_syntax::ItemPredicate>,
         limit: Option<i32>,
     ) -> i64 {
         let Some(p) = self.players.get_mut(&id) else {
@@ -347,7 +343,7 @@ impl World {
             .chain(std::iter::once(&mut p.inventory.carried))
             .chain(open);
         for s in all {
-            if s.is_empty() || !test.is_none_or(|t| t.fits(s)) {
+            if s.is_empty() || !test.is_none_or(|t| t.matches(s)) {
                 continue;
             }
             let n = match most {
@@ -366,10 +362,12 @@ impl World {
             }
         }
         if taken > 0 && most != 0 {
-            p.inventory.slots[0] = self.recipes.craft(&p.inventory.slots[1..5], 2);
+            let known = crate::rules::bool("limited_crafting").then_some(&p.recipe_book);
+            let grid = &p.inventory.slots[1..5];
+            p.inventory.slots[0] = crate::click::crafted(&self.recipes, grid, 2, known);
             if let Some(o) = &mut p.open {
                 if matches!(o.view, View::Crafting) {
-                    o.result = self.recipes.craft(&o.grid, 3);
+                    o.result = crate::click::crafted(&self.recipes, &o.grid, 3, known);
                 }
                 // The others show theirs again with the next item put in.
                 if let Some(i) = result {
@@ -389,17 +387,6 @@ impl World {
     /// Whether nothing is between a place and the sky.
     pub(super) fn sees_sky(&self, at: BlockPos) -> bool {
         self.dimension.has_sky() && self.light_at(at).is_some_and(|(sky, _)| sky == 15)
-    }
-
-    /// Whether a lit campfire smokes under a place.
-    pub(super) fn is_smoked(&self, at: BlockPos) -> bool {
-        (1..=SMOKE).any(|down| {
-            let state = self.loaded_block(BlockPos::new(at.x, at.y - down, at.z));
-            state.is_some_and(|s| {
-                blocks_name(s).ends_with("campfire")
-                    && crate::blocks::prop(s, "lit") == Some("true")
-            })
-        })
     }
 
     /// Whether a place is in a piece of a structure, by what vanilla or the generator
@@ -506,8 +493,4 @@ pub(super) fn spawn_packet(pos: BlockPos, (yaw, pitch): (f32, f32)) -> Writer {
         .position(pos)
         .f32(yaw)
         .f32(pitch)
-}
-
-fn blocks_name(state: u16) -> &'static str {
-    BlockInfo::of(state).name
 }

@@ -274,7 +274,10 @@ impl World {
             return false;
         };
         let stack = p.inventory.slots[slot];
-        if ItemInfo::get(stack.item).is_none_or(|i| i.name != "minecraft:armor_stand") {
+        if stack
+            .info()
+            .is_none_or(|i| i.name != "minecraft:armor_stand")
+        {
             return false;
         }
         let (yaw, survival) = (p.yaw, p.survival());

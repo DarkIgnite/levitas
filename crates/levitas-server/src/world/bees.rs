@@ -527,6 +527,16 @@ impl World {
                 tool.enchants.level_of("minecraft:silk_touch") > 0,
             )
         });
+        let (inside, tool) = (
+            match self.block_entities.get(&pos) {
+                Some(BlockEntity::Beehive(h)) => h.bees.len(),
+                _ => 0,
+            },
+            self.players
+                .get(&id)
+                .map_or(Stack::EMPTY, |p| p.inventory.held(p.held)),
+        );
+        self.nest_destroyed(id, state, tool, inside);
         let has_bees = matches!(
             self.block_entities.get(&pos),
             Some(BlockEntity::Beehive(h)) if !h.bees.is_empty()
@@ -605,7 +615,7 @@ impl World {
         if !is_hive(state) || honey(state) < MAX_HONEY {
             return false;
         }
-        match ItemInfo::get(stack.item).map_or("", |i| i.name) {
+        match stack.info().map_or("", |i| i.name) {
             "minecraft:shears" => {
                 if let Some(comb) = ItemInfo::id_of("minecraft:honeycomb") {
                     let at = [
@@ -664,7 +674,7 @@ impl World {
                 continue;
             }
             s.damage += 1;
-            if s.damage >= ItemInfo::get(s.item).map_or(0, |i| i.max_damage) {
+            if s.damage >= s.info().map_or(0, |i| i.max_damage) {
                 s = Stack::EMPTY;
             }
         }
@@ -715,7 +725,7 @@ impl World {
         let Some(p) = self.players.get(&id) else {
             return false;
         };
-        let held = ItemInfo::get(p.inventory.slots[slot].item).map_or("", |i| i.name);
+        let held = p.inventory.slots[slot].info().map_or("", |i| i.name);
         let survival = p.survival();
         match held {
             "minecraft:shears" => {
@@ -754,10 +764,12 @@ impl World {
     }
 
     /// Whether a campfire up to five blocks under the hive calms its bees.
-    fn campfire_below(&self, pos: BlockPos) -> bool {
+    pub(super) fn campfire_below(&self, pos: BlockPos) -> bool {
         (1..=5).any(|dy| {
             self.loaded_block(BlockPos::new(pos.x, pos.y - dy, pos.z))
-                .is_some_and(|s| blocks::name(s).ends_with("campfire"))
+                .is_some_and(|s| {
+                    blocks::name(s).ends_with("campfire") && blocks::prop(s, "lit") == Some("true")
+                })
         })
     }
 
@@ -812,7 +824,7 @@ impl World {
 /// The state a block item places: its `minecraft:block_state` component (a hive's
 /// honey level, say) set on top of `state`.
 pub(super) fn placed_state(state: u16, stack: &Stack) -> u16 {
-    let Some(components) = stack.extra.and_then(crate::item_extras::get) else {
+    let Some(components) = stack.extra.map(crate::item_extras::Extra::saved) else {
         return state;
     };
     let Some(props) = components.compound("minecraft:block_state") else {
@@ -832,7 +844,7 @@ pub(super) fn fill_from_item(entity: &mut BlockEntity, stack: &Stack) {
     let BlockEntity::Beehive(hive) = entity else {
         return;
     };
-    let Some(components) = stack.extra.and_then(crate::item_extras::get) else {
+    let Some(components) = stack.extra.map(crate::item_extras::Extra::saved) else {
         return;
     };
     let bees = components

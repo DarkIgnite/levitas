@@ -56,9 +56,7 @@ fn songs() -> &'static HashMap<String, (u64, u8)> {
 
 /// The song on a music disc: `minecraft:music_disc_cat` plays `minecraft:cat`.
 fn song_of(disc: Stack) -> Option<Song> {
-    let name = ItemInfo::get(disc.item)?
-        .name
-        .strip_prefix("minecraft:music_disc_")?;
+    let name = disc.info()?.name.strip_prefix("minecraft:music_disc_")?;
     let key = format!("minecraft:{name}");
     let &(ticks, comparator) = songs().get(&key)?;
     let id = SyncedRegistry::get("minecraft:jukebox_song")?.id_of(&key)? as i32;
@@ -280,7 +278,7 @@ impl World {
         let held = p.inventory.slots[slot];
         let survival = p.survival();
         if name == "minecraft:flower_pot" {
-            let Some(pot) = ItemInfo::get(held.item).and_then(|i| potted(i.name)) else {
+            let Some(pot) = held.info().and_then(|i| potted(i.name)) else {
                 return false;
             };
             self.set_block_updating(pos, pot);

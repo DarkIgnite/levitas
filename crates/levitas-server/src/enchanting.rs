@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-use levitas_protocol::{Reader, Writer};
+use levitas_protocol::Writer;
 use levitas_registry::{ItemInfo, SyncedRegistry, TagRegistry, ENCHANTMENTS_JSON};
 use serde_json::Value;
 
@@ -57,7 +57,10 @@ impl Enchantments {
             return;
         };
         if let Some(slot) = self.0.iter_mut().find(|(e, l)| *e == id && *l > 0) {
-            slot.1 = level;
+            // Level 0 is none: the slot is free again.
+            *slot = if level > 0 { (id, level) } else { (0, 0) };
+        } else if level == 0 {
+            // Nothing to take off.
         } else if let Some(slot) = self.0.iter_mut().find(|(_, l)| *l == 0) {
             *slot = (id, level);
         }
@@ -72,7 +75,8 @@ impl Enchantments {
         packet
     }
 
-    pub fn read(r: &mut Reader<'_>) -> std::io::Result<Self> {
+    #[cfg(test)]
+    pub fn read(r: &mut levitas_protocol::Reader<'_>) -> std::io::Result<Self> {
         let mut e = Enchantments::NONE;
         for _ in 0..r.varint()?.clamp(0, 64) {
             let id = r.varint()?;
@@ -101,7 +105,10 @@ impl Enchantments {
         let c = c.compound("levels").unwrap_or(c);
         let mut e = Enchantments::NONE;
         for (name, tag) in c.iter() {
-            if let (Some(id), Some(level)) = (enchantment_id(name), tag.as_i64()) {
+            if let (Some(id), Some(level)) = (
+                enchantment_id(&crate::components::full_id(name)),
+                tag.as_i64(),
+            ) {
                 e.set(id, level.max(0) as u32);
             }
         }

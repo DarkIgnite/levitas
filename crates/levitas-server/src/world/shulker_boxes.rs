@@ -19,12 +19,12 @@ pub struct Broken {
     pos: BlockPos,
     kind: i32,
     name: Option<&'static str>,
-    contents: Option<u32>,
+    contents: Option<crate::item_extras::Extra>,
 }
 
 /// The stacks in a shulker box item, with their slots.
-fn contents(stack: &Stack) -> Vec<(usize, Stack)> {
-    let Some(extra) = stack.extra.and_then(crate::item_extras::get) else {
+pub(super) fn contents(stack: &Stack) -> Vec<(usize, Stack)> {
+    let Some(extra) = stack.extra.map(crate::item_extras::Extra::saved) else {
         return Vec::new();
     };
     extra
@@ -40,7 +40,7 @@ fn contents(stack: &Stack) -> Vec<(usize, Stack)> {
 }
 
 /// The component handle that holds `items`, or `None` when they are all empty.
-fn pack(items: &[Stack]) -> Option<u32> {
+fn pack(items: &[Stack]) -> Option<crate::item_extras::Extra> {
     let list: Vec<Tag> = items
         .iter()
         .enumerate()
@@ -95,7 +95,8 @@ impl World {
     pub(super) fn keep_contents(&mut self, pos: BlockPos, stack: &mut Stack) {
         let fits = self.broken.as_ref().is_some_and(|b| {
             b.pos == pos
-                && ItemInfo::get(stack.item)
+                && stack
+                    .info()
                     .and_then(|i| BlockEntity::for_block(i.block))
                     .is_some_and(|e| e.type_id() == b.kind)
         });
@@ -107,9 +108,23 @@ impl World {
         }
     }
 
-    /// A box in item form was destroyed at `at`: what was in it falls out.
+    /// A box in item form was destroyed at `at`: what was in it falls out, for each of a
+    /// pile.
     pub(super) fn spill_box(&mut self, stack: &Stack, at: [f64; 3]) {
-        if ItemInfo::get(stack.item)
+        for _ in 0..stack.count.clamp(0, 99) {
+            self.spill_one(stack, at);
+        }
+    }
+
+    fn spill_one(&mut self, stack: &Stack, at: [f64; 3]) {
+        if crate::bundles::is_bundle(stack) {
+            for s in crate::bundles::contents(stack) {
+                self.scatter_item(at, s);
+            }
+            return;
+        }
+        if stack
+            .info()
             .is_none_or(|i| !levitas_registry::item_has_tag(i.name, "minecraft:shulker_boxes"))
         {
             return;
@@ -117,6 +132,28 @@ impl World {
         for (_, s) in contents(stack) {
             self.scatter_item(at, s);
         }
+    }
+
+    /// Using a bundle throws out what was put in last. Returns whether one is held.
+    pub(super) fn empty_bundle(&mut self, id: i32, hand: i32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let slot = p.hand_slot(hand);
+        if !p.alive || !crate::bundles::is_bundle(&p.inventory.slots[slot]) {
+            return false;
+        }
+        let Some(out) = crate::bundles::take(&mut p.inventory.slots[slot], None) else {
+            return true;
+        };
+        let (bundle, at) = (p.inventory.slots[slot], p.pos);
+        let update = p.inventory.set_slot_packet(slot);
+        self.send(id, update);
+        self.throw_from_player(id, out);
+        let sound = "minecraft:item.bundle.drop_contents";
+        self.play_sound_at(sound, at, 0.8, 0.8, Some(id));
+        self.stat(id, levitas_registry::stat_type::USED, bundle.item, 1);
+        true
     }
 
     /// In creative mode nothing drops, except a box with something in it.
@@ -148,7 +185,7 @@ impl World {
 
     /// A dispenser places a box in the block at `pos`, opening towards `up`.
     pub(super) fn place_shulker_box(&mut self, pos: BlockPos, up: Dir, stack: Stack) -> bool {
-        let Some(info) = ItemInfo::get(stack.item).filter(|i| i.block != block::AIR) else {
+        let Some(info) = stack.info().filter(|i| i.block != block::AIR) else {
             return false;
         };
         let state = with(info.block, "facing", up.name());

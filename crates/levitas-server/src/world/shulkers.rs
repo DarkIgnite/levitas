@@ -512,6 +512,17 @@ impl World {
     /// A bullet strikes a player or a mob: damage and Levitation (not for shulkers,
     /// which turn on the shulker that shot it instead).
     fn bullet_hits(&mut self, id: i32, b: &Bullet, hit: i32) {
+        let missile = super::deeds::Missile {
+            id,
+            name: "minecraft:shulker_bullet",
+            pos: b.pos,
+            kind: BULLET_DAMAGE_TYPE,
+            owner: None,
+        };
+        self.with_missile(missile, |w| w.bullet_strikes(id, b, hit));
+    }
+
+    fn bullet_strikes(&mut self, id: i32, b: &Bullet, hit: i32) {
         self.broadcast(items::remove_entity(id), None);
         self.play_sound_at("minecraft:entity.shulker_bullet.hit", b.pos, 1.0, 1.0, None);
         if !self.players.contains_key(&hit) {

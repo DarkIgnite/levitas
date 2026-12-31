@@ -535,6 +535,7 @@ impl World {
         }
         self.vibrations.raised += 1;
         if !self.makes_vibration(event, &cause) {
+            self.sneaked_past(event, at, &cause, warden);
             return;
         }
         if warden && event != Event::Flap {
@@ -566,6 +567,45 @@ impl World {
     /// Something happened to the block at `pos`.
     pub(super) fn block_event_heard(&mut self, event: Event, pos: BlockPos, cause: Cause) {
         self.game_event(event, centre(pos), cause);
+    }
+
+    /// Tells a player whose sneaking alone kept a sensor, shrieker or warden near `at`
+    /// from hearing an event.
+    fn sneaked_past(&mut self, event: Event, at: [f64; 3], cause: &Cause, warden: bool) {
+        let Some(Who::Player(id)) = cause.who else {
+            return;
+        };
+        if !event.muffled_by_sneaking() || !self.awaits(id, "minecraft:avoid_vibration") {
+            return;
+        }
+        if self
+            .players
+            .get(&id)
+            .is_none_or(|p| !p.sneaking || p.mode == GAME_MODE_SPECTATOR)
+        {
+            return;
+        }
+        let cell = cell_of(at);
+        let sensor = self
+            .block_index
+            .near(Watch::Sensor, at, CALIBRATED_RANGE + 1.0)
+            .into_iter()
+            .any(|pos| {
+                self.loaded_block(pos)
+                    .and_then(|s| Some((s, Kind::of(blocks::name(s))?)))
+                    .is_some_and(|(s, kind)| {
+                        Self::can_hear(s, kind)
+                            && distance(centre(cell), centre(pos)) <= kind.range()
+                    })
+            });
+        let heard = sensor
+            || (warden
+                && self.mobs.values().any(|m| {
+                    m.kind == mobs::MobKind::Warden && distance(m.pos, at) <= CALIBRATED_RANGE
+                }));
+        if heard {
+            self.vibration_avoided(id);
+        }
     }
 
     /// Whether who and what caused an event lets it be heard at all.
@@ -1142,7 +1182,8 @@ pub(super) fn using_block(
 ) {
     let before = (w.loaded_block(pos), w.vibrations.raised);
     let bone_meal = w.players.get(&player).is_some_and(|p| {
-        ItemInfo::get(p.inventory.slots[p.hand_slot(hand)].item)
+        p.inventory.slots[p.hand_slot(hand)]
+            .info()
             .is_some_and(|i| i.name == "minecraft:bone_meal")
     });
     act(w);

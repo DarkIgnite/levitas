@@ -17,6 +17,16 @@ const SOUND_CATEGORY_BLOCKS: i32 = 4;
 const WOODEN_BUTTON_TICKS: u64 = 30;
 const STONE_BUTTON_TICKS: u64 = 20;
 
+/// What came of using an item on a block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Used {
+    /// The item did something to the block, or was placed.
+    Item,
+    /// The block was used, whatever was held: a door, a chest.
+    Block,
+    Nothing,
+}
+
 impl World {
     pub(super) fn use_item_on(
         &mut self,
@@ -30,39 +40,75 @@ impl World {
         let Some(p) = self.players.get(&id) else {
             return;
         };
+        let held = p.inventory.slots[p.hand_slot(hand)];
+        let before = self.block(pos);
+        if self.on_cooldown(id, &held) {
+            self.resync_around(id, pos);
+            return self.ack(id, sequence);
+        }
+        let used = self.use_on_block(id, hand, pos, face, cursor);
+        self.ack(id, sequence);
+        match used {
+            Used::Item => self.item_used_on(id, pos, before, held),
+            Used::Block => self.block_clicked(id, pos, held),
+            Used::Nothing => {}
+        }
+    }
+
+    /// Uses what a player holds on a block, or the block itself.
+    fn use_on_block(
+        &mut self,
+        id: i32,
+        hand: i32,
+        pos: BlockPos,
+        face: i32,
+        cursor: [f32; 3],
+    ) -> Used {
+        let Some(p) = self.players.get(&id) else {
+            return Used::Nothing;
+        };
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
         let (alive, survival) = (p.alive, p.survival());
         let (yaw, pitch, sneaking) = (p.yaw, p.pitch, p.sneaking);
         let Some(face) = Dir::from_face(face).filter(|_| alive) else {
-            return self.ack(id, sequence);
+            return Used::Nothing;
         };
 
         if self.is_off_limits(id, pos) {
             self.resync_around(id, offset(pos, face));
-            return self.ack(id, sequence);
+            return Used::Nothing;
         }
 
         // Using a container or a door works unless sneaking with something in hand.
         let clicked = self.block(pos);
         let may_use = hand == 0 && !(sneaking && !stack.is_empty());
         if hand == 0 && self.use_bell(id, pos, clicked, face, cursor[1]) {
-            return self.ack(id, sequence);
+            return Used::Block;
         }
         if hand == 0 && self.use_fence(id, pos, clicked) {
-            return self.ack(id, sequence);
+            return Used::Block;
         }
         if self.use_hive(id, slot, pos, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
+        }
+        match self.use_vault(id, slot, pos, clicked) {
+            Some(true) => return Used::Item,
+            Some(false) => return Used::Block,
+            None => {}
         }
         if hand == 0 && super::kin::block_used(self, id, slot, pos, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
+        }
+        if may_use
+            && (self.open_container(id, pos, clicked)
+                || self.use_dragon_egg(pos, clicked)
+                || self.interact(id, pos, clicked))
+        {
+            return Used::Block;
         }
         if may_use
             && (self.use_sign(id, slot, pos, clicked)
-                || self.open_container(id, pos, clicked)
-                || self.use_dragon_egg(pos, clicked)
-                || self.interact(id, pos, clicked)
                 || self.use_farm_block(id, slot, pos, clicked)
                 || self.use_decorated_pot(id, slot, pos, clicked)
                 || self.use_shelf(id, slot, pos, clicked, face, cursor)
@@ -72,7 +118,7 @@ impl World {
                 || self.use_flower_pot(id, slot, pos, clicked)
                 || self.use_respawn_anchor(id, slot, pos, clicked))
         {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
 
         // In adventure mode what follows takes an item made for this block, but for lighting
@@ -82,7 +128,7 @@ impl World {
             && matches!(held, "minecraft:flint_and_steel" | "minecraft:fire_charge");
         if !lights && !self.may_place(id, slot, pos) {
             self.resync_around(id, offset(pos, face));
-            return self.ack(id, sequence);
+            return Used::Nothing;
         }
 
         if self.place_minecart(id, slot, pos)
@@ -90,19 +136,19 @@ impl World {
             || self.place_armor_stand(id, slot, pos, face)
             || self.place_crystal(id, slot, pos)
         {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
         if self.use_rocket_on(id, slot, pos, face) {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
         if !stack.is_empty() && self.start_brushing(id, hand, pos, face, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
         if !stack.is_empty() && self.use_tool_on_block(id, slot, pos, face, clicked) {
-            return self.ack(id, sequence);
+            return Used::Item;
         }
 
-        let block_state = ItemInfo::get(stack.item).map_or(block::AIR, |i| i.block);
+        let block_state = stack.info().map_or(block::AIR, |i| i.block);
         if !stack.is_empty() && block_state != block::AIR {
             let ctx = PlaceContext {
                 clicked: pos,
@@ -121,10 +167,13 @@ impl World {
                         if let Some(mut entity) = BlockEntity::for_block(state) {
                             super::bees::fill_from_item(&mut entity, &stack);
                             super::shulker_boxes::fill_from_item(&mut entity, &stack);
+                            if let BlockEntity::Chest(chest) = &mut entity {
+                                super::item_uses::fill_placed(self, chest, &stack);
+                            }
                             if let (BlockEntity::Pot(pot), Some(sides)) =
                                 (&mut entity, stack.sherds)
                             {
-                                pot.sherds = sides;
+                                pot.sherds = sides.map(i32::from);
                             }
                             if let BlockEntity::Banner(banner) = &mut entity {
                                 banner.patterns = stack.patterns;
@@ -144,6 +193,7 @@ impl World {
                         self.sign_placed(id, q);
                         self.try_build_golem(q);
                         super::kin::block_placed(self, id, q, placed);
+                        self.placed_block(id, q, stack);
                     }
                     let used = self.players[&id].inventory.slots[slot].item;
                     self.stat(id, levitas_registry::stat_type::USED, used, 1);
@@ -153,12 +203,13 @@ impl World {
                         let update = p.inventory.set_slot_packet(slot);
                         self.send(id, update);
                     }
+                    return Used::Item;
                 }
                 // Undo whatever the client predicted around the click.
                 _ => self.resync_around(id, offset(pos, face)),
             }
         }
-        self.ack(id, sequence);
+        Used::Nothing
     }
 
     /// Whether any of the blocks would overlap a player.
@@ -203,6 +254,9 @@ impl World {
         if self.use_bed(id, pos, state) {
             return true;
         }
+        if self.eat_cake(id, pos, state) {
+            return true;
+        }
         if !blocks::toggles(state) {
             return false;
         }
@@ -238,6 +292,8 @@ impl World {
         }
         if name == "minecraft:note_block" {
             self.tune_note_block(pos, state);
+            use levitas_registry::{custom_stat, stat_type};
+            self.stat(id, stat_type::CUSTOM, custom_stat::TUNE_NOTEBLOCK, 1);
             return true;
         }
         if name == "minecraft:daylight_detector" {
@@ -396,8 +452,8 @@ impl World {
             enchants: Default::default(),
             entity: Default::default(),
         });
-        for (item, count) in drops {
-            self.drop_at_block(pos, Stack::new(item, count));
+        for stack in drops {
+            self.drop_at_block(pos, stack);
         }
     }
 

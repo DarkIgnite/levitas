@@ -174,7 +174,7 @@ pub struct Fight {
 }
 
 impl Fight {
-    fn new(boss_bar: u128, gateways: Vec<i32>) -> Fight {
+    pub(super) fn new(boss_bar: u128, gateways: Vec<i32>) -> Fight {
         Fight {
             dragon: None,
             podium: None,

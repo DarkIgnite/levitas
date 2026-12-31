@@ -206,7 +206,9 @@ impl World {
             } else if let Some(i) = player_slot(p, slot) {
                 p.inventory.slots[i] = stack;
                 if (1..=4).contains(&i) {
-                    let made = self.recipes.craft(&p.inventory.slots[1..5], 2);
+                    let known = crate::rules::bool("limited_crafting").then_some(&p.recipe_book);
+                    let grid = &p.inventory.slots[1..5];
+                    let made = crate::click::crafted(&self.recipes, grid, 2, known);
                     p.inventory.slots[0] = made;
                 }
             }

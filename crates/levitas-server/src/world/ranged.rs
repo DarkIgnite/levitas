@@ -27,7 +27,7 @@ const TRIDENT_SPEED: f64 = 2.5;
 const TRIDENT_DAMAGE: f32 = 8.0;
 
 fn named(stack: Stack, name: &str) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == name)
+    stack.info().is_some_and(|i| i.name == name)
 }
 
 /// Entity data for a thrown trident: its Loyalty level and whether it glints.
@@ -75,8 +75,7 @@ impl World {
             return true;
         }
         if named(held, "minecraft:trident") {
-            let worn_out =
-                ItemInfo::get(held.item).is_some_and(|i| held.damage >= i.max_damage - 1);
+            let worn_out = held.info().is_some_and(|i| held.damage >= i.max_damage - 1);
             if p.alive && !worn_out {
                 p.drawing = Some((hand, tick));
             }
@@ -191,10 +190,12 @@ impl World {
                     pickup: survival && i == 0,
                     potion: loaded.potion.filter(|_| tipped),
                     pierce,
+                    weapon: Some(Box::new(crossbow)),
                     ..Default::default()
                 },
             );
         }
+        self.shot_crossbow(id, crossbow);
         let p = self.players.get_mut(&id).expect("player exists");
         p.inventory.slots[slot].charged = None;
         let update = p.inventory.set_slot_packet(slot);
@@ -241,7 +242,7 @@ impl World {
         }
         let mut thrown = trident;
         if survival {
-            if let Some(info) = ItemInfo::get(trident.item) {
+            if let Some(info) = trident.info() {
                 thrown.damage = (thrown.damage + 1).min(info.max_damage);
             }
             let p = self.players.get_mut(&id).expect("player exists");
@@ -305,7 +306,8 @@ impl World {
                 && self.weather.is_thundering()
                 && self.raining_at(open)
             {
-                self.strike_lightning(at);
+                let by = arrow.by_player.then_some(arrow.shooter);
+                self.strike_lightning_by(at, by);
                 self.play_sound_at("minecraft:item.trident.thunder", at, 5.0, 1.0, None);
             }
         }

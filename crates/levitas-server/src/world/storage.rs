@@ -602,6 +602,7 @@ impl Player {
         // Keep what Levitas does not manage (the ender chest, ...), minus what it
         // decides itself.
         let mut out = self.saved_extra.clone();
+        out.insert("recipeBook", self.recipe_book.to_nbt());
         for key in ["respawn", "LastDeathLocation", "previousPlayerGameType"] {
             out.remove(key);
         }
@@ -626,6 +627,9 @@ impl Player {
         self.saved_extra = nbt.clone();
         self.attributes =
             super::command_attributes::Tuned::read(nbt, super::command_attributes::base_of_player);
+        if let Some(book) = nbt.compound("recipeBook") {
+            self.recipe_book = super::recipe_book::RecipeBook::from_nbt(book);
+        }
         super::parrots::read_nbt(self, nbt);
         if let Some(mode) = nbt.int("playerGameType").filter(|m| (0..=3).contains(m)) {
             self.mode = mode as u8;
@@ -852,13 +856,26 @@ impl World {
             Some((pos, mut entity)) if pos.chunk() == (x, z) => {
                 let rolled = nbt.str("LootTable").is_some_and(|table| {
                     let seed = nbt.int("LootTableSeed").unwrap_or(0);
-                    self.loot.fill(table, seed, entity.items_mut())
+                    let asked = super::conditions::Asked {
+                        origin: Some([
+                            f64::from(pos.x) + 0.5,
+                            f64::from(pos.y) + 0.5,
+                            f64::from(pos.z) + 0.5,
+                        ]),
+                        ..Default::default()
+                    };
+                    let judge = |c: &levitas_nbt::Tag| self.passes(c, &asked);
+                    self.loot
+                        .fill_with(table, seed, entity.items_mut(), Some(&judge))
                 });
                 if matches!(&entity, BlockEntity::Crafter(c) if c.open_left > 0) {
                     self.open_crafters.push(pos);
                 }
                 self.block_entities.insert(pos, entity);
                 if rolled {
+                    if let Some(BlockEntity::Chest(c)) = self.block_entities.get_mut(&pos) {
+                        c.unopened = nbt.str("LootTable").map(Box::from);
+                    }
                     self.draw_loot_maps(pos);
                 }
                 rolled

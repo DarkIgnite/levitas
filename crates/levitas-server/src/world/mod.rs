@@ -25,6 +25,7 @@ mod breeding;
 mod breezes;
 mod brewing;
 mod building;
+mod cakes;
 mod camel_jockeys;
 mod camels;
 mod campfire;
@@ -43,9 +44,11 @@ mod command_runs;
 mod command_tests;
 mod command_world;
 mod commands;
+mod conditions;
 mod conduit;
 mod containers;
 mod conversions;
+mod cooldowns;
 mod copper;
 mod copper_golems;
 mod crafter;
@@ -56,12 +59,18 @@ mod crossing;
 mod crossing_tests;
 mod crystals;
 mod deaths;
+mod deeds;
 mod devices;
 pub mod dimension;
 mod dispensing;
+mod doings;
+#[cfg(test)]
+mod doings_tests;
 mod dolphins;
 mod dragon;
 mod dragon_egg;
+#[cfg(test)]
+mod earning_tests;
 mod effects;
 mod enchanting_table;
 mod end_fight;
@@ -99,6 +108,10 @@ mod hoppers;
 mod horse_gear;
 mod horses;
 mod huge_mushroom;
+mod item_attributes;
+mod item_uses;
+#[cfg(test)]
+mod item_uses_tests;
 mod items;
 mod jockeys;
 mod jukebox;
@@ -106,6 +119,9 @@ mod kin;
 mod leads;
 mod lectern;
 mod llamas;
+#[cfg(test)]
+mod loot_tests;
+mod mace;
 #[cfg(test)]
 mod machine_tests;
 mod maps;
@@ -116,6 +132,7 @@ mod monsters;
 mod natural_spawning;
 mod nature;
 mod news;
+mod numbers;
 mod ocelots;
 #[cfg(test)]
 mod operator_edge_tests;
@@ -139,9 +156,11 @@ mod player_spears;
 mod portal;
 mod portal_index;
 mod predicates;
+mod progress_commands;
 mod rabbits;
 mod raids;
 mod ranged;
+pub mod recipe_book;
 mod redstone;
 #[cfg(test)]
 mod redstone_machines;
@@ -170,6 +189,7 @@ mod stats;
 mod storage;
 mod stores;
 mod sulfur;
+mod sulfur_cubes;
 mod survival;
 mod tablist;
 mod targets;
@@ -177,15 +197,18 @@ mod teams;
 mod thrown;
 mod time;
 mod tnt;
+mod totems;
 mod touch;
 mod towing;
 pub mod travel;
 mod tripwire;
+mod vaults;
 mod vehicles;
 mod vibrations;
 mod village_life;
 mod villagers;
 mod wardens;
+mod ways;
 mod weather;
 mod withers;
 mod wolf_armor;
@@ -213,7 +236,7 @@ use tracing::{info, warn};
 
 use crate::connection::Profile;
 use crate::flat::FlatGenerator;
-use crate::inventory::{Inventory, Stack, CRAFTING_GRID, HOTBAR, OFFHAND, SLOTS};
+use crate::inventory::{Claim, Inventory, Stack, CRAFTING_GRID, HOTBAR, OFFHAND, SLOTS};
 use crate::loot::{LootContext, LootTables};
 use crate::recipes::Recipes;
 use crate::rng::Rng;
@@ -227,6 +250,8 @@ pub use storage::uuid_string;
 pub use storage::WorldKind;
 use storage::{LevelData, AUTOSAVE_TICKS, UNLOAD_TICKS};
 use survival::MAX_HEALTH;
+/// Whether an item is a map that leads somewhere, once drawn.
+pub use villagers::is_explorer_map;
 
 /// Chunk radius sent around each player.
 /// How many chunks around them players see, from `view-distance`.
@@ -267,6 +292,12 @@ const RELEASE_USE_ITEM: i32 = 5;
 const SWAP_HANDS: i32 = 6;
 const STAB: i32 = 7;
 const SPECTATOR: u8 = 3;
+/// How many items a player may throw from the creative inventory in this many ticks. The
+/// wiki has no number: more than anyone clicks.
+const CREATIVE_DROPS: u32 = 100;
+const CREATIVE_DROPS_TICKS: u64 = 100;
+/// Up to how many points of wear Unbreaking has its say about each one.
+const MOST_WEAR_ROLLS: i32 = 10_000;
 /// Creative clients set this slot to drop an item from the inventory screen.
 const CREATIVE_DROP_SLOT: i16 = -1;
 
@@ -388,7 +419,8 @@ pub enum Event {
     CreativeSlot {
         id: i32,
         slot: i16,
-        stack: Stack,
+        /// The item in its saved form, `None` for an emptied slot.
+        item: Option<Box<levitas_nbt::Compound>>,
     },
     /// A click in an open container. The client reports the resulting slots, which the
     /// server trusts for now (no server-side click simulation yet).
@@ -398,8 +430,8 @@ pub enum Event {
         slot: i16,
         button: u8,
         mode: i32,
-        changed: Vec<(i16, Stack)>,
-        carried: Stack,
+        changed: Vec<(i16, Claim)>,
+        carried: Claim,
     },
     /// The pages written in a book and quill, and its title when signed.
     EditBook {
@@ -428,7 +460,31 @@ pub enum Event {
         slot: i32,
         enabled: bool,
     },
-    /// One of a window's buttons, such as an enchanting table's slots.
+    /// A recipe picked in the recipe book, once or as often as there is enough for.
+    PlaceRecipe {
+        id: i32,
+        window: i32,
+        recipe: i32,
+        all: bool,
+    },
+    /// The player scrolled to an item of a bundle in the open window (-1: to none).
+    BundlePick {
+        id: i32,
+        slot: i32,
+        item: i32,
+    },
+    /// One of the four recipe books opened or closed, or its filter switched.
+    RecipeBookSettings {
+        id: i32,
+        book: i32,
+        open: bool,
+        filter: bool,
+    },
+    /// A new recipe looked at in the book.
+    RecipeSeen {
+        id: i32,
+        recipe: i32,
+    },
     ContainerButton {
         id: i32,
         window: i32,
@@ -700,6 +756,8 @@ struct Player {
     sent_attributes: Option<attributes::Modifiers>,
     /// What `/attribute` changed.
     attributes: command_attributes::Tuned,
+    /// What the items they hold and wear change (`item_attributes.rs`).
+    item_modifiers: Vec<(i32, attributes::Modifier)>,
     /// Tick the attack charge last started over (after an attack or switching items).
     attack_reset: u64,
     /// Hand and start tick of a bow being drawn.
@@ -722,14 +780,15 @@ struct Player {
     /// Ticks spent standing in a portal, and ticks until one may take them again.
     portal_ticks: u32,
     portal_cooldown: u32,
-    /// The tick from which an ender pearl can be thrown again.
-    pearl_ready: u64,
+    /// What cannot be used again yet.
+    cooldowns: cooldowns::Cooldowns,
+    ways: ways::Ways,
     /// Whether they are watching the credits, on their way out of the End.
     credits: bool,
-    /// The tick from which chorus fruit can be eaten again.
-    chorus_ready: u64,
     /// The boat or minecart the player sits in.
     riding: Option<i32>,
+    /// What they ride, and where it was a tick ago (`stats.rs`).
+    rode: Option<(i32, [f64; 3])>,
     /// Whether the player holds the forward key (to push a minecart).
     forward: bool,
     /// The movement keys held, as the Player Input packet's flags (`riding_input.rs`).
@@ -772,11 +831,16 @@ struct Player {
     /// Which advancement criteria the player has met, and which they were shown.
     pub advancements: advancements::Progress,
     pub stats: stats::Stats,
-    /// The type of the last mob that hurt the player, for the killed-by statistics.
     /// The type of mob that last hurt the player, and when (for killed_by).
     pub hurt_by: Option<(i32, u64)>,
     /// The parrots on the left and right shoulder, saved whole as vanilla saves them.
     pub shoulders: [Option<levitas_nbt::Compound>; 2],
+    /// The recipes they know, and how they have their recipe book open.
+    pub recipe_book: recipe_book::RecipeBook,
+    /// The item scrolled to in a bundle: the bundle's window slot and the item's place.
+    bundle_pick: Option<(usize, usize)>,
+    /// Since when, and how many, items were thrown from the creative inventory.
+    creative_drops: (u64, u32),
 }
 
 impl Player {
@@ -833,6 +897,7 @@ impl Player {
             saved_extra: levitas_nbt::Compound::new(),
             sent_attributes: None,
             attributes: Default::default(),
+            item_modifiers: Vec::new(),
             attack_reset: 0,
             drawing: None,
             xp_level: 0,
@@ -846,10 +911,11 @@ impl Player {
             active: std::time::Instant::now(),
             portal_ticks: 0,
             portal_cooldown: 0,
-            pearl_ready: 0,
+            cooldowns: Default::default(),
+            ways: Default::default(),
             credits: false,
-            chorus_ready: 0,
             riding: None,
+            rode: None,
             forward: false,
             input: 0,
             blocking: None,
@@ -874,6 +940,9 @@ impl Player {
             stats: stats::Stats::default(),
             hurt_by: None,
             shoulders: [None, None],
+            recipe_book: recipe_book::RecipeBook::default(),
+            bundle_pick: None,
+            creative_drops: (0, 0),
         }
     }
 
@@ -915,7 +984,7 @@ impl Player {
         ];
         let reach = if self.survival() { 4.5 } else { 5.0 };
         let id = levitas_registry::attribute::BLOCK_INTERACTION_RANGE;
-        let reach = self.attributes.apply(id, 4.5, reach);
+        let reach = self.attribute(id, reach);
         (eye, look, reach)
     }
 
@@ -972,6 +1041,16 @@ struct World {
     mobs: HashMap<i32, mobs::Mob>,
     /// The mob whose turn it is: `tick_mobs` takes it out of `mobs` meanwhile.
     acting: Option<mobs::Acting>,
+    /// The projectile that hits right now, while its damage is dealt (`deeds.rs`).
+    missile: Option<deeds::Missile>,
+    /// The blow that kills the mob dying right now: its damage type, and the entity
+    /// behind it.
+    blow: Option<(String, Option<i32>)>,
+    /// Whether a charged creeper blows up right now and no mob has lost its head to it
+    /// yet: only the first does.
+    head_due: bool,
+    /// Whether the blow being struck right now is a mace's smash (`mace.rs`).
+    smashing: bool,
     /// What the acting mob gets back for its blows, once its turn is over.
     retaliations: Vec<mobs::Retaliation>,
     /// The cats, ocelots and wolves other mobs keep away from, listed anew every tick
@@ -1023,7 +1102,9 @@ struct World {
     /// Fishing bobbers out, by entity ID.
     bobbers: HashMap<i32, fishing::Bobber>,
     /// Lightning bolts on show: their entity IDs and the tick they go.
-    bolts: Vec<(i32, u64)>,
+    bolts: Vec<(conditions::Subject, u64)>,
+    /// Where structures are, as far as anyone asked (`conditions.rs`).
+    structure_spots: std::cell::RefCell<conditions::StructureSpots>,
     pub area_effect_clouds: HashMap<i32, clouds::AreaEffectCloud>,
     pub raids: HashMap<u32, raids::Raid>,
     pub evoker_fangs: HashMap<i32, raids::EvokerFang>,
@@ -1167,6 +1248,10 @@ impl World {
             scarers: Vec::new(),
             fox_defences: Vec::new(),
             acting: None,
+            missile: None,
+            blow: None,
+            head_due: false,
+            smashing: false,
             retaliations: Vec::new(),
             arrows: HashMap::new(),
             orbs: HashMap::new(),
@@ -1198,6 +1283,7 @@ impl World {
             vibrations: Default::default(),
             bobbers: HashMap::new(),
             bolts: Vec::new(),
+            structure_spots: Default::default(),
             area_effect_clouds: HashMap::new(),
             raids: HashMap::new(),
             evoker_fangs: HashMap::new(),
@@ -1368,7 +1454,7 @@ impl World {
                 w.use_item_on(id, hand, pos, face, cursor, sequence)
             }),
             Event::UseItem { id, hand, sequence } => self.use_item(id, hand, sequence),
-            Event::CreativeSlot { id, slot, stack } => self.creative_slot(id, slot, stack),
+            Event::CreativeSlot { id, slot, item } => self.creative_item(id, slot, item.as_deref()),
             Event::ContainerClick {
                 id,
                 window,
@@ -1391,6 +1477,24 @@ impl World {
                 primary,
                 secondary,
             } => self.set_beacon(id, primary, secondary),
+            Event::PlaceRecipe {
+                id,
+                window,
+                recipe,
+                all,
+            } => self.place_recipe(id, window, recipe, all),
+            Event::BundlePick { id, slot, item } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.bundle_pick = usize::try_from(slot).ok().zip(usize::try_from(item).ok());
+                }
+            }
+            Event::RecipeBookSettings {
+                id,
+                book,
+                open,
+                filter,
+            } => self.recipe_book_settings(id, book, open, filter),
+            Event::RecipeSeen { id, recipe } => self.recipe_seen(id, recipe),
             Event::RenameItem { id, name } => self.rename_item(id, &name),
             Event::ContainerButton { id, window, button } => self.window_button(id, window, button),
             Event::EditBook {
@@ -1683,6 +1787,7 @@ impl World {
         self.send(id, self.pace.packet());
         let recipes = self.recipes.update_packet();
         self.send(id, recipes);
+        self.send_recipe_book(id);
         self.sync_advancements(id, &[], true);
         self.send(
             id,
@@ -1812,6 +1917,15 @@ impl World {
         self.send_effects(id);
     }
 
+    /// Whether there is nothing to stand on within a block below `at`.
+    fn nothing_below(&self, at: [f64; 3]) -> bool {
+        let [x, y, z] = at.map(|v| v.floor() as i32);
+        [y, y - 1].into_iter().all(|y| {
+            self.loaded_block(BlockPos::new(x, y, z))
+                .is_none_or(|s| levitas_registry::collision_boxes(s).is_empty())
+        })
+    }
+
     fn move_player(
         &mut self,
         id: i32,
@@ -1878,6 +1992,7 @@ impl World {
                 .and_then(crate::blocks::fluid::fluid_at)
                 .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Water)
         };
+        let high = !on_ground && moved.is_some() && self.nothing_below(self.players[&id].pos);
         let p = self.players.get_mut(&id).expect("player exists");
         if crate::blocks::fluid::fluid_at(at_feet)
             .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Water)
@@ -1895,8 +2010,8 @@ impl World {
                     .is_some_and(|f| f.fluid == crate::blocks::fluid::Fluid::Water),
                 head_in_water,
                 climbing: block_has_tag(at_feet, "minecraft:climbable"),
-                // Creative and spectator players in the air are flying.
-                flying: !p.survival(),
+                gliding: p.gliding,
+                high,
             };
             let (sneaking, sprinting) = (p.sneaking, p.sprinting);
             // Big jumps are teleports, not movement; rides count for the vehicle.
@@ -1904,11 +2019,13 @@ impl World {
                 p.stats.moved(&movement, sneaking, sprinting);
             }
         }
+        let caught = p.fall_distance == 0.0 && p.survival();
         let fallen = if on_ground {
             std::mem::take(&mut p.fall_distance)
         } else {
             0.0
         };
+        p.stats.landed(fallen);
         p.on_ground = on_ground;
         p.moved = true;
         // Landing folds the elytra.
@@ -1955,6 +2072,7 @@ impl World {
             };
             self.trample(soil, fallen);
         }
+        let fallen = self.softened(id, fallen);
         // Landing on a shelf mushroom counts half the fall.
         let fallen = if [at_feet, at_ground]
             .iter()
@@ -1976,13 +2094,20 @@ impl World {
         } else {
             // Jump boost lets players fall further unhurt; slow falling saves them.
             let p = &self.players[&id];
-            let safe = 3.0 + f64::from(p.effect_level(levitas_registry::mob_effect::JUMP_BOOST));
+            use levitas_registry::attribute::{FALL_DAMAGE_MULTIPLIER, SAFE_FALL_DISTANCE};
+            let safe = p.attribute(SAFE_FALL_DISTANCE, 3.0)
+                + f64::from(p.effect_level(levitas_registry::mob_effect::JUMP_BOOST));
+            let share = p.attribute(FALL_DAMAGE_MULTIPLIER, 1.0);
             let slow = p
                 .effect(levitas_registry::mob_effect::SLOW_FALLING)
                 .is_some();
             if fallen > safe && !slow {
-                self.damage(id, (fallen - safe).ceil() as f32, survival::Damage::Fall);
+                let hurt = ((fallen - safe) * share).ceil() as f32;
+                self.damage(id, hurt, survival::Damage::Fall);
             }
+        }
+        if let Some((_, dy)) = moved {
+            self.way_went(id, dy, on_ground, caught);
         }
     }
 
@@ -2007,6 +2132,8 @@ impl World {
                     && crate::blocks::name(state) == "minecraft:note_block"
                 {
                     self.play_note(pos);
+                    use levitas_registry::{custom_stat, stat_type};
+                    self.stat(id, stat_type::CUSTOM, custom_stat::PLAY_NOTEBLOCK, 1);
                 }
                 if is_air(state) {
                     // Nothing to do.
@@ -2107,7 +2234,7 @@ impl World {
             let block = i32::from(levitas_registry::STATE_BLOCK[usize::from(state)]);
             p.stats.add(levitas_registry::stat_type::MINED, block, 1);
             let tool = p.inventory.held(p.held);
-            if ItemInfo::get(tool.item).is_some_and(|i| i.max_damage > 0) {
+            if tool.info().is_some_and(|i| i.max_damage > 0) {
                 p.stats.add(levitas_registry::stat_type::USED, tool.item, 1);
             }
         }
@@ -2183,8 +2310,8 @@ impl World {
                     enchants: held_enchants,
                     entity: Default::default(),
                 });
-                for (item, count) in drops {
-                    self.drop_at_block(pos, Stack::new(item, count));
+                for stack in drops {
+                    self.drop_at_block(pos, stack);
                 }
                 if held_enchants.level_of("minecraft:silk_touch") == 0 {
                     self.mined_xp(pos, state);
@@ -2213,7 +2340,7 @@ impl World {
         };
         let slot = p.hand_slot(0);
         let stack = p.inventory.slots[slot];
-        let Some(tool) = ItemInfo::get(stack.item).and_then(|i| i.tool) else {
+        let Some(tool) = stack.info().and_then(|i| i.tool) else {
             return;
         };
         self.damage_item(id, slot, tool.damage_per_block, ENTITY_EVENT_MAINHAND_BREAK);
@@ -2226,7 +2353,7 @@ impl World {
             return;
         };
         let mut stack = p.inventory.slots[slot];
-        let max = ItemInfo::get(stack.item).map_or(0, |i| i.max_damage);
+        let max = stack.info().map_or(0, |i| i.max_damage);
         if stack.is_empty() || max <= 0 || amount <= 0 {
             return;
         }
@@ -2234,24 +2361,27 @@ impl World {
         let unbreaking = stack.enchants.level_of("minecraft:unbreaking");
         let amount = if unbreaking > 0 {
             let armor = (5..9).contains(&slot);
-            (0..amount)
-                .filter(|_| {
-                    let r = self.rng.f64();
-                    if armor {
-                        r < 0.6 + 0.4 / f64::from(unbreaking + 1)
-                    } else {
-                        r < 1.0 / f64::from(unbreaking + 1)
-                    }
-                })
-                .count() as i32
+            let share = if armor {
+                0.6 + 0.4 / f64::from(unbreaking + 1)
+            } else {
+                1.0 / f64::from(unbreaking + 1)
+            };
+            // Components of items can ask for wear by the billion: what comes to the same
+            // is worked out at once.
+            if amount > MOST_WEAR_ROLLS {
+                (f64::from(amount) * share) as i32
+            } else {
+                (0..amount).filter(|_| self.rng.f64() < share).count() as i32
+            }
         } else {
             amount
         };
         if amount == 0 {
             return;
         }
+        self.durability_changed(id, stack, amount);
         let p = self.players.get_mut(&id).expect("player exists");
-        stack.damage += amount;
+        stack.damage = stack.damage.saturating_add(amount);
         let broke = stack.damage >= max;
         p.inventory.slots[slot] = if broke { Stack::EMPTY } else { stack };
         if broke {
@@ -2265,7 +2395,26 @@ impl World {
         }
     }
 
+    /// A creative player puts an item of their own making in a slot, or drops it.
+    fn creative_item(&mut self, id: i32, slot: i16, item: Option<&levitas_nbt::Compound>) {
+        let Some(p) = self.players.get_mut(&id) else {
+            return;
+        };
+        // Checked first: components are kept for the life of the server.
+        if p.mode != GAME_MODE_CREATIVE {
+            return;
+        }
+        let own = item.and_then(|i| i.compound("components"));
+        if own.is_some_and(|c| !crate::item_extras::player_adds(c)) {
+            let packet = p.inventory.content_packet();
+            self.send(id, packet);
+            return;
+        }
+        self.creative_slot(id, slot, item.map_or(Stack::EMPTY, Stack::from_nbt));
+    }
+
     fn creative_slot(&mut self, id: i32, slot: i16, stack: Stack) {
+        let now = self.now();
         let Some(p) = self.players.get_mut(&id) else {
             return;
         };
@@ -2273,7 +2422,13 @@ impl World {
             return;
         }
         if slot == CREATIVE_DROP_SLOT {
-            if !stack.is_empty() {
+            // A burst of these would fill the world with items.
+            let (since, thrown) = &mut p.creative_drops;
+            if now >= *since + CREATIVE_DROPS_TICKS {
+                (*since, *thrown) = (now, 0);
+            }
+            *thrown += 1;
+            if !stack.is_empty() && *thrown <= CREATIVE_DROPS {
                 self.throw_from_player(id, stack);
             }
         } else if let Some(s) = usize::try_from(slot).ok().filter(|&s| s < SLOTS) {
@@ -2320,6 +2475,7 @@ impl World {
         self.tick_effects();
         self.track_ground_entities();
         self.tick_brushing();
+        self.tick_advancements();
         self.tick_attributes();
         player_looks::tick(self);
         self.tick_stats();
@@ -2437,6 +2593,7 @@ impl World {
         self.tick_conduits();
         self.tick_daylight_detectors();
         self.tick_spawners();
+        self.tick_vaults();
         self.tick_redstone();
         self.tick_board();
         self.tell_news();
@@ -2491,6 +2648,7 @@ impl World {
         };
         p.pos = pos;
         p.moved = true;
+        p.ways = Default::default();
         p.fall_distance = 0.0;
         p.center = (
             (pos[0] / 16.0).floor() as i32,

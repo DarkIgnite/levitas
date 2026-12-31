@@ -412,6 +412,8 @@ impl World {
                 Some(raid) => raid.bad_omen_level = (raid.bad_omen_level + level).min(5),
                 None => {
                     self.start_raid(villager_pos, u32::from(amp));
+                    use levitas_registry::{custom_stat, stat_type};
+                    self.stat(player_id, stat_type::CUSTOM, custom_stat::RAID_TRIGGER, 1);
                 }
             }
         }
@@ -617,6 +619,8 @@ impl World {
                                     amplifier: bad_omen as u8,
                                 },
                             );
+                            use levitas_registry::{custom_stat, stat_type};
+                            self.stat(pid, stat_type::CUSTOM, custom_stat::RAID_WIN, 1);
                             self.advance(pid, super::advancements::Trigger::HeroOfTheVillage);
                         }
                         self.play_sound_at(

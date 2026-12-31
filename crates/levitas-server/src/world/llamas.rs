@@ -109,7 +109,7 @@ pub fn carpet_item(mob: &Mob) -> Stack {
 #[cfg(test)]
 pub fn carpet(mob: &Mob) -> Option<&'static str> {
     let stack = peek(mob)?.carpet?;
-    ItemInfo::get(stack.item).map(|i| i.name)
+    stack.info().map(|i| i.name)
 }
 
 /// Puts a carpet on llama `id` (or with an empty stack takes it off), returning the packet its viewers
@@ -382,7 +382,7 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
     }
     .and_then(Tag::as_compound)
     .map(Stack::from_nbt)
-    .filter(|s| ItemInfo::get(s.item).is_some_and(|i| is_carpet(i.name)));
+    .filter(|s| s.info().is_some_and(|i| is_carpet(i.name)));
     if let Some(c) = body {
         state(mob).carpet = Some(c.with_count(1));
     }
@@ -565,6 +565,14 @@ impl World {
         };
         let stand_in = Mob::new(mob.kind, mob.pos, &mut self.rng);
         self.mobs.insert(shooter, std::mem::replace(mob, stand_in));
+        let missile = super::deeds::Missile {
+            id: 0,
+            name: "minecraft:llama_spit",
+            pos: self.mobs[&shooter].pos,
+            kind: "minecraft:spit",
+            owner: None,
+        };
+        let before = self.missile.replace(missile);
         for (hit, away) in hits {
             match hit {
                 Hit::Player(pid) => {
@@ -585,6 +593,7 @@ impl World {
                 Hit::Block => {}
             }
         }
+        self.missile = before;
         if let Some(real) = self.mobs.remove(&shooter) {
             *mob = real;
         }

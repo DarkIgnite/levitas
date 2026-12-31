@@ -323,7 +323,7 @@ impl World {
             return false;
         };
         let survival = p.survival();
-        let held = ItemInfo::get(p.inventory.slots[slot].item).map_or("", |i| i.name);
+        let held = p.inventory.slots[slot].info().map_or("", |i| i.name);
         if held == "minecraft:bone_meal" {
             if !self.fertilize(pos, clicked) {
                 return false;

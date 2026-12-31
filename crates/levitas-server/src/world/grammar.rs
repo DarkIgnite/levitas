@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use levitas_protocol::Writer;
 use levitas_registry::packet::play::clientbound;
-use levitas_registry::{command_argument, BlockInfo, ItemInfo, SyncedRegistry};
+use levitas_registry::{command_argument, BlockInfo, SyncedRegistry};
 use serde_json::Value;
 
 use super::selectors::Selector;
@@ -962,36 +962,18 @@ fn read_block(c: &mut Cursor, tags: bool) -> Parsed<()> {
     Ok(())
 }
 
+/// Reads an item with its components, or a test of items.
 fn read_item(c: &mut Cursor, predicate: bool) -> Parsed<()> {
-    let start = c.at;
-    if predicate && c.eat("*") {
-    } else if predicate && c.eat("#") {
-        let tag = c.id()?;
-        let known = levitas_registry::TagRegistry::get("minecraft:item")
-            .is_some_and(|t| t.tags.iter().any(|(name, _)| *name == tag));
-        if !known {
-            return Err(Fail::new(
-                "arguments.item.tag.unknown",
-                "Unknown item tag '%s'",
-                vec![tag.into()],
-            )
-            .at(start));
-        }
+    let used = if predicate {
+        crate::item_syntax::item_predicate(c.rest()).map(|(_, used)| used)
     } else {
-        let id = c.id()?;
-        if ItemInfo::id_of(&id).is_none_or(|i| i == 0) {
-            return Err(Fail::new(
-                "argument.item.id.invalid",
-                "Unknown item '%s'",
-                vec![id.into()],
-            )
-            .at(start));
-        }
-    }
-    if c.peek() == Some('[') {
-        // The components of the item are read by whoever makes or tests it.
-        skip_brackets(c)?;
-    }
+        crate::item_syntax::item_stack(c.rest()).map(|(_, used)| used)
+    };
+    let start = c.at;
+    c.at += used.map_err(|e| Fail {
+        at: e.at.map(|at| start + at),
+        ..e
+    })?;
     Ok(())
 }
 
@@ -1294,14 +1276,7 @@ fn read_other(parser: &str, c: &mut Cursor) -> Parsed<()> {
         "block_state" => read_block(c, false),
         "block_predicate" => read_block(c, true),
         "item_stack" => read_item(c, false),
-        "item_predicate" => {
-            read_item(c, true)?;
-            // `stone[...]|dirt` and the like.
-            while c.eat("|") {
-                read_item(c, true)?;
-            }
-            Ok(())
-        }
+        "item_predicate" => read_item(c, true),
         "nbt_path" => Path::read(c).map(drop),
         "nbt_compound_tag" => c.compound().map(drop),
         "nbt_tag" => c.tag().map(drop),
@@ -1605,10 +1580,13 @@ mod tests {
             "effect give <effect> <seconds> <amplifier>"
         );
         let c = TREE
-            .parse("give @a[limit=1, name=\"a b\"] stone[x={y:']'}] 3", 2)
+            .parse(
+                "give @a[limit=1, name=\"a b\"] stone[custom_data={y:']'}] 3",
+                2,
+            )
             .unwrap();
         assert_eq!(c.parts[0].args[0].1, "@a[limit=1, name=\"a b\"]");
-        assert_eq!(c.parts[0].args[1].1, "stone[x={y:']'}]");
+        assert_eq!(c.parts[0].args[1].1, "stone[custom_data={y:']'}]");
     }
 
     #[test]

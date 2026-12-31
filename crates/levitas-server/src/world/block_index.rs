@@ -34,9 +34,11 @@ pub(super) enum Watch {
     NetherPortal = 8,
     /// The same; clients need a block entity to draw it, too.
     EndPortal = 9,
+    /// Players near them: vaults.
+    Vault = 10,
 }
 
-const KINDS: usize = 9;
+const KINDS: usize = 10;
 
 type Places = HashMap<(i32, i32), HashSet<BlockPos>>;
 
@@ -82,6 +84,8 @@ fn table() -> &'static [u8] {
                     Watch::NetherPortal as u8
                 } else if name == "minecraft:end_portal" {
                     Watch::EndPortal as u8
+                } else if name == "minecraft:vault" {
+                    Watch::Vault as u8
                 } else {
                     0
                 }

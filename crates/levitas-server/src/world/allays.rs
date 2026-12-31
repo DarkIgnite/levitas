@@ -516,6 +516,7 @@ impl World {
         if a.delivery_cooldown == 0 && !full && crate::rules::bool("mob_griefing") {
             if let Some((item_id, at)) = self.item_for_allay(id, mob.pos, goal, a) {
                 if self.in_pickup_reach(mob.pos, at) {
+                    self.mob_takes(item_id, || super::conditions::Subject::mob(id, mob));
                     self.allay_take(id, item_id, a);
                     a.target_item = None;
                 } else {
@@ -529,7 +530,7 @@ impl World {
         let away = distance(mob.pos, goal);
         if !a.carried.is_empty() {
             if away <= THROW_RANGE {
-                self.allay_throw(mob, a, goal);
+                self.allay_throw(id, mob, a, goal);
             } else {
                 self.fly_allay(mob, goal, speed_for(away));
             }
@@ -768,8 +769,11 @@ impl World {
     }
 
     /// Throws what it carried towards `goal`, and waits a little before seeking again.
-    fn allay_throw(&mut self, mob: &Mob, a: &mut Allay, goal: [f64; 3]) {
+    fn allay_throw(&mut self, id: i32, mob: &Mob, a: &mut Allay, goal: [f64; 3]) {
         let stack = std::mem::take(&mut a.carried);
+        if let (Some((pos, _)), Some((liked, _))) = (a.note, self.liked_player_at(a.liked)) {
+            self.allay_dropped(liked, pos, stack);
+        }
         let at = [mob.pos[0], mob.pos[1] + 0.3, mob.pos[2]];
         let (dx, dz) = (goal[0] - at[0], goal[2] - at[2]);
         let vel = [dx * 0.1, 0.1, dz * 0.1];
@@ -783,6 +787,9 @@ impl World {
             .max();
         if let Some(iid) = new {
             thrown(self).ids.insert(iid);
+            if let Some(item) = self.items.get_mut(&iid) {
+                item.brought_by = Some(id);
+            }
         }
         let pitch = THROW_PITCHES[self.rng.below(THROW_PITCHES.len() as u32) as usize];
         self.play_sound_at(

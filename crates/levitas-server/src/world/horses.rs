@@ -79,7 +79,7 @@ impl Horse {
 
 /// Whether `stack` is a saddle.
 fn is_saddle(stack: &Stack) -> bool {
-    !stack.is_empty() && ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:saddle")
+    !stack.is_empty() && stack.info().is_some_and(|i| i.name == "minecraft:saddle")
 }
 
 /// Whether `kind` is a horse of some kind.
@@ -527,6 +527,7 @@ impl World {
         self.players.get_mut(&id).expect("checked").riding = Some(target);
         self.broadcast(passengers(target, Some(id)), None);
         self.move_player(id, Some(at), None, true);
+        self.boarded(id);
     }
 
     /// A rider gets off their horse, beside it. Returns whether they were on one.
@@ -615,10 +616,7 @@ impl World {
                 mob.owner = self.players.get(&rider).map(|p| p.profile.uuid);
                 self.send_to_viewers(mob, entity_event(id, ENTITY_EVENT_TAMED));
                 self.send_to_viewers(mob, horse_data(id, mob));
-                self.advance(
-                    rider,
-                    super::advancements::Trigger::TamedAnimal(kind.entity_type()),
-                );
+                self.tamed(rider, super::conditions::Subject::mob(id, mob));
             } else {
                 horse.temper = (temper + 5).min(MAX_TEMPER);
                 horse.rider = None;

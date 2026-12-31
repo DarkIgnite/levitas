@@ -905,10 +905,10 @@ async fn fulfilled(a: &Args<'_>) -> Parsed<i32> {
             if words[2] == "slots" {
                 return Ok(stacks.len() as i32);
             }
-            let test = super::command_players::ItemTest::read(a.text("item_predicate"))?;
+            let test = super::command_players::item_test(a.text("item_predicate"))?;
             Ok(stacks
                 .iter()
-                .filter(|(_, s)| !s.is_empty() && test.fits(s))
+                .filter(|(_, s)| test.matches(s))
                 .map(|(_, s)| s.count)
                 .sum())
         }

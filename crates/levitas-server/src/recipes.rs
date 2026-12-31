@@ -12,11 +12,12 @@ use serde_json::Value;
 use crate::inventory::{write_template, Stack, Trim};
 
 /// Item IDs an ingredient slot accepts, sorted.
-type Ingredient = Vec<i32>;
+pub type Ingredient = Vec<i32>;
 
 /// A crafting recipe that turns one item into another, keeping its components: dyeing
 /// a shulker box or a bundle (`crafting_transmute`).
 struct Transmute {
+    id: u16,
     input: Ingredient,
     material: Ingredient,
     /// The item it becomes, or the input itself (map cloning).
@@ -28,6 +29,7 @@ struct Transmute {
 
 /// Dyeing leather armor in the crafting grid (`crafting_dye`).
 struct Dyeing {
+    id: u16,
     target: Ingredient,
     dye: Ingredient,
 }
@@ -35,6 +37,7 @@ struct Dyeing {
 /// A source item ringed by eight of a material, which take on its potion: tipped arrows
 /// from a lingering potion (`crafting_imbue`).
 struct Imbue {
+    id: u16,
     source: Ingredient,
     material: Ingredient,
     result: Stack,
@@ -45,6 +48,7 @@ type Part = fn(&Smithing) -> &Ingredient;
 
 /// A smithing table recipe.
 struct Smithing {
+    id: u16,
     template: Ingredient,
     base: Ingredient,
     addition: Ingredient,
@@ -59,6 +63,7 @@ enum Outcome {
 }
 
 struct Shaped {
+    id: u16,
     width: usize,
     height: usize,
     /// Row-major cells; `None` must be empty.
@@ -67,16 +72,16 @@ struct Shaped {
 }
 
 struct Shapeless {
+    id: u16,
     ingredients: Vec<Ingredient>,
     result: Stack,
 }
 
 #[derive(Clone)]
 pub struct Smelting {
+    pub id: u16,
     pub result: Stack,
     pub cook_time: i32,
-    /// Experience each item cooked earns, paid out when the result is taken.
-    pub experience: f32,
 }
 
 /// The blocks that cook: furnaces cook everything, smokers food and blast furnaces ores
@@ -91,13 +96,31 @@ pub enum Cooker {
     Campfire,
 }
 
+/// The types of recipes that have no result of their own.
+const SPECIAL: &[&str] = &[
+    "minecraft:crafting_special_mapextending",
+    "minecraft:crafting_special_bannerduplicate",
+    "minecraft:crafting_special_firework_rocket",
+    "minecraft:crafting_special_firework_star",
+    "minecraft:crafting_special_firework_star_fade",
+    "minecraft:crafting_special_shielddecoration",
+    "minecraft:crafting_special_bookcloning",
+    "minecraft:crafting_special_repairitem",
+    "minecraft:crafting_decorated_pot",
+];
+
 pub struct Recipes {
+    /// Every recipe's name, at the index that is its ID with clients.
+    names: Vec<String>,
+    /// The recipes made up as they go (map cloning, fireworks, ...), by type: the recipe
+    /// book does not know them.
+    special: HashMap<&'static str, u16>,
     shaped: Vec<Shaped>,
     shapeless: Vec<Shapeless>,
     /// Cooking recipes by cooker and input item.
     cooking: HashMap<(Cooker, i32), Smelting>,
     /// Stonecutter recipes, in the order clients list them: what goes in, what comes out.
-    stonecutting: Vec<(Ingredient, Stack)>,
+    stonecutting: Vec<(Ingredient, Stack, u16)>,
     smithing: Vec<Smithing>,
     transmute: Vec<Transmute>,
     /// Map extending: the map and the paper around it.
@@ -121,6 +144,8 @@ impl Recipes {
         let all: serde_json::Map<String, Value> =
             serde_json::from_str(RECIPES_JSON).expect("recipes are valid JSON");
         let mut recipes = Recipes {
+            names: all.keys().cloned().collect(),
+            special: HashMap::new(),
             shaped: Vec::new(),
             shapeless: Vec::new(),
             cooking: HashMap::new(),
@@ -137,15 +162,24 @@ impl Recipes {
             imbue: Vec::new(),
             repair: false,
         };
-        for recipe in all.values() {
+        for (id, recipe) in all.values().enumerate() {
             // Recipes naming unknown items or tags are skipped rather than half-loaded.
-            let _ = recipes.add(recipe);
+            let _ = recipes.add(id as u16, recipe);
         }
         recipes
     }
 
-    fn add(&mut self, recipe: &Value) -> Option<()> {
-        match recipe["type"].as_str()? {
+    /// The name of the recipe `id`.
+    pub fn name(&self, id: u16) -> &str {
+        self.names.get(usize::from(id)).map_or("", String::as_str)
+    }
+
+    fn add(&mut self, id: u16, recipe: &Value) -> Option<()> {
+        let kind = recipe["type"].as_str()?;
+        if let Some(special) = SPECIAL.iter().find(|s| **s == kind) {
+            self.special.entry(special).or_insert(id);
+        }
+        match kind {
             "minecraft:crafting_shaped" => {
                 let pattern: Vec<&str> = recipe["pattern"]
                     .as_array()?
@@ -166,6 +200,7 @@ impl Recipes {
                     }
                 }
                 self.shaped.push(Shaped {
+                    id,
                     width,
                     height: pattern.len(),
                     cells,
@@ -181,6 +216,7 @@ impl Recipes {
                     _ => (1, 1),
                 };
                 self.transmute.push(Transmute {
+                    id,
                     input: ingredient(&recipe["input"])?,
                     material: ingredient(&recipe["material"])?,
                     result: recipe["result"]["id"].as_str().and_then(ItemInfo::id_of),
@@ -208,10 +244,12 @@ impl Recipes {
                 self.pot_sides = Some(ingredient(&recipe["back"])?);
             }
             "minecraft:crafting_dye" => self.dyeing.push(Dyeing {
+                id,
                 target: ingredient(&recipe["target"])?,
                 dye: ingredient(&recipe["dye"])?,
             }),
             "minecraft:crafting_imbue" => self.imbue.push(Imbue {
+                id,
                 source: ingredient(&recipe["source"])?,
                 material: ingredient(&recipe["material"])?,
                 result: result(&recipe["result"])?,
@@ -224,6 +262,7 @@ impl Recipes {
                     .map(ingredient)
                     .collect::<Option<_>>()?;
                 self.shapeless.push(Shapeless {
+                    id,
                     ingredients,
                     result: result(&recipe["result"])?,
                 });
@@ -243,9 +282,9 @@ impl Recipes {
                 let default_time = if cooker == Cooker::Campfire { 600 } else { 200 };
                 let time = recipe["cookingtime"].as_i64().unwrap_or(default_time) as i32;
                 let smelting = Smelting {
+                    id,
                     result: result(&recipe["result"])?,
                     cook_time: (time / speed).max(1),
-                    experience: recipe["experience"].as_f64().unwrap_or(0.0) as f32,
                 };
                 for item in ingredient(&recipe["ingredient"])? {
                     self.cooking
@@ -255,7 +294,8 @@ impl Recipes {
             }
             "minecraft:stonecutting" => {
                 let input = ingredient(&recipe["ingredient"])?;
-                self.stonecutting.push((input, result(&recipe["result"])?));
+                self.stonecutting
+                    .push((input, result(&recipe["result"])?, id));
             }
             kind @ ("minecraft:smithing_transform" | "minecraft:smithing_trim") => {
                 let outcome = if kind == "minecraft:smithing_transform" {
@@ -264,6 +304,7 @@ impl Recipes {
                     Outcome::Trim(recipe["pattern"].as_str()?.to_owned())
                 };
                 self.smithing.push(Smithing {
+                    id,
                     template: ingredient(&recipe["template"])?,
                     base: ingredient(&recipe["base"])?,
                     addition: ingredient(&recipe["addition"])?,
@@ -276,21 +317,25 @@ impl Recipes {
     }
 
     /// The result of a square crafting grid (`size` 2 or 3, row-major), or an empty stack.
+    #[cfg(test)]
     pub fn craft(&self, grid: &[Stack], size: usize) -> Stack {
+        self.find(grid, size).map_or(Stack::EMPTY, |(made, _)| made)
+    }
+
+    /// The result of a crafting grid and the ID of the recipe that makes it.
+    pub fn find(&self, grid: &[Stack], size: usize) -> Option<(Stack, u16)> {
         let items: Vec<Option<i32>> = grid
             .iter()
             .map(|s| (!s.is_empty()).then_some(s.item))
             .collect();
-        let Some(bounds) = Bounds::of(&items, size) else {
-            return Stack::EMPTY;
-        };
+        let bounds = Bounds::of(&items, size)?;
         for recipe in &self.shaped {
             if recipe.width == bounds.width()
                 && recipe.height == bounds.height()
                 && (recipe.matches(&items, size, &bounds, false)
                     || recipe.matches(&items, size, &bounds, true))
             {
-                return recipe.result;
+                return Some((recipe.result, recipe.id));
             }
         }
         let present: Vec<i32> = items.iter().flatten().copied().collect();
@@ -302,15 +347,19 @@ impl Recipes {
                     &mut vec![false; present.len()],
                 )
             {
-                return recipe.result;
+                return Some((recipe.result, recipe.id));
             }
         }
         self.craft_special(grid, size)
     }
 
     /// Recipes whose result depends on the stacks themselves, not just their items.
-    fn craft_special(&self, grid: &[Stack], size: usize) -> Stack {
+    fn craft_special(&self, grid: &[Stack], size: usize) -> Option<(Stack, u16)> {
         let stacks: Vec<Stack> = grid.iter().copied().filter(|s| !s.is_empty()).collect();
+        let special = |made: Stack, kind: &str| {
+            let kind = format!("minecraft:crafting_{kind}");
+            Some((made, self.special.get(kind.as_str()).copied().unwrap_or(0)))
+        };
         let has = |ingredient: &Ingredient, item: i32| ingredient.binary_search(&item).is_ok();
         // Transmuting: the input becomes the result, components and all (map cloning:
         // one filled map and up to eight empty ones make that many more copies).
@@ -332,11 +381,12 @@ impl Recipes {
                 continue;
             }
             let count = if t.add_count { 1 + materials as i32 } else { 1 };
-            return Stack {
+            let made = Stack {
                 item,
                 count,
                 ..*input
             };
+            return Some((made, t.id));
         }
         // Map extending: a map ringed with paper, zoomed out when taken.
         if let (Some((maps, paper)), true) = (&self.map_extending, size == 3 && stacks.len() == 9) {
@@ -346,48 +396,58 @@ impl Recipes {
                 .enumerate()
                 .all(|(slot, s)| slot == 4 || has(paper, s.item));
             if ringed && has(maps, centre.item) && centre.map_id.is_some() {
-                return Stack {
+                let zoomed = Stack {
                     count: 1,
                     map_post: Some(crate::inventory::MAP_SCALE),
                     ..centre
                 };
+                return special(zoomed, "special_mapextending");
             }
         }
         if self.fireworks {
             let made = firework_recipe(&stacks);
             if !made.is_empty() {
-                return made;
+                let kind = match () {
+                    _ if made.is_named("minecraft:firework_rocket") => "firework_rocket",
+                    _ if stacks.iter().any(|s| s.is_named("minecraft:firework_star")) => {
+                        "firework_star_fade"
+                    }
+                    _ => "firework_star",
+                };
+                return special(made, &format!("special_{kind}"));
             }
         }
         if let [a, b] = stacks[..] {
             let banner = |s: &Stack| {
-                ItemInfo::get(s.item)
+                s.info()
                     .is_some_and(|i| crate::banners::banner_color(i.name).is_some())
             };
             // Banner copying: a blank banner takes the layers of one of its colour.
             if self.banner_copying && a.item == b.item && banner(&a) {
                 let (patterned, blank) = if a.patterns.is_some() { (a, b) } else { (b, a) };
                 if patterned.patterns.is_some() && blank.patterns.is_none() {
-                    return Stack {
+                    let copy = Stack {
                         count: 1,
                         ..patterned
                     };
+                    return special(copy, "special_bannerduplicate");
                 }
             }
             // Shield decoration: a plain shield takes a banner's colour and layers.
             if self.shield_decoration {
                 for (shield, flag) in [(a, b), (b, a)] {
-                    let is_shield =
-                        ItemInfo::get(shield.item).is_some_and(|i| i.name == "minecraft:shield");
-                    let color =
-                        ItemInfo::get(flag.item).and_then(|i| crate::banners::banner_color(i.name));
+                    let is_shield = shield.info().is_some_and(|i| i.name == "minecraft:shield");
+                    let color = flag
+                        .info()
+                        .and_then(|i| crate::banners::banner_color(i.name));
                     if let (true, Some(color), None) = (is_shield, color, shield.base_color) {
-                        return Stack {
+                        let decorated = Stack {
                             count: 1,
                             base_color: Some(color),
                             patterns: flag.patterns,
                             ..shield
                         };
+                        return special(decorated, "special_shielddecoration");
                     }
                 }
             }
@@ -410,11 +470,12 @@ impl Recipes {
                             ..book
                         };
                         if let Some(handle) = crate::books::intern(copy) {
-                            return Stack {
+                            let copies = Stack {
                                 count: blanks as i32,
                                 book: Some(handle),
                                 ..*original
                             };
+                            return special(copies, "special_bookcloning");
                         }
                     }
                 }
@@ -434,8 +495,8 @@ impl Recipes {
                     stack.sherds = decorations
                         .iter()
                         .any(|&s| s != brick)
-                        .then_some(decorations);
-                    return stack;
+                        .then_some(decorations.map(|id| id as u16));
+                    return special(stack, "decorated_pot");
                 }
             }
         }
@@ -443,7 +504,7 @@ impl Recipes {
             if self.repair {
                 let repaired = repair(a, b);
                 if !repaired.is_empty() {
-                    return repaired;
+                    return special(repaired, "special_repairitem");
                 }
             }
         }
@@ -457,11 +518,12 @@ impl Recipes {
                     .map(|s| has(&d.dye, s.item).then(|| dye_color(s.item)).flatten())
                     .collect();
                 if let Some(colors) = colors.filter(|c| !c.is_empty()) {
-                    return Stack {
+                    let dyed = Stack {
                         count: 1,
                         color: Some(mix_colors(target.color, &colors)),
                         ..target
                     };
+                    return Some((dyed, d.id));
                 }
             }
         }
@@ -474,40 +536,59 @@ impl Recipes {
                     .enumerate()
                     .all(|(slot, s)| slot == 4 || has(&i.material, s.item));
                 if ringed && has(&i.source, centre.item) {
-                    return Stack {
+                    let imbued = Stack {
                         potion: centre.potion,
                         ..i.result
                     };
+                    return Some((imbued, i.id));
                 }
             }
         }
-        Stack::EMPTY
+        None
     }
 
     /// What a stonecutter can make of `item`, in the order its screen lists them.
     pub fn stonecutting(&self, item: i32) -> Vec<Stack> {
         self.stonecutting
             .iter()
-            .filter(|(input, _)| input.contains(&item))
-            .map(|&(_, result)| result)
+            .filter(|(input, ..)| input.contains(&item))
+            .map(|&(_, result, _)| result)
             .collect()
+    }
+
+    /// The ID of the recipe behind the stonecutter's option `choice` for `item`.
+    pub fn stonecutting_id(&self, item: i32, choice: usize) -> Option<u16> {
+        self.stonecutting
+            .iter()
+            .filter(|(input, ..)| input.contains(&item))
+            .nth(choice)
+            .map(|&(.., id)| id)
+    }
+
+    /// The ID of the recipe a smithing table follows.
+    pub fn smithing_id(&self, template: Stack, base: Stack, addition: Stack) -> Option<u16> {
+        self.smithing_recipe(template, base, addition).map(|r| r.id)
+    }
+
+    fn smithing_recipe(&self, template: Stack, base: Stack, addition: Stack) -> Option<&Smithing> {
+        let fits = |list: &Ingredient, s: Stack| !s.is_empty() && list.contains(&s.item);
+        self.smithing.iter().find(|r| {
+            fits(&r.template, template) && fits(&r.base, base) && fits(&r.addition, addition)
+        })
     }
 
     /// What a smithing table makes of a template, a base item and an addition: the base
     /// upgraded (diamond gear to netherite) or trimmed, keeping its enchantments and
     /// wear. Empty if no recipe fits, or the armor already has that very trim.
     pub fn smithing(&self, template: Stack, base: Stack, addition: Stack) -> Stack {
-        let fits = |list: &Ingredient, s: Stack| !s.is_empty() && list.contains(&s.item);
-        let Some(recipe) = self.smithing.iter().find(|r| {
-            fits(&r.template, template) && fits(&r.base, base) && fits(&r.addition, addition)
-        }) else {
+        let Some(recipe) = self.smithing_recipe(template, base, addition) else {
             return Stack::EMPTY;
         };
         let mut result = base.with_count(1);
         match &recipe.outcome {
             Outcome::Becomes(item) => result.item = *item,
             Outcome::Trim(pattern) => {
-                let material = ItemInfo::get(addition.item).and_then(|i| i.trim_material);
+                let material = addition.info().and_then(|i| i.trim_material);
                 let trim = material.and_then(|m| Trim::named(m, pattern));
                 if trim.is_none() || trim == base.trim {
                     return Stack::EMPTY;
@@ -597,7 +678,7 @@ impl Recipes {
             packet = write_set(packet, name, items);
         }
         packet = packet.varint(self.stonecutting.len() as i32);
-        for (input, result) in &self.stonecutting {
+        for (input, result, _) in &self.stonecutting {
             // A holder set listed directly: its size plus one, then the items.
             packet = packet.varint(input.len() as i32 + 1);
             for &item in input {
@@ -680,7 +761,7 @@ fn assign(ingredients: &[Ingredient], items: &[i32], used: &mut [bool]) -> bool 
 }
 
 /// An ingredient: an item ID, a `#tag`, or a list of those.
-fn ingredient(value: &Value) -> Option<Ingredient> {
+pub fn ingredient(value: &Value) -> Option<Ingredient> {
     let mut items = Vec::new();
     let specs: Vec<&str> = match value {
         Value::String(s) => vec![s.as_str()],
@@ -707,7 +788,7 @@ fn ingredient(value: &Value) -> Option<Ingredient> {
 /// Two worn items of the same kind made into one: their uses left added up, plus 5% of
 /// the item's durability, up to new. Only curses stay on it. Empty if they do not combine.
 fn repair(a: Stack, b: Stack) -> Stack {
-    let Some(info) = ItemInfo::get(a.item) else {
+    let Some(info) = a.info() else {
         return Stack::EMPTY;
     };
     let max = info.max_damage;
@@ -774,7 +855,17 @@ fn mix_colors(existing: Option<i32>, dyes: &[i32]) -> i32 {
     (r << 16) | (g << 8) | b
 }
 
-fn result(value: &Value) -> Option<Stack> {
+/// The colour of something leather after dyeing it with `dyes`, by the dyes' numbers.
+pub fn mix_dyes(existing: Option<i32>, dyes: &[usize]) -> i32 {
+    let names = crate::banners::COLORS;
+    let colors: Vec<i32> = dyes
+        .iter()
+        .filter_map(|&d| dye_color(ItemInfo::id_of(&format!("minecraft:{}_dye", names[d]))?))
+        .collect();
+    mix_colors(existing, &colors)
+}
+
+pub fn result(value: &Value) -> Option<Stack> {
     let item = ItemInfo::id_of(value["id"].as_str()?)?;
     let count = value["count"].as_i64().unwrap_or(1) as i32;
     Some(Stack::new(item, count))
@@ -870,12 +961,12 @@ fn firework_recipe(stacks: &[Stack]) -> Stack {
         return Stack::EMPTY;
     }
     let skull = |s: &Stack| {
-        ItemInfo::get(s.item)
+        s.info()
             .is_some_and(|i| i.name.ends_with("_skull") || i.name.ends_with("_head"))
     };
     let shapes: Vec<u8> = stacks
         .iter()
-        .filter_map(|s| match ItemInfo::get(s.item).map_or("", |i| i.name) {
+        .filter_map(|s| match s.info().map_or("", |i| i.name) {
             "minecraft:fire_charge" => Some(1),
             "minecraft:gold_nugget" => Some(2),
             "minecraft:feather" => Some(4),
@@ -1220,7 +1311,7 @@ mod tests {
         let pot = r.craft(&g, 3);
         assert_eq!(pot.item, item("minecraft:decorated_pot"));
         let sides = pot.sherds.expect("decorated");
-        assert_eq!(sides[3], sherd.item);
+        assert_eq!(i32::from(sides[3]), sherd.item);
         assert_eq!(Stack::from_nbt(&pot.to_nbt()), pot);
     }
 }

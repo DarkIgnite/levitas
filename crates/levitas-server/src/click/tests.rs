@@ -26,6 +26,7 @@ struct Test {
     xp_level: i32,
     used: Option<Used>,
     choice: Option<usize>,
+    picked: Option<(usize, usize)>,
 }
 
 impl Test {
@@ -40,6 +41,7 @@ impl Test {
             xp_level: 0,
             used: None,
             choice: None,
+            picked: None,
         }
     }
 
@@ -59,6 +61,8 @@ impl Test {
             maps: std::collections::HashMap::new(),
             rename: None,
             crafted: Vec::new(),
+            known: None,
+            picked: self.picked.take(),
         };
         let thrown = click(&mut w, Click { slot, button, mode });
         self.used = w.used;
@@ -431,4 +435,59 @@ fn beacon_container_shift_clicking_and_payment_limits() {
     assert!(Layout::Beacon.may_place(0, &stack("gold_ingot", 1)));
     assert!(Layout::Beacon.may_place(0, &stack("iron_ingot", 1)));
     assert!(Layout::Beacon.may_place(0, &stack("emerald", 1)));
+}
+
+#[test]
+fn bundles_take_items_and_give_them_back() {
+    let mut t = Test::new(Layout::Chest(27));
+    t.slots[0] = stack("bundle", 1);
+    t.slots[1] = stack("dirt", 40);
+    t.slots[2] = stack("stone", 40);
+    let inside = |s: &Stack| -> Vec<i32> {
+        let items = crate::bundles::contents(s);
+        items.iter().map(|s| s.count).collect()
+    };
+    // The items onto the bundle.
+    t.click(1, 0, PICKUP);
+    t.click(0, 0, PICKUP);
+    assert_eq!((inside(&t.slots[0]), t.carried), (vec![40], Stack::EMPTY));
+    // The bundle onto the items: what does not fit stays.
+    t.click(0, 0, PICKUP);
+    t.click(2, 0, PICKUP);
+    assert_eq!(inside(&t.carried), [24, 40]);
+    assert_eq!(t.slots[2], stack("stone", 16));
+    // A right click on an empty slot lays the last item there.
+    t.click(5, 1, PICKUP);
+    assert_eq!(t.slots[5], stack("stone", 24));
+    t.click(6, 0, PICKUP);
+    t.click(5, 0, PICKUP);
+    t.click(6, 0, PICKUP);
+    // Dirt is the older of the two; scrolled to, it is what comes out.
+    assert_eq!(inside(&t.slots[6]), [24, 40]);
+    t.picked = Some((6, 1));
+    t.click(6, 1, PICKUP);
+    assert_eq!(t.carried, stack("dirt", 40));
+    assert_eq!(inside(&t.slots[6]), [24]);
+}
+
+#[test]
+fn a_bundle_keeps_what_a_slot_does_not_take() {
+    // Dirt is no payment for a beacon: nothing leaves the bundle.
+    let mut t = Test::new(Layout::Beacon);
+    let mut bundle = stack("bundle", 1);
+    crate::bundles::insert(&mut bundle, &stack("dirt", 40));
+    t.carried = bundle;
+    t.click(0, 1, PICKUP);
+    assert_eq!((t.slots[0], t.carried), (Stack::EMPTY, bundle));
+    // Of ingots it takes one; an over-full bundle keeps the others all the same.
+    let text = "bundle[bundle_contents=[{id:gold_ingot,count:64},{id:stone,count:64}]]";
+    let (item, _) = crate::item_syntax::item_stack(text).unwrap();
+    t.carried = item.stack(1);
+    t.click(0, 1, PICKUP);
+    assert_eq!(t.slots[0], stack("gold_ingot", 1));
+    let left: Vec<i32> = crate::bundles::contents(&t.carried)
+        .iter()
+        .map(|s| s.count)
+        .collect();
+    assert_eq!(left, [63, 64]);
 }

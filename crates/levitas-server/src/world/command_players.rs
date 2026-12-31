@@ -1,7 +1,7 @@
 //! Commands for players and entities, following the Minecraft Wiki's page of each: items,
 //! game modes, effects, experience, moving about, titles, sounds, damage and attributes.
 
-use levitas_nbt::{Compound, Tag};
+use levitas_nbt::Compound;
 
 use super::command_runs::Cx;
 use super::commands::{fail, fill, is_from, Args};
@@ -10,7 +10,8 @@ use super::execute::{eye_height, rotation};
 use super::selectors::Found;
 use super::*;
 use crate::enchanting::definition;
-use crate::snbt::{self, Parsed};
+use crate::item_syntax::ItemPredicate;
+use crate::snbt::Parsed;
 use crate::text::Text;
 
 /// The sound categories, by number.
@@ -78,160 +79,14 @@ pub(super) fn item_text(stack: Stack) -> Text {
     Text::tr("chat.square_brackets", "[%s]", vec![name]).with("hover_event", hover)
 }
 
-/// Splits `[a=1,b={c:[2]}]` after an item at its commas; the brackets are gone.
-fn terms(text: &str, by: char) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut depth, mut from, mut quote) = (0, 0, None);
-    let mut escaped = false;
-    for (i, c) in text.char_indices() {
-        if let Some(q) = quote {
-            match c {
-                _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                _ if c == q => quote = None,
-                _ => {}
-            }
-            continue;
-        }
-        match c {
-            '"' | '\'' => quote = Some(c),
-            '[' | '{' => depth += 1,
-            ']' | '}' => depth -= 1,
-            _ if c == by && depth == 0 => {
-                out.push(&text[from..i]);
-                from = i + c.len_utf8();
-            }
-            _ => {}
-        }
-    }
-    out.push(&text[from..]);
-    out.retain(|t| !t.trim().is_empty());
-    out
-}
-
-/// An item as commands write it: `stick[custom_name="Wand",!damage]`. The components are
-/// read by the item itself, as from a saved one.
+/// An item as commands write it: `stick[custom_name="Wand",!damage]`.
 pub(super) fn item_of(text: &str) -> Parsed<Stack> {
-    let (id, rest) = text.split_once('[').unwrap_or((text, ""));
-    let mut components = Compound::new();
-    for term in terms(rest.strip_suffix(']').unwrap_or(rest), ',') {
-        let term = term.trim();
-        if let Some(gone) = term.strip_prefix('!') {
-            let key = format!("!{}", super::selectors::full_name(gone));
-            components.insert(&key, Compound::new());
-            continue;
-        }
-        let Some((key, value)) = term.split_once('=') else {
-            return Err(fail(
-                "arguments.item.component.expected",
-                "Expected item component",
-                vec![],
-            ));
-        };
-        components.insert(
-            super::selectors::full_name(key.trim()),
-            snbt::parse(value.trim())?,
-        );
-    }
-    let mut nbt = Compound::new()
-        .with("id", super::selectors::full_name(id))
-        .with("count", 1);
-    if components.iter().next().is_some() {
-        nbt.insert("components", components);
-    }
-    let stack = Stack::from_nbt(&nbt);
-    if stack.is_empty() {
-        return Err(fail(
-            "argument.item.id.invalid",
-            "Unknown item '%s'",
-            vec![id.into()],
-        ));
-    }
-    Ok(stack)
+    Ok(crate::item_syntax::item_stack(text)?.0.stack(1))
 }
 
-/// What an item predicate asks for: `*`, `#tag` or an item, with tests of its components
-/// after it: `[damage=3,custom_name,!enchantments,count~{min:2}|lore]`.
-#[derive(Debug, Clone)]
-pub(super) struct ItemTest(Vec<(String, Vec<Vec<Test>>)>);
-
-#[derive(Debug, Clone)]
-struct Test {
-    not: bool,
-    name: String,
-    want: Want,
-}
-
-#[derive(Debug, Clone)]
-enum Want {
-    There,
-    Is(Tag),
-    Fits(serde_json::Value),
-}
-
-impl ItemTest {
-    pub fn read(text: &str) -> Parsed<ItemTest> {
-        let mut all = Vec::new();
-        for one in terms(text, '|') {
-            let (id, rest) = one.split_once('[').unwrap_or((one, ""));
-            let mut tests = Vec::new();
-            for term in terms(rest.strip_suffix(']').unwrap_or(rest), ',') {
-                let any: Parsed<Vec<Test>> = terms(term, '|').into_iter().map(Test::read).collect();
-                tests.push(any?);
-            }
-            all.push((id.to_owned(), tests));
-        }
-        Ok(ItemTest(all))
-    }
-
-    pub fn fits(&self, s: &Stack) -> bool {
-        let Some(info) = ItemInfo::get(s.item).filter(|_| !s.is_empty()) else {
-            return false;
-        };
-        self.0.iter().any(|(id, tests)| {
-            (id == "*" || super::command_world::is_or_has("minecraft:item", info.name, id))
-                && tests.iter().all(|any| any.iter().any(|t| t.fits(s)))
-        })
-    }
-}
-
-impl Test {
-    fn read(text: &str) -> Parsed<Test> {
-        let text = text.trim();
-        let (not, text) = match text.strip_prefix('!') {
-            Some(rest) => (true, rest.trim()),
-            None => (false, text),
-        };
-        let end = text.find(['=', '~']).unwrap_or(text.len());
-        let name = super::selectors::full_name(text[..end].trim());
-        let want = match text[end..].chars().next() {
-            Some('=') => Want::Is(snbt::parse(text[end + 1..].trim())?),
-            Some(_) => Want::Fits(super::predicates::json_of(&snbt::parse(
-                text[end + 1..].trim(),
-            )?)),
-            None => Want::There,
-        };
-        Ok(Test { not, name, want })
-    }
-
-    fn fits(&self, s: &Stack) -> bool {
-        let nbt = s.to_nbt();
-        let there = nbt.compound("components").and_then(|c| c.get(&self.name));
-        let yes = match (&self.want, self.name.as_str()) {
-            (Want::Is(v), "minecraft:count") => v.as_i64() == Some(i64::from(s.count)),
-            (Want::Fits(v), "minecraft:count") => {
-                super::predicates::item(&serde_json::json!({ "count": v }), s)
-            }
-            (Want::There, _) => there.is_some(),
-            (Want::Is(v), _) => there == Some(v),
-            (Want::Fits(v), name) => {
-                let mut about = serde_json::Map::new();
-                about.insert(name.to_owned(), v.clone());
-                super::predicates::item(&serde_json::json!({ "predicates": about }), s)
-            }
-        };
-        yes != self.not
-    }
+/// A test of items: `*`, `#tag` or an item, with tests of its components after it.
+pub(super) fn item_test(text: &str) -> Parsed<ItemPredicate> {
+    Ok(crate::item_syntax::item_predicate(text)?.0)
 }
 
 /// Runs a command of this module.
@@ -348,7 +203,7 @@ async fn give(a: Args<'_>) -> Parsed<i32> {
 }
 
 async fn clear(a: Args<'_>) -> Parsed<i32> {
-    let test = a.get("item").map(ItemTest::read).transpose()?;
+    let test = a.get("item").map(item_test).transpose()?;
     let limit: Option<i32> = a.number("maxCount");
     let found = a.players("targets").await?;
     let (_, n) = each(a.cx, found.iter(), (test, limit), |w, id, (t, l)| {
@@ -1554,33 +1409,42 @@ async fn transfer(a: Args<'_>) -> Parsed<i32> {
     count(&names)
 }
 
-/// `/advancement`: grants or takes back whole advancements. Single criteria and the
-/// branches of the tree (`from`, `through`, `until`) are not done here.
+/// `/advancement`: grants or takes back advancements, or one criterion of one.
 pub(super) async fn advancement(a: Args<'_>) -> Parsed<i32> {
+    use super::progress_commands::Scope;
     let grant = a.has("grant");
-    let mut only = None;
-    if a.get("advancement").is_some() {
-        let id = a.id("advancement");
-        if super::advancements::tree().index(&id).is_none() {
-            return Err(fail(
-                "advancement.advancementNotFound",
-                "Unknown advancement: %s",
-                vec![id.into()],
-            ));
+    let known = |id: String| match super::advancements::tree().index(&id) {
+        Some(_) => Ok(id),
+        None => Err(fail(
+            "advancement.advancementNotFound",
+            "Unknown advancement: %s",
+            vec![id.into()],
+        )),
+    };
+    let scope = if a.get("advancement").is_none() {
+        Scope::Everything
+    } else {
+        let id = known(a.id("advancement"))?;
+        match a.after("<targets>") {
+            "from" => Scope::From(id),
+            "through" => Scope::Through(id),
+            "until" => Scope::Until(id),
+            _ => match a.get("criterion") {
+                Some(c) if super::advancements::tree().criterion(&id, c).is_none() => {
+                    return Err(fail(
+                        "commands.advancement.criterionNotFound",
+                        "The advancement %s does not contain the criterion '%s'",
+                        vec![id.into(), c.into()],
+                    ));
+                }
+                c => Scope::Only(id, c.map(str::to_owned)),
+            },
         }
-        if a.get("criterion").is_some() || !a.has("only") {
-            return Err(fail(
-                "commands.levitas.not_yet",
-                "Only whole advancements can be given or taken so far",
-                vec![],
-            ));
-        }
-        only = Some(id);
-    }
+    };
     let found = a.players("targets").await?;
-    let what = (grant, only.clone());
-    let (names, n) = each(a.cx, found.iter(), what, |w, id, (grant, only)| {
-        let n = w.advancement_by_command(id, grant, only.as_deref());
+    let what = (grant, scope.clone());
+    let (names, n) = each(a.cx, found.iter(), what, |w, id, (grant, scope)| {
+        let n = w.change_advancements(id, grant, &scope);
         (n > 0).then_some(n as i64)
     })
     .await;
@@ -1597,18 +1461,24 @@ pub(super) async fn advancement(a: Args<'_>) -> Parsed<i32> {
     } else {
         ("Revoked", "from")
     };
-    let (key, english, with): (_, _, Vec<Text>) = match only {
-        Some(id) => (
+    let (key, english, with): (_, _, Vec<Text>) = match scope {
+        Scope::Only(id, None) => (
             "one",
             format!("{did} the advancement %s {to} %s"),
             vec![id.into()],
         ),
-        None => (
+        Scope::Only(id, Some(criterion)) => (
+            "criterion",
+            format!("{did} criterion '%s' of advancement %s {to} %s"),
+            vec![criterion.into(), id.into()],
+        ),
+        _ => (
             "many",
             format!("{did} %s advancements {to} %s"),
-            vec![n.into()],
+            vec![(n / names.len() as i64).into()],
         ),
     };
+    let last = with.len();
     a.say_of(
         [
             &format!("commands.advancement.{verb}.{key}.to.one.success"),
@@ -1617,6 +1487,64 @@ pub(super) async fn advancement(a: Args<'_>) -> Parsed<i32> {
         [&english, &format!("{english} players")],
         &names,
         with,
+        last,
+    )
+    .await;
+    Ok(n as i32)
+}
+
+/// `/recipe give|take <targets> *|<recipe>`.
+pub(super) async fn recipe(a: Args<'_>) -> Parsed<i32> {
+    let give = a.has("give");
+    let recipe = match a.get("recipe") {
+        None => None,
+        Some(_) => {
+            let id = a.id("recipe");
+            if super::recipe_book::id_of(&id).is_none() {
+                return Err(fail(
+                    "recipe.notFound",
+                    "Unknown recipe: %s",
+                    vec![id.into()],
+                ));
+            }
+            Some(id)
+        }
+    };
+    let found = a.players("targets").await?;
+    let (names, n) = each(a.cx, found.iter(), (give, recipe), |w, id, (give, r)| {
+        let n = w.change_recipes(id, give, r.as_deref());
+        (n > 0).then_some(n as i64)
+    })
+    .await;
+    let verb = if give { "give" } else { "take" };
+    if names.is_empty() {
+        let english = match give {
+            true => "No new recipes were learned",
+            false => "No recipes could be forgotten",
+        };
+        return Err(fail(
+            &format!("commands.recipe.{verb}.failed"),
+            english,
+            vec![],
+        ));
+    }
+    a.say_of(
+        [
+            &format!("commands.recipe.{verb}.success.single"),
+            &format!("commands.recipe.{verb}.success.multiple"),
+        ],
+        match give {
+            true => [
+                "Unlocked %s recipe(s) for %s",
+                "Unlocked %s recipe(s) for %s players",
+            ],
+            false => [
+                "Took %s recipe(s) from %s",
+                "Took %s recipe(s) from %s players",
+            ],
+        },
+        &names,
+        vec![n.into()],
         1,
     )
     .await;

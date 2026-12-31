@@ -448,3 +448,149 @@ fn dead_mobs_leave_the_scoreboard() {
     assert_eq!(w.board.lock().holders(), ["Anna"]);
     assert!(w.board.lock().team_of.is_empty());
 }
+
+#[test]
+fn completed_advancements_run_their_function_as_the_player() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    run(&mut w, a, "scoreboard objectives add x dummy");
+    let up = "scoreboard players add @s x 1\nsay loud";
+    pack(&mut w, &[("data/t/function/up.mcfunction", up)]);
+    // A plain player: functions may do more than who sets them off.
+    w.players.get_mut(&a).unwrap().level = 0;
+    w.run_reward(a, "t:up");
+    w.run_reward(a, "t:none");
+    ticks(&mut w, 2);
+    assert_eq!(w.board.lock().score("Anna", "x").unwrap().value, 1);
+}
+
+#[test]
+fn items_in_commands_are_checked_whole() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    script(
+        &mut w,
+        a,
+        &[
+            ("give @s stone[nope=1]", "Unknown item component"),
+            ("give @s stone[max_stack_size=100]", "Malformed"),
+            ("give @s stone[damage=1,damage=2]", "repeated"),
+            ("give @s stone[lore=[\"a\"]", "Expected"),
+            ("give @s stone[lore=[\"a\"]]x", "whitespace"),
+            ("give @s stone[lore=[\"a\"]] 3", "Gave 3"),
+            ("clear @s *[lore|damage=3,count~{max:2}] 0", "No items"),
+            ("clear @s *[lore|damage=3,count~{min:3}] 0", "Found 3"),
+            ("clear @s stone[!lore]", "No items"),
+        ],
+    );
+}
+
+#[test]
+fn predicates_of_packs_name_each_other_and_end() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let twice = r#"{"condition":"any_of","terms":["t:loop","t:loop"]}"#;
+    pack(
+        &mut w,
+        &[
+            (
+                "data/t/predicate/red.json",
+                r#"[{"condition":"entity_properties","entity":"this","predicate":{"team":"red"}},
+                   {"condition":"entity_scores","entity":"this","scores":{"x":{"min":2}}}]"#,
+            ),
+            (
+                "data/t/predicate/not_red.json",
+                r#"{"condition":"inverted","term":"t:red"}"#,
+            ),
+            ("data/t/predicate/loop.json", twice),
+        ],
+    );
+    script(
+        &mut w,
+        a,
+        &[
+            ("scoreboard objectives add x dummy", "Created"),
+            ("team add red", "Created"),
+            ("team join red", "Added"),
+            ("scoreboard players set @s x 1", "Set"),
+            ("execute if predicate t:red", "failed"),
+            ("execute if predicate t:not_red", "passed"),
+            ("scoreboard players set @s x 2", "Set"),
+            ("execute if predicate t:red", "passed"),
+            ("execute if predicate t:loop", "failed"),
+            ("execute if predicate t:none", "failed"),
+        ],
+    );
+}
+
+#[test]
+fn commands_and_items_change_the_same_attributes() {
+    use levitas_registry::attribute::{ATTACK_DAMAGE, ENTITY_INTERACTION_RANGE};
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let sword = "stick[attribute_modifiers=[{type:attack_damage,id:\"t:i\",amount:1.0,\
+                 operation:add_multiplied_total,slot:mainhand}]]";
+    let give = format!("item replace entity @s weapon.mainhand with {sword}");
+    script(
+        &mut w,
+        a,
+        &[
+            ("attribute @s attack_damage base set 3", "Base value"),
+            (
+                "attribute @s attack_damage modifier add t:c 2 add_value",
+                "Added",
+            ),
+            (&give, "Replaced"),
+        ],
+    );
+    ticks(&mut w, 1);
+    // A base of 1 in the code is 3 now, 2 more, and all of that twice.
+    assert_eq!(w.players[&a].attribute(ATTACK_DAMAGE, 1.0), 10.0);
+    assert_eq!(w.players[&a].attribute(ENTITY_INTERACTION_RANGE, 3.0), 3.0);
+}
+
+#[test]
+fn cooldowns_and_advancements_go_on_in_a_frozen_game() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let pearl = "stick[use_cooldown={seconds:1.0}]";
+    let give = format!("item replace entity @s weapon.mainhand with {pearl}");
+    script(&mut w, a, &[("tick freeze", "frozen"), (&give, "Replaced")]);
+    let stack = w.players[&a].inventory.slots[w.players[&a].hand_slot(0)];
+    w.start_cooldown(a, &stack);
+    assert!(w.on_cooldown(a, &stack));
+    script(&mut w, a, &[("give @s cobblestone", "Gave")]);
+    for _ in 0..25 {
+        w.paced_tick();
+    }
+    assert!(!w.on_cooldown(a, &stack));
+    assert!(super::advancements::done(
+        &w,
+        a,
+        "minecraft:story/mine_stone"
+    ));
+}
+
+#[test]
+fn loot_of_commands_asks_the_world() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let table = |tag: &str| {
+        format!(
+            "loot give @s loot {{pools:[{{rolls:1,entries:[{{type:item,name:diamond}}],\
+             conditions:[{{condition:entity_properties,entity:this,\
+             predicate:{{nbt:\"{{Tags:[{tag}]}}\"}}}}]}}]}}"
+        )
+    };
+    script(&mut w, a, &[("tag @s add lucky", "Added")]);
+    let diamonds = |w: &World| -> i32 {
+        let all = w.players[&a].inventory.slots.iter();
+        all.filter(|s| s.is_named("minecraft:diamond"))
+            .map(|s| s.count)
+            .sum()
+    };
+    run(&mut w, a, &table("poor"));
+    assert_eq!(diamonds(&w), 0);
+    let said = run(&mut w, a, &table("lucky"));
+    assert_eq!(diamonds(&w), 1, "{said}");
+}

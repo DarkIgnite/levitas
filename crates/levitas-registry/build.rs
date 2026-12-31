@@ -151,6 +151,40 @@ fn main() {
         "Gameplay loot tables as JSON (fishing, ...): `minecraft:<path under gameplay/>` to loot tables.",
         &mut out,
     );
+    // The smaller kinds of loot tables, in one list.
+    let kinds = [
+        "barrels",
+        "brush",
+        "carve",
+        "charged_creeper",
+        "dispensers",
+        "equipment",
+        "harvest",
+        "shearing",
+        "spawners",
+        "till",
+    ];
+    for kind in kinds {
+        embed_json_dir(
+            &data,
+            &out_dir,
+            &format!("loot_table/{kind}"),
+            &format!("{}_LOOT_JSON", kind.to_uppercase()),
+            &format!("Loot tables of `{kind}/` as JSON."),
+            &mut out,
+        );
+    }
+    let list: Vec<String> = kinds
+        .iter()
+        .map(|k| format!("({k:?}, {}_LOOT_JSON)", k.to_uppercase()))
+        .collect();
+    writeln!(
+        out,
+        "/// Folders of loot tables without a constant of their own to look in.\n\
+         pub static OTHER_LOOT_JSON: &[(&str, &str)] = &[{}];\n",
+        list.join(", ")
+    )
+    .unwrap();
     embed_json_dir(
         &data,
         &out_dir,
@@ -202,6 +236,14 @@ fn main() {
     embed_json_dir(
         &data,
         &out_dir,
+        "advancement",
+        "RECIPE_ADVANCEMENTS_JSON",
+        "The advancements that unlock recipes, as `data/minecraft/advancement/recipes` has them.",
+        &mut out,
+    );
+    embed_json_dir(
+        &data,
+        &out_dir,
         "recipe",
         "RECIPES_JSON",
         "Recipes as JSON: an object mapping recipe names to recipes.",
@@ -213,7 +255,30 @@ fn main() {
         "/// The syntax of every command, as the game's data generator reports it.\n\
          pub static COMMANDS_JSON: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/commands.json\"));\n",
     );
+    embed_components(&data, &mut out);
     fs::write(out_dir.join("generated.rs"), out).unwrap();
+}
+
+/// Every item's default components, each as a JSON object of its own so that only those
+/// asked for need parsing.
+fn embed_components(data: &Path, out: &mut String) {
+    let registries = read_json(&data.join("reports/registries.json"));
+    let mut items: Vec<(&String, i64)> = registries["minecraft:item"]["entries"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, info)| (name, info["protocol_id"].as_i64().unwrap()))
+        .collect();
+    items.sort_by_key(|&(_, id)| id);
+    let components = item_components(data);
+    out.push_str(
+        "/// The default components of every item, as JSON, at the index of its ID.\npub static ITEM_COMPONENTS: &[&str] = &[\n",
+    );
+    for (name, _) in items {
+        let json = serde_json::to_string(&components[name]["components"]).unwrap();
+        writeln!(out, "{json:?},").unwrap();
+    }
+    out.push_str("];\n");
 }
 
 /// Items that place a block of another name: seeds, crops and a few others.
@@ -931,8 +996,10 @@ fn embed_json_dir(data: &Path, out_dir: &Path, dir: &str, name: &str, doc: &str,
     collect_entries(&dir, &dir, &mut names);
     names.sort();
     for entry in names {
-        // The recipe-unlocking advancements wait for a recipe book.
-        if name == "ADVANCEMENTS_JSON" && entry.starts_with("minecraft:recipes/") {
+        // The advancements that unlock recipes are a list of their own.
+        let unlocks = entry.starts_with("minecraft:recipes/");
+        if name == "ADVANCEMENTS_JSON" && unlocks || name == "RECIPE_ADVANCEMENTS_JSON" && !unlocks
+        {
             continue;
         }
         let path = dir.join(format!(

@@ -112,8 +112,13 @@ impl Tag {
 pub struct Compound(Vec<(String, Tag)>);
 
 impl Compound {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Puts the keys in alphabetical order.
+    pub fn sort(&mut self) {
+        self.0.sort_by(|a, b| a.0.cmp(&b.0));
     }
 
     /// Sets `key`, replacing any existing value.
@@ -290,6 +295,14 @@ pub fn from_network(data: &[u8]) -> Result<Tag, Error> {
     Ok(tag)
 }
 
+/// Reads network-form NBT at the start of `data`, returning also how many bytes it took.
+pub fn from_network_prefix(data: &[u8]) -> Result<(Tag, usize), Error> {
+    let mut r = Reader { data };
+    let id = r.u8()?;
+    let tag = r.payload(id, 0)?;
+    Ok((tag, data.len() - r.data.len()))
+}
+
 /// Writes network-form NBT: a root tag without a name.
 pub fn to_network(tag: &Tag) -> Vec<u8> {
     let mut out = vec![tag.id()];
@@ -391,7 +404,9 @@ impl<'a> Reader<'a> {
                 if element == END && len > 0 {
                     return Err(Error::InvalidTagType(END));
                 }
-                let mut list = Vec::with_capacity(len);
+                // Lists in lists may each claim all the bytes left: room is only made for a
+                // few elements ahead of reading them.
+                let mut list = Vec::with_capacity(len.min(64));
                 for _ in 0..len {
                     list.push(unwrap(self.payload(element, depth + 1)?));
                 }
@@ -576,5 +591,19 @@ mod tests {
             deep.extend_from_slice(&[10, 0, 0]);
         }
         assert_eq!(from_bytes(&deep), Err(Error::TooDeep));
+    }
+
+    #[test]
+    fn lists_in_lists_do_not_claim_memory_they_do_not_fill() {
+        // Each of 500 lists says it has as many elements as there are bytes left.
+        let mut data = vec![LIST];
+        for _ in 0..500 {
+            data.push(LIST);
+            data.extend_from_slice(&1_000_000i32.to_be_bytes());
+        }
+        data.resize(data.len() + 1_100_000, 0);
+        let start = std::time::Instant::now();
+        assert!(from_network(&data).is_err());
+        assert!(start.elapsed().as_secs() < 5);
     }
 }

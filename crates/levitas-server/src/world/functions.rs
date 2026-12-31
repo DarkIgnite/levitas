@@ -71,7 +71,7 @@ struct Library {
     packs: Vec<Pack>,
     functions: BTreeMap<String, Arc<Body>>,
     tags: BTreeMap<String, Vec<String>>,
-    predicates: BTreeMap<String, Arc<Value>>,
+    predicates: BTreeMap<String, Arc<Tag>>,
     modifiers: BTreeMap<String, Arc<Value>>,
     schedule: Vec<Scheduled>,
     stopwatches: BTreeMap<String, Stopwatch>,
@@ -344,7 +344,7 @@ impl Functions {
         self.lock().predicates.keys().cloned().collect()
     }
 
-    pub fn predicate(&self, id: &str) -> Option<Arc<Value>> {
+    pub fn predicate(&self, id: &str) -> Option<Arc<Tag>> {
         self.lock().predicates.get(id).cloned()
     }
 
@@ -567,7 +567,8 @@ impl Library {
             }
         } else if let Some(name) = named("predicate/", ".json") {
             if let Some(json) = json() {
-                self.predicates.insert(name, Arc::new(json));
+                let tag = super::predicates::tag_of(&json);
+                self.predicates.insert(name, Arc::new(tag));
             }
         } else if let Some(name) = named("item_modifier/", ".json") {
             if let Some(json) = json() {
@@ -787,13 +788,32 @@ impl World {
 
     /// Whether a predicate, by its name or written out, holds for an entity at a place.
     pub(super) fn predicate_holds(&self, text: &str, id: Option<i32>, pos: [f64; 3]) -> bool {
-        let json = if text.starts_with(['{', '[']) {
-            let tag = Cursor::new(text).tag().ok();
-            tag.map(|t| Arc::new(super::predicates::json_of(&t)))
+        let predicate = if text.starts_with(['{', '[']) {
+            Cursor::new(text).tag().ok().map(Arc::new)
         } else {
             self.functions.predicate(&super::selectors::full_name(text))
         };
-        json.is_some_and(|json| super::predicates::holds(self, &json, id, pos, 0))
+        predicate.is_some_and(|p| super::predicates::holds(self, &p, id, pos))
+    }
+
+    /// Runs the function a completed advancement gives, as the player and without a word.
+    pub(super) fn run_reward(&mut self, id: i32, function: &str) {
+        let name = super::selectors::full_name(function);
+        if self.functions.bodies(&name, false).is_empty() {
+            tracing::warn!("an advancement asks for the function {name}, which there is none of");
+            return;
+        }
+        let Some(src) = self.source_of(id) else {
+            return;
+        };
+        let src = Source {
+            level: crate::config::get().function_permission_level,
+            silent: true,
+            ..src
+        };
+        self.start(move |cx| async move {
+            super::execute::run_functions(&cx, src, name).await;
+        });
     }
 }
 

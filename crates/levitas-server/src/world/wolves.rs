@@ -21,6 +21,7 @@
 //! villages. What else cats do (beds, chests, gifts, scaring creepers and phantoms) is
 //! in `cats.rs`; ocelots are in `ocelots.rs` and share the hunting here.
 
+use super::conditions::Subject;
 use super::mobs::{Mob, MobKind};
 use super::survival::Damage;
 use super::*;
@@ -483,10 +484,7 @@ impl World {
                         mob.path.clear();
                         self.send_to_viewers(&mob, entity_event(target, ENTITY_EVENT_TAME_DONE));
                         self.send_to_viewers(&mob, wolf_data(&mob, target));
-                        self.advance(
-                            id,
-                            super::advancements::Trigger::TamedAnimal(mob.kind.entity_type()),
-                        );
+                        self.tamed(id, super::conditions::Subject::mob(target, &mob));
                     } else {
                         self.send_to_viewers(&mob, entity_event(target, ENTITY_EVENT_TAME_FAILED));
                     }
@@ -718,26 +716,21 @@ impl World {
                 m.killed_by_player = true;
             }
         }
+        let before = owner
+            .and_then(|_| self.mobs.get(&prey))
+            .filter(|m| m.alive())
+            .map(|m| Subject::mob(prey, m));
         self.hit_mob(prey, damage, None, away, "minecraft:mob_attack");
-        let Some(kind) = self
-            .mobs
-            .get(&prey)
-            .filter(|m| !m.alive())
-            .map(|m| m.kind.entity_type())
+        let Some(victim) = before.filter(|_| self.mobs.get(&prey).is_some_and(|m| !m.alive()))
         else {
             return;
         };
-        let killer = owner.and_then(|uuid| {
-            self.players
-                .iter()
-                .find(|(_, p)| p.profile.uuid == uuid)
-                .map(|(&pid, _)| pid)
-        });
+        let killer = owner.and_then(|uuid| self.player_with(uuid));
         if let Some(pid) = killer {
-            use levitas_registry::{custom_stat, stat_type};
-            self.stat(pid, stat_type::KILLED, kind, 1);
-            self.stat(pid, stat_type::CUSTOM, custom_stat::MOB_KILLS, 1);
-            self.advance(pid, super::advancements::Trigger::KilledEntity(kind));
+            let mut harm = self.harm("minecraft:mob_attack", None, damage, damage);
+            harm.direct = Some(Subject::mob(0, mob));
+            harm.source = harm.direct.clone();
+            self.killed_mob(pid, victim, harm);
         }
     }
 
@@ -884,7 +877,7 @@ impl World {
                 && distance(p.pos, mob.pos) <= BEG_RANGE
                 && (p.pos[1] - mob.pos[1]).abs() <= BEG_RANGE
                 && [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
-                    ItemInfo::get(p.inventory.slots[slot].item).is_some_and(|i| {
+                    p.inventory.slots[slot].info().is_some_and(|i| {
                         i.name == "minecraft:bone" || (tamed && meat_health(i.name).is_some())
                     })
                 })

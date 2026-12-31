@@ -184,6 +184,16 @@ impl Writer {
         Self { buf }
     }
 
+    /// A writer of a part of a packet, taken out again with [`Writer::into_bytes`].
+    pub fn raw() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    /// What was written, without a frame around it.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.buf
+    }
+
     pub fn varint(mut self, value: i32) -> Self {
         varint::write(&mut self.buf, value);
         self

@@ -32,6 +32,7 @@ pub enum BlockEntity {
     /// A block entity holding nothing Levitas tracks (daylight detectors, bells).
     Plain(Plain),
     Spawner(super::spawners::Spawner),
+    Vault(Box<super::vaults::Vault>),
     Sign(Box<super::signs::Sign>),
     Brewing(Box<super::brewing::Brewer>),
     Beacon(Box<super::beacon::Beacon>),
@@ -70,7 +71,14 @@ pub struct Chest {
     pub cooldown: u32,
     /// The name its item had, shown as the title.
     pub name: Option<&'static str>,
+    /// The loot table it was filled from, until a player opens it.
+    pub unopened: Option<Box<str>>,
+    /// The item predicate of what opens it, if it is locked.
+    pub lock: Option<Box<Compound>>,
 }
+
+/// Where a container no player opened yet keeps the loot table it was filled from.
+const UNOPENED: &str = "levitas:unopened_loot";
 
 /// Slots of a hopper, and of a dropper or dispenser.
 pub const HOPPER_SLOTS: usize = 5;
@@ -86,7 +94,12 @@ pub struct Furnace {
     cook: i32,
     cook_total: i32,
     viewers: HashSet<i32>,
-    /// Experience earned by what was cooked, waiting for a player to take the result.
+    /// What was cooked, by recipe and how often, since a player took the result: that is
+    /// when they learn the recipes and get the experience.
+    pub used: Vec<(u16, i32)>,
+    /// Recipes used that there are none of any more, kept as saved.
+    used_unknown: Vec<(String, i32)>,
+    /// Experience saved by Levitas before it kept the recipes.
     pub experience: f32,
 }
 
@@ -122,6 +135,7 @@ impl BlockEntity {
             }
             BlockEntity::Plain(_) => ("minecraft:daylight_detector", &[][..]),
             BlockEntity::Spawner(_) => ("minecraft:mob_spawner", &[][..]),
+            BlockEntity::Vault(_) => ("minecraft:vault", &[][..]),
             BlockEntity::Sign(s) => (s.id(), &[][..]),
             BlockEntity::Brewing(b) => ("minecraft:brewing_stand", &b.items[..]),
             BlockEntity::Beacon(_) => ("minecraft:beacon", &[][..]),
@@ -153,12 +167,19 @@ impl BlockEntity {
                 | BlockEntity::Banner(_)
                 | BlockEntity::Beehive(_)
                 | BlockEntity::Listener(_)
+                | BlockEntity::Vault(_)
         ) {
             nbt.insert("Items", items_to_nbt(items.iter().copied().enumerate()));
         }
         if let BlockEntity::Chest(c) = self {
             if let Some(name) = c.name {
                 nbt.insert("CustomName", crate::names::saved(name));
+            }
+            if let Some(lock) = &c.lock {
+                nbt.insert("lock", (**lock).clone());
+            }
+            if let Some(table) = &c.unopened {
+                nbt.insert(UNOPENED, &**table);
             }
         }
         if let BlockEntity::Shelf(s) = self {
@@ -170,9 +191,18 @@ impl BlockEntity {
             nbt.insert("lit_total_time", short(f.burn_total));
             nbt.insert("cooking_time_spent", short(f.cook));
             if f.experience > 0.0 {
-                // Vanilla keeps the recipes used instead; Levitas keeps the sum.
                 nbt.insert("levitas:experience", f.experience);
             }
+            let mut used = Compound::new();
+            for (recipe, times) in &f.used {
+                if let Some(name) = super::recipe_book::name_of(*recipe) {
+                    used.insert(name, *times);
+                }
+            }
+            for (name, times) in &f.used_unknown {
+                used.insert(name.clone(), *times);
+            }
+            nbt.insert("RecipesUsed", used);
             nbt.insert("cooking_total_time", short(f.cook_total));
         }
         if let BlockEntity::Campfire(c) = self {
@@ -189,6 +219,9 @@ impl BlockEntity {
         }
         if let BlockEntity::Beacon(b) = self {
             b.write_nbt(&mut nbt);
+        }
+        if let BlockEntity::Vault(v) = self {
+            v.write_nbt(&mut nbt);
         }
         if let BlockEntity::Listener(l) = self {
             l.write_nbt(&mut nbt);
@@ -227,6 +260,7 @@ impl BlockEntity {
         match self {
             BlockEntity::Campfire(c) => Some(c.network_data()),
             BlockEntity::Spawner(s) => Some(s.network_data()),
+            BlockEntity::Vault(v) => Some(v.network_data()),
             BlockEntity::Sign(s) => Some(s.network_data()),
             BlockEntity::Beacon(b) => Some(b.network_data()),
             BlockEntity::Conduit(c) => Some(c.network_data()),
@@ -269,6 +303,7 @@ impl BlockEntity {
             "minecraft:daylight_detector" => Self::for_block(block::DAYLIGHT_DETECTOR)?,
             "minecraft:brewing_stand" => BlockEntity::Brewing(Box::default()),
             "minecraft:beacon" => BlockEntity::Beacon(Box::default()),
+            "minecraft:vault" => BlockEntity::Vault(Box::new(super::vaults::Vault::read_nbt(nbt))),
             "minecraft:sculk_sensor"
             | "minecraft:calibrated_sculk_sensor"
             | "minecraft:sculk_shrieker" => BlockEntity::Listener(Box::new(
@@ -309,6 +344,8 @@ impl BlockEntity {
             }
         }
         if let BlockEntity::Chest(c) = &mut entity {
+            c.unopened = nbt.str(UNOPENED).map(Box::from);
+            c.lock = nbt.compound("lock").cloned().map(Box::new);
             c.name = nbt.get("CustomName").and_then(crate::names::read);
         }
         if let BlockEntity::Shelf(s) = &mut entity {
@@ -323,6 +360,17 @@ impl BlockEntity {
             f.cook = int("cooking_time_spent", "CookTime");
             f.experience = nbt.float("levitas:experience").unwrap_or(0.0).max(0.0) as f32;
             f.cook_total = int("cooking_total_time", "CookTimeTotal");
+            for (name, times) in nbt
+                .compound("RecipesUsed")
+                .into_iter()
+                .flat_map(|c| c.iter())
+            {
+                let times = times.as_f64().unwrap_or(0.0) as i32;
+                match super::recipe_book::id_of(name) {
+                    Some(recipe) => f.used.push((recipe, times)),
+                    None => f.used_unknown.push((name.to_owned(), times)),
+                }
+            }
         }
         if let BlockEntity::Campfire(c) = &mut entity {
             c.read_nbt(nbt);
@@ -348,6 +396,8 @@ impl BlockEntity {
                 viewers: HashSet::new(),
                 cooldown: 0,
                 name: None,
+                unopened: None,
+                lock: None,
             }))
         };
         let chest = |kind| store(kind, CHEST_SLOTS);
@@ -383,6 +433,7 @@ impl BlockEntity {
             }
             "minecraft:brewing_stand" => Some(BlockEntity::Brewing(Box::default())),
             "minecraft:beacon" => Some(BlockEntity::Beacon(Box::default())),
+            "minecraft:vault" => Some(BlockEntity::Vault(Box::default())),
             "minecraft:sculk_sensor"
             | "minecraft:calibrated_sculk_sensor"
             | "minecraft:sculk_shrieker" => {
@@ -424,6 +475,7 @@ impl BlockEntity {
             BlockEntity::Campfire(_) => block_entity_type::CAMPFIRE,
             BlockEntity::Plain(p) => p.kind,
             BlockEntity::Spawner(_) => block_entity_type::MOB_SPAWNER,
+            BlockEntity::Vault(_) => block_entity_type::VAULT,
             BlockEntity::Sign(s) => s.type_id(),
             BlockEntity::Brewing(b) => b.type_id(),
             BlockEntity::Beacon(b) => b.type_id(),
@@ -462,6 +514,7 @@ impl BlockEntity {
             BlockEntity::Shelf(s) => &s.items,
             BlockEntity::Plain(_)
             | BlockEntity::Spawner(_)
+            | BlockEntity::Vault(_)
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
@@ -485,6 +538,7 @@ impl BlockEntity {
             BlockEntity::Shelf(s) => &mut s.items,
             BlockEntity::Plain(_)
             | BlockEntity::Spawner(_)
+            | BlockEntity::Vault(_)
             | BlockEntity::Sign(_)
             | BlockEntity::Beacon(_)
             | BlockEntity::Conduit(_)
@@ -502,6 +556,7 @@ impl BlockEntity {
             BlockEntity::Campfire(c) => &mut c.viewers,
             BlockEntity::Plain(p) => &mut p.viewers,
             BlockEntity::Spawner(s) => &mut s.viewers,
+            BlockEntity::Vault(v) => &mut v.viewers,
             BlockEntity::Sign(s) => &mut s.viewers,
             BlockEntity::Brewing(b) => &mut b.viewers,
             BlockEntity::Beacon(b) => &mut b.viewers,
@@ -560,7 +615,7 @@ pub enum View {
 
 impl View {
     /// Slots before the player inventory part of the window.
-    fn container_len(self) -> usize {
+    pub(super) fn container_len(self) -> usize {
         match self {
             View::Inventory => 0,
             View::Crafting => 10,
@@ -584,7 +639,7 @@ impl View {
     }
 
     /// The block entities shown in the window, each with its first window slot.
-    fn parts(self) -> Vec<(BlockPos, usize)> {
+    pub(super) fn parts(self) -> Vec<(BlockPos, usize)> {
         match self {
             View::Chest(pos, _)
             | View::ShulkerBox(pos)
@@ -610,7 +665,7 @@ impl View {
     }
 
     /// The slot arrangement of the window.
-    fn layout(self) -> click::Layout {
+    pub(super) fn layout(self) -> click::Layout {
         match self {
             View::Inventory => click::Layout::Inventory,
             View::Crafting => click::Layout::Crafting,
@@ -726,6 +781,16 @@ impl World {
             ),
             _ => return false,
         };
+        if view
+            .parts()
+            .into_iter()
+            .any(|(part, _)| self.locked_to(id, part, title))
+        {
+            return true;
+        }
+        for (part, _) in view.parts() {
+            self.container_first_opened(id, part);
+        }
         if let Some(stat) = super::stats::opened(BlockInfo::of(state).name) {
             self.stat(id, levitas_registry::stat_type::CUSTOM, stat, 1);
         }
@@ -825,7 +890,7 @@ impl World {
     }
 
     /// The server's view of every slot in a window.
-    fn window_slots(&self, id: i32, view: View) -> Vec<Stack> {
+    pub(super) fn window_slots(&self, id: i32, view: View) -> Vec<Stack> {
         let p = &self.players[&id];
         if let View::Lectern(pos) = view {
             // The lectern's screen holds the book alone.
@@ -901,7 +966,7 @@ impl World {
 
     /// Stores window slots back where they live. Crafting results are never stored: they
     /// are recomputed from the grid.
-    fn store_window(&mut self, id: i32, view: View, slots: &[Stack]) {
+    pub(super) fn store_window(&mut self, id: i32, view: View, slots: &[Stack]) {
         if let View::Lectern(_) = view {
             return;
         }
@@ -976,6 +1041,7 @@ impl World {
             | View::Brewing(..) => {
                 // Taking a furnace's result pays out the experience its cooking earned.
                 let mut earned = 0.0;
+                let mut used = Vec::new();
                 if let View::Furnace(pos, _) = view {
                     if let Some(BlockEntity::Furnace(f)) = self.block_entities.get_mut(&pos) {
                         let taken = f.items[FURNACE_OUTPUT].count > slots[FURNACE_OUTPUT].count
@@ -983,19 +1049,17 @@ impl World {
                                 && slots[FURNACE_OUTPUT].is_empty());
                         if taken {
                             earned = std::mem::take(&mut f.experience);
+                            used = std::mem::take(&mut f.used);
+                            f.used_unknown.clear();
                         }
                     }
                 }
-                if earned > 0.0 {
-                    let whole = earned.floor();
-                    let mut xp = whole as i32;
-                    if self.rng.f64() < f64::from(earned - whole) {
-                        xp += 1;
-                    }
-                    if let Some(at) = self.players.get(&id).map(|p| p.pos) {
-                        self.spawn_xp(at, xp);
-                    }
+                let xp = self.cooking_xp(earned, &used);
+                if let Some(at) = self.players.get(&id).map(|p| p.pos).filter(|_| xp > 0) {
+                    self.spawn_xp(at, xp);
                 }
+                let used: Vec<u16> = used.iter().map(|&(recipe, _)| recipe).collect();
+                self.learn(id, &used);
                 for (part, first) in view.parts() {
                     if let Some(entity) = self.block_entities.get_mut(&part) {
                         let items = entity.items_mut();
@@ -1026,8 +1090,8 @@ impl World {
         slot: i16,
         button: u8,
         mode: i32,
-        changed: Vec<(i16, Stack)>,
-        carried: Stack,
+        changed: Vec<(i16, Claim)>,
+        carried: impl Into<Claim>,
     ) {
         let Some(p) = self.players.get(&id) else {
             return;
@@ -1094,6 +1158,7 @@ impl World {
                 }
             }
         }
+        let limited = self.crafts_limited();
         let p = self.players.get_mut(&id).expect("player exists");
         let mut cursor = p.inventory.carried;
         let mut offhand = p.inventory.slots[OFFHAND];
@@ -1113,13 +1178,12 @@ impl World {
             maps,
             rename: rename.as_deref(),
             crafted: Vec::new(),
+            known: limited.then_some(&p.recipe_book),
+            picked: p.bundle_pick.take(),
         };
         let thrown = click::click(&mut w, click::Click { slot, button, mode });
         let used = w.used;
-        for made in std::mem::take(&mut w.crafted) {
-            p.stats
-                .add(levitas_registry::stat_type::CRAFTED, made.item, made.count);
-        }
+        let crafted = std::mem::take(&mut w.crafted);
         let choice = w.choice;
         if let Some(open) = p.open.as_mut() {
             let input_changed = before.first() != slots.first();
@@ -1139,23 +1203,29 @@ impl World {
             p.inventory.slots[OFFHAND] = offhand;
         }
         self.store_window(id, view, &slots);
+        self.has_crafted(id, crafted);
+        if let View::Brewing(_) = view {
+            for (old, new) in before.iter().zip(&slots).take(3) {
+                if old.potion.is_some() && !old.same_kind(new) {
+                    self.potion_taken(id, *old);
+                }
+            }
+        }
         for stack in thrown {
             self.throw_from_player(id, stack);
         }
 
         // Compare with what the client says happened. Only the server computes crafting
         // results, so those are sent rather than counted as a disagreement.
-        let mut client = before.clone();
+        let mut client: Vec<Claim> = before.iter().map(|&s| s.into()).collect();
         for (s, stack) in changed {
             if let Some(s) = usize::try_from(s).ok().filter(|&s| s < client.len()) {
                 client[s] = stack;
             }
         }
-        let same = |a: &Stack, b: &Stack| {
-            (a.is_empty() && b.is_empty()) || (a.item == b.item && a.count == b.count)
-        };
+        let same = |a: &Claim, b: &Stack| *a == Claim::from(*b);
         let result = layout.result_slot();
-        let agrees = same(&carried, &cursor)
+        let agrees = same(&carried.into(), &cursor)
             && (0..slots.len()).all(|i| Some(i) == result || same(&client[i], &slots[i]));
         if !agrees {
             self.resync_window(id, window, view);
@@ -1555,6 +1625,12 @@ impl World {
         for &stack in entity.items() {
             self.drop_at_block(pos, stack);
         }
+        if let BlockEntity::Furnace(f) = &entity {
+            let xp = self.cooking_xp(f.experience, &f.used);
+            if xp > 0 {
+                self.spawn_xp([pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5), xp);
+            }
+        }
         // Only now: a chest among the contents must not take this one's name.
         self.broken = kept;
     }
@@ -1573,6 +1649,23 @@ impl World {
             .chain(self.movers_shown((cx, cz)))
             .chain(self.portals_shown((cx, cz)))
             .collect()
+    }
+
+    /// The experience for cooking: `earned` and that of the recipes used, each with its
+    /// last part of a point as a chance.
+    pub(super) fn cooking_xp(&mut self, earned: f32, used: &[(u16, i32)]) -> i32 {
+        let of = |&(recipe, times): &(u16, i32)| {
+            super::recipe_book::experience(recipe) * times.max(0) as f32
+        };
+        let mut xp = 0;
+        for points in used.iter().map(of).chain([earned]) {
+            let whole = points.floor();
+            xp = i32::saturating_add(xp, whole as i32);
+            if points > whole && self.rng.f64() < f64::from(points - whole) {
+                xp = xp.saturating_add(1);
+            }
+        }
+        xp
     }
 
     pub(super) fn tick_furnaces(&mut self) {
@@ -1640,7 +1733,10 @@ impl World {
                         } else {
                             out.count += r.result.count;
                         }
-                        f.experience += r.experience;
+                        match f.used.iter_mut().find(|(id, _)| *id == r.id) {
+                            Some((_, times)) => *times = times.saturating_add(1),
+                            None => f.used.push((r.id, 1)),
+                        }
                         changed.extend([FURNACE_INPUT, FURNACE_OUTPUT]);
                     }
                 }
@@ -1749,6 +1845,8 @@ mod tests {
         let mut furnace = Furnace::default();
         furnace.items[FURNACE_OUTPUT] = Stack::new(ingot, 3);
         furnace.experience = 2.1;
+        let recipe = "minecraft:iron_ingot_from_smelting_raw_iron";
+        furnace.used = vec![(super::super::recipe_book::id_of(recipe).unwrap(), 3)];
         w.block_entities
             .insert(pos, BlockEntity::Furnace(Box::new(furnace)));
         let view = View::Furnace(pos, Cooker::Furnace);
@@ -1760,5 +1858,7 @@ mod tests {
             panic!("no furnace");
         };
         assert_eq!(f.experience, 0.0);
+        assert!(f.used.is_empty());
+        assert!(w.players[&1].recipe_book.knows(recipe), "cooked, so known");
     }
 }

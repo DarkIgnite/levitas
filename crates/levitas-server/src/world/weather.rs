@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use levitas_registry::{collision_boxes, entity_type, BIOMES_JSON};
 use serde_json::Value;
 
+use super::conditions::Subject;
 use super::mobs::{Mob, MobKind};
 use super::survival::Damage;
 use super::*;
@@ -317,6 +318,11 @@ impl World {
     /// A lightning bolt at `at`: shown and heard, setting fires, hurting and changing
     /// what it hits, powering the rod it lands on.
     pub(super) fn strike_lightning(&mut self, at: [f64; 3]) {
+        self.strike_lightning_by(at, None);
+    }
+
+    /// The same, called down by a player's Channeling if `by` is one.
+    pub(super) fn strike_lightning_by(&mut self, at: [f64; 3], by: Option<i32>) {
         self.game_event(
             super::vibrations::Event::LightningStrike,
             at,
@@ -339,7 +345,7 @@ impl World {
                 .varint(0),
             None,
         );
-        self.bolts.push((id, self.tick + BOLT_TICKS));
+        let mut fires = 0;
         let thunder_pitch = 0.8 + self.rng.f64() as f32 * 0.2;
         let impact_pitch = 0.5 + self.rng.f64() as f32 * 0.2;
         self.weather_sound(
@@ -386,14 +392,26 @@ impl World {
                 }
                 if let Some(fire) = crate::blocks::fire::fire_for(spot, &mut |q| self.block(q)) {
                     self.light_fire(spot, fire);
+                    fires += 1;
                 }
             }
         }
-        self.lightning_hits(at);
+        let struck = self.lightning_hits(at);
+        if let Some(by) = by {
+            self.channeled(by, &struck);
+        }
+        let bolt = Subject {
+            id,
+            fires,
+            struck,
+            ..Subject::named("minecraft:lightning_bolt", at)
+        };
+        self.bolts.push((bolt, self.tick + BOLT_TICKS));
     }
 
-    /// What lightning does to everything within three blocks of where it struck.
-    fn lightning_hits(&mut self, at: [f64; 3]) {
+    /// What lightning does to everything within three blocks of where it struck. Returns
+    /// them as they were.
+    fn lightning_hits(&mut self, at: [f64; 3]) -> Vec<Subject> {
         let inside = |p: [f64; 3]| {
             (p[0] - at[0]).abs() <= 3.0
                 && (p[2] - at[2]).abs() <= 3.0
@@ -406,6 +424,7 @@ impl World {
             .filter(|(_, p)| p.takes_part() && inside(p.pos))
             .map(|(&id, _)| id)
             .collect();
+        let mut struck: Vec<Subject> = players.iter().filter_map(|&id| self.subject(id)).collect();
         for id in players {
             self.damage_from(id, LIGHTNING_DAMAGE, Damage::Lightning, None);
             self.ignite_player(id, LIGHTNING_FIRE_TICKS);
@@ -414,6 +433,14 @@ impl World {
             .mobs
             .iter()
             .filter(|(_, m)| m.alive() && inside(m.pos))
+            .map(|(&id, _)| id)
+            .collect();
+        struck.extend(mobs.iter().map(|&id| Subject::mob(id, &self.mobs[&id])));
+        // Items on the ground burn up, but not what the mobs struck leave.
+        let burnt: Vec<i32> = self
+            .items
+            .iter()
+            .filter(|(_, item)| inside(item.pos()))
             .map(|(&id, _)| id)
             .collect();
         for id in mobs {
@@ -476,17 +503,11 @@ impl World {
                 "minecraft:lightning_bolt",
             );
         }
-        // Items on the ground burn up.
-        let burnt: Vec<i32> = self
-            .items
-            .iter()
-            .filter(|(_, item)| inside(item.pos()))
-            .map(|(&id, _)| id)
-            .collect();
         for id in burnt {
             self.items.remove(&id);
             self.broadcast(super::items::remove_entity(id), None);
         }
+        struck
     }
 
     /// Turns mob `id` into a mob of `kind` in its place, keeping who it was.
@@ -533,10 +554,11 @@ impl World {
     /// Removes the bolts that have been shown long enough.
     fn tick_bolts(&mut self) {
         let now = self.tick;
-        let (done, left): (Vec<_>, Vec<_>) = self.bolts.drain(..).partition(|&(_, end)| end <= now);
+        let (done, left): (Vec<_>, Vec<_>) = self.bolts.drain(..).partition(|(_, end)| *end <= now);
         self.bolts = left;
-        for (id, _) in done {
-            self.broadcast(super::items::remove_entity(id), None);
+        for (bolt, _) in done {
+            self.broadcast(super::items::remove_entity(bolt.id), None);
+            self.lightning_faded(&bolt);
         }
     }
 

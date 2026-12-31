@@ -6,6 +6,7 @@ use levitas_nbt::{Compound, Tag};
 use super::command_players::item_of;
 use super::command_runs::Cx;
 use super::commands::{fail, Args};
+use super::conditions::Asked;
 use super::dimension::Dimension;
 use super::execute::not_loaded;
 use super::selectors::Found;
@@ -424,7 +425,7 @@ pub(super) async fn computed(a: &Args<'_>) -> Parsed<f64> {
     }
     let v =
         a.cx.at(at, move |w| {
-            super::predicates::number(w, &provider, id, pos, 0)
+            super::predicates::number(w, &provider, id, pos)
         })
         .await?;
     v.ok_or_else(|| {
@@ -543,13 +544,25 @@ async fn modified(
     let Some(how) = how.clone().filter(|_| !stack.is_empty()) else {
         return stack;
     };
+    let (who, pos) = (a.src.who.map(|w| w.0), a.src.pos);
     a.cx.here(move |w| {
+        let this = who.and_then(|id| w.subject(id));
+        let asked = Asked {
+            this: this.as_ref(),
+            origin: Some(pos),
+            dice: std::cell::Cell::new(w.rng.next_u64()),
+            ..Asked::default()
+        };
+        let mut rng = Rng::new(w.rng.next_u64());
         let mut ctx = LootContext {
             state: block::AIR,
             tool: 0,
-            rng: &mut w.rng,
+            rng: &mut rng,
             enchants: crate::enchanting::Enchantments::NONE,
-            entity: EntityProps::default(),
+            entity: EntityProps {
+                judge: Some(&|c| w.passes(c, &asked)),
+                ..EntityProps::default()
+            },
         };
         w.loot.modify(&how, stack, &mut ctx)
     })
@@ -680,14 +693,39 @@ async fn item(a: Args<'_>) -> Parsed<i32> {
 }
 
 impl World {
-    /// What a loot table gives, by its name or written out. `None` if there is none.
-    fn roll_loot(&mut self, table: &str, tool: Stack, entity: EntityProps) -> Option<Vec<Stack>> {
+    /// What a loot table gives, by its name or written out, to `who` (if anyone) at a
+    /// place. `None` if there is none.
+    fn roll_loot(
+        &mut self,
+        table: &str,
+        tool: Stack,
+        fishing: bool,
+        who: Option<i32>,
+        pos: [f64; 3],
+    ) -> Option<Vec<Stack>> {
+        let this = who.and_then(|id| self.subject(id));
+        let asked = Asked {
+            this: this.as_ref(),
+            origin: Some(pos),
+            tool: Some(tool).filter(|t| !t.is_empty()),
+            dice: std::cell::Cell::new(self.rng.next_u64()),
+            ..Asked::default()
+        };
+        let mut rng = Rng::new(self.rng.next_u64());
         let mut ctx = LootContext {
             state: block::AIR,
             tool: tool.item,
-            rng: &mut self.rng,
+            rng: &mut rng,
             enchants: tool.enchants,
-            entity,
+            entity: EntityProps {
+                luck: match fishing {
+                    true => tool.enchants.level_of("minecraft:luck_of_the_sea") as i32,
+                    false => 0,
+                },
+                in_open_water: fishing,
+                judge: Some(&|c| self.passes(c, &asked)),
+                ..EntityProps::default()
+            },
         };
         if table.starts_with('{') {
             let json = super::predicates::json_of(&snbt::parse(table).ok()?);
@@ -698,17 +736,29 @@ impl World {
     }
 
     /// What mining a block with a tool would give.
-    fn mined_loot(&mut self, pos: BlockPos, tool: Stack) -> Option<Vec<Stack>> {
+    fn mined_loot(&mut self, pos: BlockPos, tool: Stack, who: Option<i32>) -> Option<Vec<Stack>> {
         let state = self.loaded_block(pos)?;
-        let mut ctx = LootContext {
+        let this = who.and_then(|id| self.subject(id));
+        let asked = Asked {
+            this: this.as_ref(),
+            origin: Some([pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)),
+            state: Some(state),
+            tool: Some(tool),
+            dice: std::cell::Cell::new(self.rng.next_u64()),
+            ..Asked::default()
+        };
+        let mut rng = Rng::new(self.rng.next_u64());
+        let drops = self.loot.block_drops(&mut LootContext {
             state,
             tool: tool.item,
-            rng: &mut self.rng,
+            rng: &mut rng,
             enchants: tool.enchants,
-            entity: EntityProps::default(),
-        };
-        let drops = self.loot.block_drops(&mut ctx);
-        Some(drops.into_iter().map(|(i, n)| Stack::new(i, n)).collect())
+            entity: EntityProps {
+                judge: Some(&|c| self.passes(c, &asked)),
+                ..EntityProps::default()
+            },
+        });
+        Some(drops)
     }
 
     /// What killing an entity would give. `None` if it has no loot.
@@ -716,20 +766,33 @@ impl World {
         let weapon = by
             .and_then(|by| self.players.get(&by))
             .map(|p| p.inventory.slots[p.hand_slot(0)]);
-        let (kind, mut entity) = match self.mobs.get(&id) {
-            Some(m) => (m.kind.name(), m.loot_props()),
-            None => return self.entity(id)?.player.map(|_| Vec::new()),
+        let Some(mob) = self.mobs.get(&id) else {
+            return self.entity(id)?.player.map(|_| Vec::new());
         };
-        entity.killed_by_player = weapon.is_some();
+        let victim = self.subject(id);
+        let killer = by.and_then(|by| self.subject(by));
+        let asked = Asked {
+            this: victim.as_ref(),
+            attacker: killer.as_ref(),
+            direct_attacker: killer.as_ref(),
+            killed_by_player: killer.as_ref().filter(|_| weapon.is_some()),
+            origin: Some(mob.pos),
+            dice: std::cell::Cell::new(self.rng.next_u64()),
+            ..Asked::default()
+        };
+        let mut rng = Rng::new(self.rng.next_u64());
         let mut ctx = LootContext {
             state: block::AIR,
             tool: 0,
-            rng: &mut self.rng,
+            rng: &mut rng,
             enchants: weapon.map_or(crate::enchanting::Enchantments::NONE, |w| w.enchants),
-            entity,
+            entity: EntityProps {
+                killed_by_player: weapon.is_some(),
+                judge: Some(&|c| self.passes(c, &asked)),
+                ..mob.loot_props()
+            },
         };
-        let drops = self.loot.entity_drops(kind, &mut ctx);
-        Some(drops.into_iter().map(|(i, n)| Stack::new(i, n)).collect())
+        Some(self.loot.entity_drops(mob.kind.name(), &mut ctx))
     }
 }
 
@@ -788,7 +851,7 @@ async fn loot(a: Args<'_>) -> Parsed<i32> {
         }
         "mine" => {
             let (pos, tool) = (a.block("pos")?, tool(&a).await?);
-            let found = a.cx.at(here, move |w| w.mined_loot(pos, tool)).await?;
+            let found = a.cx.at(here, move |w| w.mined_loot(pos, tool, who)).await?;
             (found.ok_or_else(not_loaded)?, None)
         }
         _ => {
@@ -798,16 +861,11 @@ async fn loot(a: Args<'_>) -> Parsed<i32> {
             } else {
                 Stack::EMPTY
             };
-            let entity = EntityProps {
-                luck: match source {
-                    "fish" => tool.enchants.level_of("minecraft:luck_of_the_sea") as i32,
-                    _ => 0,
-                },
-                in_open_water: source == "fish",
-                ..Default::default()
-            };
+            let (fishing, pos) = (source == "fish", a.src.pos);
             let name = table.clone();
-            let found = a.cx.here(move |w| w.roll_loot(&table, tool, entity)).await;
+            let found =
+                a.cx.at(here, move |w| w.roll_loot(&table, tool, fishing, who, pos))
+                    .await?;
             let items = found.ok_or_else(|| {
                 fail(
                     "argument.resource_or_id.no_such_element",

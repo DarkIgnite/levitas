@@ -192,7 +192,7 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[p.hand_slot(hand)];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:brush") {
+        if held.info().is_none_or(|i| i.name != "minecraft:brush") {
             return false;
         }
         if is_suspicious(clicked) {
@@ -222,7 +222,7 @@ impl World {
             };
             let held = p.inventory.slots[p.hand_slot(b.hand)];
             let (eye, look, reach) = p.eye_ray();
-            let still_brush = ItemInfo::get(held.item).is_some_and(|i| i.name == "minecraft:brush");
+            let still_brush = held.info().is_some_and(|i| i.name == "minecraft:brush");
             let looking = self.ray_cast(eye, look, reach, false).map(|(pos, _)| pos) == Some(b.pos);
             if !still_brush || !looking || !self.players[&id].alive {
                 self.players.get_mut(&id).expect("listed").brushing = None;
@@ -258,6 +258,7 @@ impl World {
             let seed = e.seed;
             let mut rolled = [Stack::EMPTY; 1];
             self.loot.fill(&table, seed, &mut rolled);
+            self.loot_generated(id, &table);
             if let Some(BlockEntity::Brushable(e)) = self.block_entities.get_mut(&b.pos) {
                 e.item = rolled[0];
             }
@@ -420,7 +421,11 @@ impl World {
         };
         let brick = ItemInfo::id_of("minecraft:brick").unwrap_or(0);
         let mut stack = Stack::new(ItemInfo::id_of("minecraft:decorated_pot")?, 1);
-        stack.sherds = pot.sherds.iter().any(|&s| s != brick).then_some(pot.sherds);
+        stack.sherds = pot
+            .sherds
+            .iter()
+            .any(|&s| s != brick)
+            .then_some(pot.sherds.map(|id| id as u16));
         Some(stack)
     }
 
@@ -449,7 +454,7 @@ impl World {
         breaks.then(|| pot.sherds.iter().map(|&s| Stack::new(s, 1)).collect())
     }
 
-    fn send_block_entity_data(&mut self, pos: BlockPos, kind: i32, data: Compound) {
+    pub(super) fn send_block_entity_data(&mut self, pos: BlockPos, kind: i32, data: Compound) {
         let bytes = levitas_nbt::to_network(&Tag::Compound(data));
         self.broadcast(
             Writer::packet(clientbound::BLOCK_ENTITY_DATA)

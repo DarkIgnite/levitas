@@ -175,7 +175,7 @@ pub fn read_nbt(kind: MobKind, horse: &mut Horse, nbt: &Compound) {
         }
         .and_then(Tag::as_compound)
         .map(Stack::from_nbt)
-        .filter(|s| ItemInfo::get(s.item).is_some_and(|i| is_horse_armor(i.name)));
+        .filter(|s| s.info().is_some_and(|i| is_horse_armor(i.name)));
         if let Some(stack) = body {
             horse.armor = stack.with_count(1);
         }
@@ -209,7 +209,7 @@ pub(super) fn damage_taken(
     let Some(info) = mob
         .horse
         .as_ref()
-        .and_then(|h| ItemInfo::get(h.armor.item).filter(|_| !h.armor.is_empty()))
+        .and_then(|h| h.armor.info().filter(|_| !h.armor.is_empty()))
     else {
         return damage;
     };
@@ -1008,6 +1008,8 @@ mod tests {
             maps: Default::default(),
             rename: None,
             crafted: Vec::new(),
+            known: None,
+            picked: None,
         };
         for s in [2, 3, 4] {
             click(

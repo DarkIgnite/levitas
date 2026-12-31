@@ -31,7 +31,8 @@ pub struct Lectern {
 }
 
 fn is_book(stack: Stack) -> bool {
-    ItemInfo::get(stack.item)
+    stack
+        .info()
         .is_some_and(|i| matches!(i.name, "minecraft:writable_book" | "minecraft:written_book"))
 }
 
@@ -253,7 +254,10 @@ impl World {
             _ => return,
         };
         let held = p.inventory.slots[slot];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:writable_book") {
+        if held
+            .info()
+            .is_none_or(|i| i.name != "minecraft:writable_book")
+        {
             return;
         }
         let pages: Vec<String> = pages
@@ -294,7 +298,10 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[p.hand_slot(hand)];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:written_book") {
+        if held
+            .info()
+            .is_none_or(|i| i.name != "minecraft:written_book")
+        {
             return false;
         }
         self.send(id, Writer::packet(clientbound::OPEN_BOOK).varint(hand));

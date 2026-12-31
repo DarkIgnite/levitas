@@ -90,8 +90,8 @@ impl World {
                     enchants: Default::default(),
                     entity: Default::default(),
                 });
-                for (item, count) in drops {
-                    self.drop_at_block(pos, Stack::new(item, count));
+                for stack in drops {
+                    self.drop_at_block(pos, stack);
                 }
             }
             self.set_block(pos, block::AIR);
@@ -129,8 +129,11 @@ impl World {
             .collect();
         for (id, strength, push) in hit_players {
             let damage = damage_of(strength);
-            if !self.shield_blocks(id, damage, centre, false) {
-                self.damage(id, damage, Damage::Explosion(by));
+            let left = self
+                .shield_blocks(id, damage, centre, 0.0, "minecraft:explosion")
+                .unwrap_or(damage);
+            if left > 0.0 {
+                self.damage(id, left, Damage::Explosion(by));
             }
             pushed.push((id, push));
         }

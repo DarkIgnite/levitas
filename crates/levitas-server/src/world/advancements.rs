@@ -1,11 +1,13 @@
 //! Advancements, from the 26.3 data and the Minecraft Wiki's "Advancement" and protocol
 //! pages: the tree shown on the advancements screen, criteria granted as players do
-//! things, toasts and chat announcements, experience rewards, and progress saved in
-//! `players/advancements/<uuid>.json` as vanilla saves it.
+//! things, toasts and chat announcements, rewards (experience, recipes and loot), and
+//! progress saved in `players/advancements/<uuid>.json` as vanilla saves it. Those that
+//! only teach recipes are in the same tree but never shown.
 //!
-//! Criteria conditions are matched for the common shapes: item predicates (items, tags,
-//! counts), entity types, biomes and dimensions. A condition Levitas does not understand
-//! is never met, so nothing is granted by mistake. Where an advancement sits on the
+//! Something that happens tells what took part ([`Part`]); the conditions of a criterion
+//! are looked up by name among those and tested by `conditions.rs` and `predicates.rs`.
+//! A condition Levitas does not understand is never met, so nothing is granted by
+//! mistake (`earning_tests.rs` proves that every shown one can be earned). Where an advancement sits on the
 //! screen is worked out here: one column per level of the tree, one row per leaf.
 
 use std::collections::{HashMap, HashSet};
@@ -14,12 +16,15 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use levitas_nbt::{Compound, Tag};
-use levitas_registry::{TagRegistry, ADVANCEMENTS_JSON, DATA_VERSION};
+use levitas_registry::{ADVANCEMENTS_JSON, DATA_VERSION, RECIPE_ADVANCEMENTS_JSON};
 use serde_json::Value;
 use tracing::error;
 
+use super::conditions::{Asked, Harm, Subject};
 use super::*;
+use crate::components::{full_id, set_contains};
 use crate::inventory::write_template;
+use crate::predicates;
 
 /// How often inventories and positions are checked against criteria.
 const CHECK_TICKS: u64 = 10;
@@ -27,20 +32,15 @@ const CHECK_TICKS: u64 = 10;
 /// The player inventory's crafting result and 2x2 grid come first.
 const CRAFTING_SLOTS: usize = 5;
 
-/// Something a player did that may meet criteria.
+/// Something a player did that may meet criteria: the plain ones, named here for their
+/// callers. Those with more to tell go through [`World::happened`].
 #[derive(Debug, Clone, Copy)]
 pub enum Trigger {
     /// Checked now and then against the whole inventory.
     InventoryChanged,
     /// Checked now and then against where the player is.
     Location,
-    /// The player killed an entity of this type.
-    KilledEntity(i32),
     ConsumeItem(Stack),
-    /// Animals the player fed had a baby of this type.
-    BredAnimals(i32),
-    /// The player tamed an animal of this type.
-    TamedAnimal(i32),
     /// The player reeled in this catch.
     FishingRodHooked(Stack),
     ChangedDimension {
@@ -52,7 +52,6 @@ pub enum Trigger {
         levels: i32,
     },
     SleptInBed,
-    VillagerTrade,
     CuredZombieVillager,
     HeroOfTheVillage,
     /// The player built a mob from blocks (an iron golem, ...).
@@ -63,34 +62,98 @@ pub enum Trigger {
     EffectFrom(i32),
     /// The player went into a block of this state (an End gateway).
     EnteredBlock(u16),
-    /// The player used this item on a block, which was `state` before.
-    ItemUsedOnBlock {
-        item: Stack,
-        state: u16,
-    },
 }
+
+/// Something known about what happened, by the name conditions ask for it.
+#[derive(Clone)]
+pub enum Part {
+    /// An entity, asked about with conditions on `this`.
+    Entity(Subject),
+    /// Several, of which each of a list of conditions has to be met by one; by one of
+    /// its own when `apart`.
+    Entities {
+        all: Vec<Subject>,
+        apart: bool,
+    },
+    Item(Stack),
+    /// Several, each asked-for item being one of its own.
+    Items(Vec<Stack>),
+    Number(f64),
+    /// The ID of a dimension, loot table or recipe.
+    Name(String),
+    /// A block or place, asked about with conditions: where, the block's state where the
+    /// world has another by now, and the item used.
+    Place {
+        at: [f64; 3],
+        state: Option<u16>,
+        tool: Stack,
+    },
+    /// A place, asked about with a location predicate.
+    Spot([f64; 3]),
+    Block(u16),
+    Harm(Harm),
+    /// Damage of which only the type is asked: a killing blow.
+    Blow(Harm),
+    /// The way between two places.
+    Moved {
+        from: [f64; 3],
+        to: [f64; 3],
+    },
+    Effects,
+}
+
+pub type Parts = Vec<(&'static str, Part)>;
 
 impl Trigger {
     fn name(self) -> &'static str {
         match self {
             Trigger::InventoryChanged => "minecraft:inventory_changed",
             Trigger::Location => "minecraft:location",
-            Trigger::KilledEntity(_) => "minecraft:player_killed_entity",
             Trigger::ConsumeItem(_) => "minecraft:consume_item",
-            Trigger::BredAnimals(_) => "minecraft:bred_animals",
-            Trigger::TamedAnimal(_) => "minecraft:tame_animal",
             Trigger::FishingRodHooked(_) => "minecraft:fishing_rod_hooked",
             Trigger::ChangedDimension { .. } => "minecraft:changed_dimension",
             Trigger::EnchantedItem { .. } => "minecraft:enchanted_item",
             Trigger::SleptInBed => "minecraft:slept_in_bed",
-            Trigger::VillagerTrade => "minecraft:villager_trade",
             Trigger::CuredZombieVillager => "minecraft:cured_zombie_villager",
             Trigger::HeroOfTheVillage => "minecraft:hero_of_the_village",
             Trigger::SummonedEntity(_) => "minecraft:summoned_entity",
             Trigger::FilledBucket(_) => "minecraft:filled_bucket",
             Trigger::EffectFrom(_) => "minecraft:effects_changed",
             Trigger::EnteredBlock(_) => "minecraft:enter_block",
-            Trigger::ItemUsedOnBlock { .. } => "minecraft:item_used_on_block",
+        }
+    }
+
+    fn parts(self, at: [f64; 3]) -> Parts {
+        match self {
+            Trigger::InventoryChanged
+            | Trigger::Location
+            | Trigger::SleptInBed
+            | Trigger::CuredZombieVillager
+            | Trigger::HeroOfTheVillage => Vec::new(),
+            Trigger::SummonedEntity(kind) => {
+                vec![("entity", Part::Entity(Subject::of(kind, at)))]
+            }
+            Trigger::EffectFrom(kind) => vec![
+                ("source", Part::Entity(Subject::of(kind, at))),
+                ("effects", Part::Effects),
+            ],
+            Trigger::ConsumeItem(stack)
+            | Trigger::FilledBucket(stack)
+            | Trigger::FishingRodHooked(stack) => vec![("item", Part::Item(stack))],
+            Trigger::ChangedDimension { from, to } => vec![
+                ("from", Part::Name(from.to_owned())),
+                ("to", Part::Name(to.to_owned())),
+            ],
+            Trigger::EnchantedItem { item, levels } => vec![
+                ("item", Part::Item(item)),
+                ("levels", Part::Number(f64::from(levels))),
+            ],
+            Trigger::EnteredBlock(state) => {
+                vec![
+                    ("blocks", Part::Block(state)),
+                    ("state", Part::Block(state)),
+                ]
+            }
         }
     }
 }
@@ -120,7 +183,7 @@ struct Display {
 struct Criterion {
     name: String,
     trigger: String,
-    conditions: Value,
+    conditions: Compound,
 }
 
 pub struct Advancement {
@@ -132,6 +195,10 @@ pub struct Advancement {
     requirements: Vec<Vec<usize>>,
     telemetry: bool,
     experience: i32,
+    /// The recipes it unlocks, the loot tables it gives and the function it runs.
+    recipes: Vec<String>,
+    loot: Vec<String>,
+    function: Option<String>,
 }
 
 /// Every advancement, with what links them.
@@ -141,12 +208,37 @@ pub struct Tree {
     children: Vec<Vec<usize>>,
     /// Criteria (advancement, criterion) by trigger name.
     by_trigger: HashMap<String, Vec<(usize, usize)>>,
+    /// The criteria met by having one item, by item, and the other criteria about
+    /// inventories: nearly all are of the first kind, two for every recipe.
+    by_item: HashMap<i32, Vec<(usize, usize)>>,
+    inventories: Vec<(usize, usize)>,
+    /// The criteria met by knowing a recipe, by its ID.
+    by_recipe: HashMap<String, Vec<(usize, usize)>>,
+    /// The advancements with a place on the screen come first: so many.
+    shown: usize,
+}
+
+/// The names in a JSON list of strings.
+fn names(list: &Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str().map(full_id))
+        .collect()
+}
+
+/// The items one of which is all an `inventory_changed` criterion asks for.
+fn only_an_item(conditions: &Compound) -> Option<&Tag> {
+    let [test] = conditions.list("items").filter(|_| conditions.len() == 1)? else {
+        return None;
+    };
+    test.as_compound().filter(|t| t.len() == 1)?.get("items")
 }
 
 /// The advancements, loaded once.
 pub fn tree() -> &'static Tree {
     static TREE: OnceLock<Tree> = OnceLock::new();
-    TREE.get_or_init(|| Tree::load(ADVANCEMENTS_JSON))
+    TREE.get_or_init(|| Tree::load(&[ADVANCEMENTS_JSON, RECIPE_ADVANCEMENTS_JSON]))
 }
 
 fn icon(value: &Value) -> Stack {
@@ -159,9 +251,14 @@ fn icon(value: &Value) -> Stack {
 }
 
 impl Tree {
-    fn load(json: &str) -> Tree {
-        let all: serde_json::Map<String, Value> =
-            serde_json::from_str(json).expect("advancements are valid JSON");
+    fn load(files: &[&str]) -> Tree {
+        let all: Vec<(String, Value)> = files
+            .iter()
+            .flat_map(|json| {
+                serde_json::from_str::<serde_json::Map<String, Value>>(json)
+                    .expect("advancements are valid JSON")
+            })
+            .collect();
         let mut list = Vec::new();
         let mut parents = Vec::new();
         for (id, a) in &all {
@@ -172,7 +269,10 @@ impl Tree {
                         .map(|(name, c)| Criterion {
                             name: name.clone(),
                             trigger: c["trigger"].as_str().unwrap_or("").to_owned(),
-                            conditions: c["conditions"].clone(),
+                            conditions: match crate::item_text::from_json(&c["conditions"]) {
+                                Tag::Compound(conditions) => conditions,
+                                _ => Compound::new(),
+                            },
                         })
                         .collect()
                 })
@@ -217,6 +317,9 @@ impl Tree {
                 requirements,
                 telemetry: a["sends_telemetry_event"].as_bool().unwrap_or(false),
                 experience: a["rewards"]["experience"].as_i64().unwrap_or(0) as i32,
+                recipes: names(&a["rewards"]["recipes"]),
+                loot: names(&a["rewards"]["loot"]),
+                function: a["rewards"]["function"].as_str().map(str::to_owned),
             });
         }
         let by_id: HashMap<String, usize> = list
@@ -236,21 +339,49 @@ impl Tree {
             kids.sort_by(|&a, &b| list[a].id.cmp(&list[b].id));
         }
         let mut by_trigger: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        let mut by_item: HashMap<i32, Vec<(usize, usize)>> = HashMap::new();
+        let mut by_recipe: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        let mut inventories = Vec::new();
         for (a, adv) in list.iter().enumerate() {
             for (c, crit) in adv.criteria.iter().enumerate() {
+                if crit.trigger == "minecraft:recipe_unlocked" {
+                    if let Some(recipe) = crit.conditions.str("recipe") {
+                        by_recipe.entry(full_id(recipe)).or_default().push((a, c));
+                        continue;
+                    }
+                }
+                if crit.trigger == "minecraft:inventory_changed" {
+                    match only_an_item(&crit.conditions) {
+                        Some(set) => {
+                            for item in crate::components::members("minecraft:item", set) {
+                                by_item.entry(item).or_default().push((a, c));
+                            }
+                        }
+                        None => inventories.push((a, c)),
+                    }
+                    continue;
+                }
                 by_trigger
                     .entry(crit.trigger.clone())
                     .or_default()
                     .push((a, c));
             }
         }
+        let shown = list
+            .iter()
+            .rposition(|a| a.display.is_some())
+            .map_or(0, |last| last + 1);
         let mut tree = Tree {
             list,
             by_id,
             children,
             by_trigger,
+            by_item,
+            inventories,
+            by_recipe,
+            shown,
         };
-        let roots: Vec<usize> = (0..tree.list.len())
+        let roots: Vec<usize> = (0..tree.shown)
             .filter(|&i| tree.list[i].parent.is_none())
             .collect();
         for root in roots {
@@ -283,6 +414,26 @@ impl Tree {
         y
     }
 
+    /// A criterion of an advancement, by both their names.
+    pub fn criterion(&self, advancement: &str, name: &str) -> Option<(usize, usize)> {
+        let a = self.index(advancement)?;
+        let c = self.list[a].criteria.iter().position(|c| c.name == name)?;
+        Some((a, c))
+    }
+
+    /// The advancements before one, the nearest first.
+    pub fn ancestors(&self, a: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(self.list[a].parent, |&a| self.list[a].parent)
+    }
+
+    /// Adds the advancements after one, each branch to its end before the next.
+    pub fn descendants(&self, a: usize, all: &mut Vec<usize>) {
+        for &child in &self.children[a] {
+            all.push(child);
+            self.descendants(child, all);
+        }
+    }
+
     pub fn index(&self, id: &str) -> Option<usize> {
         self.by_id.get(id).copied()
     }
@@ -297,6 +448,8 @@ pub struct Progress {
     kept: serde_json::Map<String, Value>,
     /// The advancements this player's client has been sent.
     sent: HashSet<usize>,
+    /// The inventory as it was last looked through; empty when it has to be again.
+    looked: Vec<Stack>,
 }
 
 impl Progress {
@@ -311,6 +464,24 @@ impl Progress {
                 .requirements
                 .iter()
                 .all(|group| group.iter().any(|&c| self.has(a, c)))
+    }
+
+    /// Whether the advancement `name` is as a predicate wants it: done or not, or its
+    /// criteria so.
+    pub fn passes(&self, name: &str, want: &Tag) -> bool {
+        let Some(a) = tree().index(name) else {
+            return false;
+        };
+        match want {
+            Tag::Compound(criteria) => criteria.iter().all(|(name, want)| {
+                tree().list[a]
+                    .criteria
+                    .iter()
+                    .position(|c| c.name == name)
+                    .is_some_and(|c| self.has(a, c) == (want.as_f64() == Some(1.0)))
+            }),
+            want => self.is_done(a) == (want.as_f64() == Some(1.0)),
+        }
     }
 
     /// Whether the advancements screen shows `a`: once it, its parent or its grandparent
@@ -338,7 +509,7 @@ impl Progress {
     fn to_send(&self) -> Vec<usize> {
         let t = tree();
         let mut out: Vec<usize> = Vec::new();
-        for a in 0..t.list.len() {
+        for a in 0..t.shown {
             if self.sent.contains(&a) || !self.visible(a) {
                 continue;
             }
@@ -582,251 +753,225 @@ fn update_packet(
     packet.bool(show)
 }
 
-/// Whether `id` names an entity type `entity` matches: an ID, a `#tag`, or a list.
-fn matches_entity(spec: &Value, entity: i32) -> bool {
-    match spec {
-        Value::String(s) => match s.strip_prefix('#') {
-            Some(tag) => TagRegistry::get("minecraft:entity_type")
-                .is_some_and(|t| t.members(tag).contains(&i64::from(entity))),
-            None => entity_type::NAMES.get(entity as usize) == Some(&s.as_str()),
-        },
-        Value::Array(list) => list.iter().any(|s| matches_entity(s, entity)),
-        _ => false,
-    }
-}
-
-/// Whether an item stack fits an item predicate: `items` (IDs, a tag or a list) and
-/// `count`. Other parts are not understood, so they fail.
-fn matches_item(predicate: &Value, stack: Stack) -> bool {
-    if stack.is_empty() {
-        return false;
-    }
-    let Some(p) = predicate.as_object() else {
-        return false;
-    };
-    p.iter().all(|(key, value)| match key.as_str() {
-        "items" => item_in(value, stack.item),
-        "count" => in_range(value, i64::from(stack.count)),
-        _ => false,
-    })
-}
-
-fn item_in(spec: &Value, item: i32) -> bool {
-    match spec {
-        Value::String(s) => match s.strip_prefix('#') {
-            Some(tag) => TagRegistry::get("minecraft:item")
-                .is_some_and(|t| t.members(tag).contains(&i64::from(item))),
-            None => ItemInfo::id_of(s) == Some(item),
-        },
-        Value::Array(list) => list.iter().any(|s| item_in(s, item)),
-        _ => false,
-    }
-}
-
-/// A number or a `{min, max}` range.
-fn in_range(range: &Value, value: i64) -> bool {
-    match range {
-        Value::Number(n) => n.as_i64() == Some(value),
-        Value::Object(o) => {
-            o.get("min")
-                .and_then(Value::as_i64)
-                .is_none_or(|m| value >= m)
-                && o.get("max")
-                    .and_then(Value::as_i64)
-                    .is_none_or(|m| value <= m)
-        }
-        _ => false,
-    }
-}
-
-/// Where a player is, for location predicates.
-struct Place {
-    biome: Option<String>,
-    dimension: &'static str,
-}
-
-/// An entity predicate: its type and, for the player, its location.
-fn matches_entity_predicate(predicate: &Value, entity: i32, place: Option<&Place>) -> bool {
-    let Some(p) = predicate.as_object() else {
-        return false;
-    };
-    p.iter().all(|(key, value)| match key.as_str() {
-        "minecraft:entity_type" | "type" => matches_entity(value, entity),
-        "minecraft:location" | "location" => place.is_some_and(|at| matches_location(value, at)),
-        _ => false,
-    })
-}
-
-fn matches_location(predicate: &Value, at: &Place) -> bool {
-    let Some(p) = predicate.as_object() else {
-        return false;
-    };
-    p.iter().all(|(key, value)| match key.as_str() {
-        "biomes" | "biome" => at
-            .biome
-            .as_deref()
-            .is_some_and(|biome| biome_in(value, biome)),
-        "dimension" => value.as_str() == Some(at.dimension),
-        _ => false,
-    })
-}
-
-fn biome_in(spec: &Value, biome: &str) -> bool {
-    match spec {
-        Value::String(s) => match s.strip_prefix('#') {
-            Some(tag) => {
-                let id =
-                    SyncedRegistry::get("minecraft:worldgen/biome").and_then(|r| r.id_of(biome));
-                TagRegistry::get("minecraft:worldgen/biome")
-                    .zip(id)
-                    .is_some_and(|(t, id)| t.members(tag).contains(&i64::from(id)))
-            }
-            None => s == biome,
-        },
-        Value::Array(list) => list.iter().any(|s| biome_in(s, biome)),
-        _ => false,
-    }
-}
-
-/// An entity condition: one `entity_properties` check, a list of them, or a bare
-/// predicate. Other kinds of condition fail.
-fn matches_entity_condition(condition: &Value, entity: i32, place: Option<&Place>) -> bool {
-    match condition {
-        Value::Array(list) => list
-            .iter()
-            .all(|c| matches_entity_condition(c, entity, place)),
-        Value::Object(o) => match o.get("type").and_then(Value::as_str) {
-            Some("minecraft:entity_properties") => {
-                o.get("entity")
-                    .and_then(Value::as_str)
-                    .is_none_or(|e| e == "this")
-                    && matches_entity_predicate(&o["predicate"], entity, place)
-            }
-            Some(_) if o.len() > 1 && !o.contains_key("predicate") => {
-                // A bare predicate may name the entity `type`.
-                matches_entity_predicate(condition, entity, place)
-            }
-            Some(_) => false,
-            None => matches_entity_predicate(condition, entity, place),
-        },
-        _ => false,
-    }
-}
-
-/// A condition on an item used on a block: which block it was and which item. Other
-/// kinds of condition (and other parts of a location) fail.
-fn matches_use_condition(condition: &Value, item: Stack, state: u16) -> bool {
-    match condition.get("type").and_then(Value::as_str) {
-        Some("minecraft:all_of") => condition["terms"]
-            .as_array()
-            .is_some_and(|t| t.iter().all(|c| matches_use_condition(c, item, state))),
-        Some("minecraft:match_tool") => matches_item(&condition["predicate"], item),
-        Some("minecraft:location_check") => {
-            let blocks = condition["predicate"]
-                .as_object()
-                .filter(|p| p.len() == 1)
-                .and_then(|p| p.get("block")?.as_object())
-                .filter(|b| b.len() == 1)
-                .and_then(|b| b.get("blocks"));
-            let name = crate::blocks::name(state);
-            match blocks {
-                Some(Value::String(s)) => match s.strip_prefix('#') {
-                    Some(tag) => block_has_tag(state, tag),
-                    None => s == name,
-                },
-                Some(Value::Array(list)) => list.iter().any(|b| b.as_str() == Some(name)),
-                _ => false,
-            }
-        }
-        _ => false,
-    }
-}
-
 impl World {
-    fn place_of(&self, id: i32) -> Option<Place> {
-        let p = self.players.get(&id)?;
-        let [x, y, z] = p.pos.map(|v| v.floor() as i32);
-        Some(Place {
-            biome: self.biome_at(x, y, z),
-            dimension: self.dimension.name(),
+    /// Whether a condition named `key` of a criterion is met by what is known.
+    fn part_passes(&self, part: &Part, value: &Tag, at: [f64; 3], id: i32) -> bool {
+        let meets = |condition: &Tag, s: &Subject| {
+            self.passes(
+                condition,
+                &Asked {
+                    this: Some(s),
+                    origin: Some(at),
+                    ..Asked::default()
+                },
+            )
+        };
+        match part {
+            Part::Entity(s) => meets(value, s),
+            Part::Entities { all, apart } => {
+                let wanted = value.as_list().unwrap_or(std::slice::from_ref(value));
+                if *apart {
+                    each_by_its_own(wanted, all, &meets)
+                } else {
+                    wanted.iter().all(|w| all.iter().any(|s| meets(w, s)))
+                }
+            }
+            Part::Item(stack) => predicates::item(value, stack),
+            Part::Items(all) => value
+                .as_list()
+                .is_some_and(|w| each_by_its_own(w, all, &predicates::item)),
+            Part::Number(n) => predicates::range(value, *n),
+            Part::Name(name) => match value {
+                Tag::List(l) => l
+                    .iter()
+                    .any(|v| v.as_str().map(full_id).as_deref() == Some(name)),
+                v => v.as_str().map(full_id).as_deref() == Some(name),
+            },
+            Part::Place { at, state, tool } => self.passes(
+                value,
+                &Asked {
+                    origin: Some(*at),
+                    state: *state,
+                    tool: Some(*tool),
+                    ..Asked::default()
+                },
+            ),
+            Part::Spot(at) => self.place_passes(value, *at, None),
+            Part::Block(state) => match value {
+                // Either the blocks, or the properties of the state.
+                Tag::Compound(_) => super::conditions::state_passes(*state, value),
+                set => set_contains("minecraft:block", set, crate::blocks::name(*state)),
+            },
+            Part::Harm(h) => self.harm_passes(value, h, Some(at)),
+            Part::Blow(h) => self.harm_type_passes(value, h, Some(at)),
+            Part::Moved { from, to } => super::conditions::distance(value, *from, *to),
+            Part::Effects => self.players.get(&id).is_some_and(|p| {
+                value
+                    .as_compound()
+                    .is_some_and(|w| super::conditions::effects_pass(w, &p.effects))
+            }),
+        }
+    }
+
+    /// Whether all conditions of a criterion are met. One that nothing is known about
+    /// is not.
+    fn criterion_met(&self, id: i32, me: &Subject, conditions: &Compound, parts: &Parts) -> bool {
+        conditions.iter().all(|(key, value)| {
+            if key == "player" {
+                let asked = Asked {
+                    this: Some(me),
+                    origin: Some(me.pos),
+                    ..Asked::default()
+                };
+                return self.passes(value, &asked);
+            }
+            parts
+                .iter()
+                .find(|(name, _)| *name == key)
+                .is_some_and(|(_, part)| self.part_passes(part, value, me.pos, id))
         })
     }
 
-    /// Whether a criterion's conditions are met by what just happened.
-    fn criterion_met(&self, id: i32, conditions: &Value, trigger: Trigger) -> bool {
-        let Some(conditions) = conditions.as_object() else {
-            return true;
+    /// Whether a player still has criteria of this trigger to meet: worth asking before
+    /// working out what is hard to know.
+    pub(super) fn awaits(&self, id: i32, trigger: &str) -> bool {
+        let Some(candidates) = tree().by_trigger.get(trigger) else {
+            return false;
         };
-        let player_type = entity_type::PLAYER;
-        conditions
-            .iter()
-            .all(|(key, value)| match (key.as_str(), trigger) {
-                ("player", _) => {
-                    let place = self.place_of(id);
-                    matches_entity_condition(value, player_type, place.as_ref())
-                }
-                ("entity", Trigger::KilledEntity(kind))
-                | ("entity", Trigger::SummonedEntity(kind))
-                | ("entity", Trigger::TamedAnimal(kind))
-                | ("source", Trigger::EffectFrom(kind))
-                | ("child" | "parent" | "partner", Trigger::BredAnimals(kind)) => {
-                    matches_entity_condition(value, kind, None)
-                }
-                ("item", Trigger::ConsumeItem(stack))
-                | ("item", Trigger::EnchantedItem { item: stack, .. })
-                | ("item", Trigger::FilledBucket(stack))
-                | ("item", Trigger::FishingRodHooked(stack)) => matches_item(value, stack),
-                ("levels", Trigger::EnchantedItem { levels, .. }) => {
-                    in_range(value, i64::from(levels))
-                }
-                ("items", Trigger::InventoryChanged) => {
-                    let Some(p) = self.players.get(&id) else {
-                        return false;
-                    };
-                    value.as_array().is_some_and(|predicates| {
-                        predicates
-                            .iter()
-                            // The real inventory: not the crafting grid or its result.
-                            .all(|pr| {
-                                p.inventory.slots[CRAFTING_SLOTS..]
-                                    .iter()
-                                    .any(|&s| matches_item(pr, s))
-                            })
-                    })
-                }
-                ("from", Trigger::ChangedDimension { from, .. }) => value.as_str() == Some(from),
-                ("to", Trigger::ChangedDimension { to, .. }) => value.as_str() == Some(to),
-                ("blocks", Trigger::EnteredBlock(state)) => {
-                    value.as_str() == Some(BlockInfo::of(state).name)
-                }
-                ("location", Trigger::ItemUsedOnBlock { item, state }) => {
-                    matches_use_condition(value, item, state)
-                }
-                _ => false,
-            })
+        self.players
+            .get(&id)
+            .is_some_and(|p| candidates.iter().any(|&(a, c)| !p.advancements.has(a, c)))
     }
 
-    /// Grants whatever criteria `trigger` meets for player `id`, then tells them.
-    pub(super) fn advance(&mut self, id: i32, trigger: Trigger) {
+    /// Something happened that criteria of `trigger` may be about: grants player `id`
+    /// what it meets. `parts` tells what is known about it, and is only asked when the
+    /// player still has such criteria to meet.
+    pub(super) fn happened(&mut self, id: i32, trigger: &str, parts: impl FnOnce(&World) -> Parts) {
+        if !self.awaits(id, trigger) {
+            return;
+        }
+        let parts = parts(self);
+        self.meet(id, &tree().by_trigger[trigger], &parts);
+    }
+
+    /// Grants player `id` those of `candidates` that `parts` meets.
+    fn meet(&mut self, id: i32, candidates: &[(usize, usize)], parts: &Parts) {
+        let (Some(p), Some(me)) = (self.players.get(&id), self.subject(id)) else {
+            return;
+        };
         let t = tree();
-        let Some(candidates) = t.by_trigger.get(trigger.name()) else {
-            return;
-        };
-        let Some(p) = self.players.get(&id) else {
-            return;
-        };
-        let open: Vec<(usize, usize)> = candidates
+        let met: Vec<(usize, usize)> = candidates
             .iter()
             .copied()
-            .filter(|&(a, c)| !p.advancements.has(a, c))
-            .collect();
-        let met: Vec<(usize, usize)> = open
-            .into_iter()
-            .filter(|&(a, c)| self.criterion_met(id, &t.list[a].criteria[c].conditions, trigger))
+            .filter(|&(a, c)| {
+                !p.advancements.has(a, c)
+                    && self.criterion_met(id, &me, &t.list[a].criteria[c].conditions, parts)
+            })
             .collect();
         if !met.is_empty() {
             self.grant(id, &met);
         }
+    }
+
+    /// Grants whatever criteria `trigger` meets for player `id`, then tells them.
+    pub(super) fn advance(&mut self, id: i32, trigger: Trigger) {
+        if matches!(trigger, Trigger::InventoryChanged) {
+            return self.look_through_items(id);
+        }
+        self.happened(id, trigger.name(), |w| {
+            trigger.parts(w.players.get(&id).map_or([0.0; 3], |p| p.pos))
+        });
+    }
+
+    /// Grants what the player's inventory meets, if it changed since it was last looked
+    /// through. Only items that were not there then are looked up, each in the short
+    /// list of criteria about it.
+    fn look_through_items(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else {
+            return;
+        };
+        // The real inventory: not the crafting grid or its result.
+        let now = &p.inventory.slots[CRAFTING_SLOTS..];
+        if p.advancements.looked == now {
+            return;
+        }
+        let t = tree();
+        let mut met: Vec<(usize, usize)> = Vec::new();
+        for (slot, stack) in now.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
+            let known = p
+                .advancements
+                .looked
+                .get(slot)
+                .is_some_and(|old| old.item == stack.item && !old.is_empty());
+            if known {
+                continue;
+            }
+            for &(a, c) in t.by_item.get(&stack.item).into_iter().flatten() {
+                if !p.advancements.has(a, c) && !met.contains(&(a, c)) {
+                    met.push((a, c));
+                }
+            }
+        }
+        p.advancements.looked.clear();
+        p.advancements.looked.extend_from_slice(now);
+        let others: Vec<(usize, usize)> = t
+            .inventories
+            .iter()
+            .copied()
+            .filter(|&(a, c)| !p.advancements.has(a, c))
+            .filter(|&(a, c)| inventory_passes(&t.list[a].criteria[c].conditions, now))
+            .collect();
+        met.extend(others);
+        if let Some(me) = self.subject(id).filter(|_| !met.is_empty()) {
+            met.retain(|&(a, c)| {
+                t.list[a].criteria[c]
+                    .conditions
+                    .get("player")
+                    .is_none_or(|test| {
+                        self.passes(
+                            test,
+                            &Asked {
+                                this: Some(&me),
+                                origin: Some(me.pos),
+                                ..Asked::default()
+                            },
+                        )
+                    })
+            });
+            if !met.is_empty() {
+                self.grant(id, &met);
+            }
+        }
+    }
+
+    /// A player now knows a recipe: the advancements that would teach it are met.
+    pub(super) fn recipe_learnt(&mut self, id: i32, recipe: &str) {
+        if let Some(candidates) = tree().by_recipe.get(recipe) {
+            let parts = vec![("recipe", Part::Name(recipe.to_owned()))];
+            self.meet(id, candidates, &parts);
+        }
+    }
+
+    /// A player used `stack` on the block at `pos`, which was `state` if it is not what
+    /// it was any more.
+    pub(super) fn used_on_block(
+        &mut self,
+        id: i32,
+        pos: BlockPos,
+        stack: Stack,
+        state: Option<u16>,
+    ) {
+        self.happened(id, "minecraft:item_used_on_block", |_| {
+            let at = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
+            vec![(
+                "location",
+                Part::Place {
+                    at,
+                    state,
+                    tool: stack,
+                },
+            )]
+        });
     }
 
     /// Marks criteria met, rewards and announces what that completes, and sends the
@@ -867,26 +1012,34 @@ impl World {
             }
         }
         self.sync_advancements(id, &changed, false);
+        for a in completed {
+            self.reward(id, &t.list[a]);
+        }
     }
 
-    /// Grants or takes back an advancement, or all of them. Returns how many changed.
-    pub(super) fn advancement_by_command(
-        &mut self,
-        id: i32,
-        grant: bool,
-        only: Option<&str>,
-    ) -> usize {
+    /// The recipes and loot a completed advancement gives.
+    fn reward(&mut self, id: i32, adv: &'static Advancement) {
+        if !adv.recipes.is_empty() {
+            self.unlock_recipes(id, adv.recipes.iter().map(String::as_str));
+        }
+        for table in &adv.loot {
+            self.give_loot(id, table);
+        }
+        if let Some(function) = &adv.function {
+            self.run_reward(id, function);
+        }
+    }
+
+    /// Grants `which` to a player or takes them back. Returns how many changed.
+    pub(super) fn change_progress(&mut self, id: i32, grant: bool, which: &[usize]) -> usize {
         let t = tree();
         let Some(p) = self.players.get_mut(&id) else {
             return 0;
         };
-        let which: Vec<usize> = match only {
-            Some(name) => t.index(name).into_iter().collect(),
-            None => (0..t.list.len()).collect(),
-        };
         if grant {
             let open: Vec<usize> = which
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|&a| !p.advancements.is_done(a) && !t.list[a].criteria.is_empty())
                 .collect();
             let criteria: Vec<(usize, usize)> = open
@@ -898,15 +1051,38 @@ impl World {
             }
             return open.len();
         }
-        let begun: Vec<usize> = which
-            .into_iter()
-            .filter(|&a| p.advancements.met.keys().any(|&(b, _)| a == b))
+        let which: HashSet<usize> = which.iter().copied().collect();
+        let begun: HashSet<usize> = p
+            .advancements
+            .met
+            .keys()
+            .map(|&(a, _)| a)
+            .filter(|a| which.contains(a))
             .collect();
         p.advancements.met.retain(|(a, _), _| !begun.contains(a));
+        p.advancements.looked.clear();
         if !begun.is_empty() {
             self.sync_advancements(id, &[], true);
         }
         begun.len()
+    }
+
+    /// Grants a player one criterion or takes it back. Returns whether that changed it.
+    pub(super) fn change_criterion(&mut self, id: i32, grant: bool, key: (usize, usize)) -> bool {
+        let Some(p) = self.players.get_mut(&id) else {
+            return false;
+        };
+        if p.advancements.has(key.0, key.1) == grant {
+            return false;
+        }
+        if grant {
+            self.grant(id, &[key]);
+        } else {
+            p.advancements.met.remove(&key);
+            p.advancements.looked.clear();
+            self.sync_advancements(id, &[], true);
+        }
+        true
     }
 
     /// Sends the player the advancements they can now see that they had not been sent,
@@ -941,7 +1117,9 @@ impl World {
 
     /// Checks inventories and positions against their criteria now and then.
     pub(super) fn tick_advancements(&mut self) {
-        if !self.tick.is_multiple_of(CHECK_TICKS) {
+        self.tick_ways();
+        self.tick_items_in_use();
+        if !self.now().is_multiple_of(CHECK_TICKS) {
             return;
         }
         let ids: Vec<i32> = self
@@ -993,6 +1171,58 @@ impl World {
     }
 }
 
+/// Matches every wanted thing with one of its own.
+fn each_by_its_own<T>(wanted: &[Tag], all: &[T], fits: &dyn Fn(&Tag, &T) -> bool) -> bool {
+    fn next<T>(
+        wanted: &[Tag],
+        all: &[T],
+        used: &mut Vec<bool>,
+        fits: &dyn Fn(&Tag, &T) -> bool,
+    ) -> bool {
+        let Some((first, rest)) = wanted.split_first() else {
+            return true;
+        };
+        (0..all.len()).any(|i| {
+            if used[i] || !fits(first, &all[i]) {
+                return false;
+            }
+            used[i] = true;
+            let found = next(rest, all, used, fits);
+            used[i] = false;
+            found
+        })
+    }
+    // Far more than anything vanilla asks for, and few enough to be tried out.
+    wanted.len() <= all.len()
+        && wanted.len() <= 12
+        && next(wanted, all, &mut vec![false; all.len()], fits)
+}
+
+/// Whether an inventory meets the conditions of an `inventory_changed` criterion, the
+/// one on the player aside.
+fn inventory_passes(conditions: &Compound, slots: &[Stack]) -> bool {
+    conditions.iter().all(|(key, value)| match key {
+        "player" => true,
+        "items" => value.as_list().is_some_and(|tests| {
+            tests
+                .iter()
+                .all(|test| slots.iter().any(|s| predicates::item(test, s)))
+        }),
+        "slots" => value.as_compound().is_some_and(|c| {
+            let count =
+                |test: &dyn Fn(&Stack) -> bool| slots.iter().filter(|s| test(s)).count() as f64;
+            predicates::in_range(c, "empty", count(&|s| s.is_empty()))
+                && predicates::in_range(c, "occupied", count(&|s| !s.is_empty()))
+                && predicates::in_range(
+                    c,
+                    "full",
+                    count(&|s| !s.is_empty() && s.count >= s.max_stack()),
+                )
+        }),
+        _ => false,
+    })
+}
+
 /// "<player> has made the advancement [<title>]", as a chat message.
 fn announcement(player: &str, d: &Display) -> Writer {
     let (key, color) = match d.frame {
@@ -1015,6 +1245,32 @@ fn announcement(player: &str, d: &Display) -> Writer {
 pub(super) fn done(w: &World, id: i32, name: &str) -> bool {
     let a = tree().index(name).expect(name);
     w.players[&id].advancements.is_done(a)
+}
+
+/// The criteria of all advancements with a place on the screen: the advancement, the
+/// criterion, its trigger and its conditions.
+#[cfg(test)]
+pub(super) fn displayed_criteria(
+) -> Vec<(&'static str, &'static str, &'static str, &'static Compound)> {
+    let t = tree();
+    t.list
+        .iter()
+        .filter(|a| a.display.is_some())
+        .flat_map(|a| {
+            a.criteria
+                .iter()
+                .map(|c| (&*a.id, &*c.name, &*c.trigger, &c.conditions))
+        })
+        .collect()
+}
+
+/// Whether a player has met a criterion.
+#[cfg(test)]
+pub(super) fn met(w: &World, id: i32, advancement: &str, name: &str) -> bool {
+    let a = tree().index(advancement).expect(advancement);
+    let c = &tree().list[a].criteria;
+    let c = c.iter().position(|c| c.name == name).expect(name);
+    w.players[&id].advancements.has(a, c)
 }
 
 #[cfg(test)]
@@ -1055,14 +1311,20 @@ mod tests {
         w.advance(alice, Trigger::Location); // sets the tracking up
         let stack = |name: &str| Stack::new(ItemInfo::id_of(name).unwrap(), 1);
         let state = |name: &str| BlockInfo::by_name(name).unwrap().default_state;
+        let at = BlockPos::new(0, -61, 0);
         let (comb, axe) = (stack("minecraft:honeycomb"), stack("minecraft:iron_axe"));
         let (on, off) = ("minecraft:husbandry/wax_on", "minecraft:husbandry/wax_off");
-        w.used_on_block(alice, comb, state("minecraft:stone"));
-        w.used_on_block(alice, axe, state("minecraft:exposed_copper"));
+        w.used_on_block(alice, at, comb, Some(state("minecraft:stone")));
+        w.used_on_block(alice, at, axe, Some(state("minecraft:exposed_copper")));
         assert!(!done(&w, alice, on) && !done(&w, alice, off));
-        w.used_on_block(alice, comb, state("minecraft:exposed_copper"));
+        w.used_on_block(alice, at, comb, Some(state("minecraft:exposed_copper")));
         assert!(done(&w, alice, on) && !done(&w, alice, off));
-        w.used_on_block(alice, axe, state("minecraft:waxed_exposed_copper"));
+        w.used_on_block(
+            alice,
+            at,
+            axe,
+            Some(state("minecraft:waxed_exposed_copper")),
+        );
         assert!(done(&w, alice, off));
     }
 
@@ -1154,7 +1416,7 @@ mod tests {
             .position(|&n| n == "minecraft:blaze")
             .unwrap() as i32;
         let zombie = entity_type::ZOMBIE;
-        w.advance(id, Trigger::KilledEntity(zombie));
+        w.killed_entity(id, Subject::of(zombie, [0.0; 3]), Harm::default());
         assert!(done(&w, id, "minecraft:adventure/kill_a_mob"));
         let kill_all = tree().index("minecraft:adventure/kill_all_mobs").unwrap();
         let has = |w: &World, name: &str| {
@@ -1166,7 +1428,7 @@ mod tests {
             w.players[&id].advancements.has(kill_all, c)
         };
         assert!(has(&w, "minecraft:zombie") && !has(&w, "minecraft:blaze"));
-        w.advance(id, Trigger::KilledEntity(blaze));
+        w.killed_entity(id, Subject::of(blaze, [0.0; 3]), Harm::default());
         assert!(has(&w, "minecraft:blaze"));
         // Changing dimension: only to where the criterion says.
         w.advance(

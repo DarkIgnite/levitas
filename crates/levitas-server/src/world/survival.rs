@@ -3,6 +3,7 @@
 
 use levitas_registry::{mob_effect, BlockInfo, OnConsume};
 
+use super::conditions::Harm;
 use super::vibrations::{Cause, Event};
 use super::*;
 
@@ -89,6 +90,8 @@ pub enum Damage {
     Lightning,
     /// A warden's sonic boom.
     SonicBoom,
+    /// A wind charge of a breeze or a player.
+    WindCharge(&'static str),
     /// Too far out of the world border.
     OutsideBorder,
     /// Hit by a wither skull from what is named.
@@ -131,6 +134,7 @@ impl Damage {
             Damage::Wither => "minecraft:wither",
             Damage::Lightning => "minecraft:lightning_bolt",
             Damage::SonicBoom => "minecraft:sonic_boom",
+            Damage::WindCharge(_) => "minecraft:wind_charge",
             Damage::WitherSkull(_) => "minecraft:wither_skull",
             Damage::Other(name) => name,
         }
@@ -141,6 +145,7 @@ impl Damage {
         matches!(
             self,
             Damage::Mob(_)
+                | Damage::WindCharge(_)
                 | Damage::Spear(_)
                 | Damage::Player(_)
                 | Damage::Stab(_)
@@ -159,6 +164,7 @@ impl Damage {
             | Damage::Explosion(by)
             | Damage::Arrow(by)
             | Damage::Fireball(by)
+            | Damage::WindCharge(by)
             | Damage::WitherSkull(by) => Some(by),
             _ => None,
         }
@@ -239,6 +245,15 @@ pub fn health_packet(p: &Player) -> Writer {
 
 use crate::rules::Difficulty;
 
+/// Whether a worn stack is an elytra (or anything else with `minecraft:glider`) that is
+/// not worn out.
+fn glides(worn: &Stack) -> bool {
+    worn.has_component("minecraft:glider")
+        && worn
+            .info()
+            .is_some_and(|i| i.max_damage == 0 || worn.damage < i.max_damage - 1)
+}
+
 /// How long after a mob's hit a death still counts as killed by it (killed_by).
 const KILL_CREDIT_TICKS: u64 = 100;
 
@@ -252,7 +267,7 @@ pub(super) fn armor_points(p: &Player) -> f32 {
         .map(|i| i.armor)
         .sum();
     let id = levitas_registry::attribute::ARMOR;
-    p.attributes.apply(id, 0.0, points.into()) as f32
+    p.attribute(id, points.into()) as f32
 }
 
 impl World {
@@ -303,9 +318,24 @@ impl World {
             amount
         };
         // A raised shield takes hits from mobs, players and their projectiles.
-        if let Some((from, axe)) = source.and_then(|s| self.attacker(s)) {
-            let axe = axe && matches!(kind, Damage::Player(_));
-            if kind.blockable() && self.shield_blocks(id, amount, from, axe) {
+        let mut amount = amount;
+        if let Some((from, disables)) = source.and_then(|s| self.attacker(s)) {
+            let melee = matches!(kind, Damage::Player(_) | Damage::Mob(_));
+            let disables = if melee { disables } else { 0.0 };
+            let left = kind
+                .blockable()
+                .then(|| self.shield_blocks(id, amount, from, disables, kind.type_name()))
+                .flatten();
+            // (Some items with `minecraft:blocks_attacks` stop a part of the blow only.)
+            if let Some(left) = left.filter(|&left| left > 0.0) {
+                self.stat(
+                    id,
+                    levitas_registry::stat_type::CUSTOM,
+                    levitas_registry::custom_stat::DAMAGE_BLOCKED_BY_SHIELD,
+                    ((amount - left) * 10.0).round() as i32,
+                );
+                amount = left;
+            } else if left.is_some() {
                 if let (
                     Some(attacker),
                     Damage::Mob(_) | Damage::Spear(_) | Damage::Player(_) | Damage::Stab(_),
@@ -313,10 +343,22 @@ impl World {
                 {
                     self.shield_knockback(id, attacker);
                 }
+                let harm = Harm {
+                    blocked: true,
+                    ..self.harm(kind.type_name(), source, amount, 0.0)
+                };
+                self.player_harmed(id, harm);
+                self.stat(
+                    id,
+                    levitas_registry::stat_type::CUSTOM,
+                    levitas_registry::custom_stat::DAMAGE_BLOCKED_BY_SHIELD,
+                    (amount * 10.0).round() as i32,
+                );
                 return false;
             }
         }
         let now = self.now();
+        let struck_for = amount;
         let hurt_by = source
             .and_then(|s| self.known_mob(s))
             .map(|m| m.kind.entity_type());
@@ -357,19 +399,24 @@ impl World {
             self.fox_defences.push((id, attacker));
         }
         let amount = if kind.reduced_by_armor() {
-            self.through_armor(id, amount)
+            let past = self.through_armor(id, amount, kind.type_name());
+            match kind {
+                Damage::Player(by) => self.breached(by, amount, past),
+                _ => past,
+            }
         } else {
             amount
         };
         let amount = self.through_protection(id, amount, kind);
         let p = self.players.get_mut(&id).expect("player exists");
         // Resistance takes off a fifth per level; absorption hearts go first.
-        let amount = if kind.bypasses_creative() {
-            amount
+        let resisted = if kind.bypasses_creative() {
+            0.0
         } else {
             let level = p.effect_level(mob_effect::RESISTANCE) as f32;
-            amount * (1.0 - 0.2 * level).max(0.0)
+            amount * (0.2 * level).min(1.0)
         };
+        let amount = amount - resisted;
         let absorbed = amount.min(p.absorption);
         p.absorption -= absorbed;
         let amount = amount - absorbed;
@@ -384,9 +431,15 @@ impl World {
             levitas_registry::custom_stat::DAMAGE_ABSORBED,
             (absorbed * 10.0).round() as i32,
         );
+        p.stats.custom(
+            levitas_registry::custom_stat::DAMAGE_RESISTED,
+            (resisted * 10.0).round() as i32,
+        );
         p.health = (p.health - amount).max(0.0);
         p.exhaustion += 0.1;
-        let dead = p.health <= 0.0;
+        let last = p.health <= 0.0;
+        let dead = last && (kind.bypasses_creative() || !self.saved_by_totem(id));
+        let p = self.players.get_mut(&id).expect("player exists");
         let health = health_packet(p);
         p.health_dirty = false;
 
@@ -407,6 +460,35 @@ impl World {
         if absorbed > 0.0 {
             self.send_absorption(id);
         }
+        // Melee blows of another player also count what did not get through.
+        if let Damage::Player(by) | Damage::Stab(by) = kind {
+            for (stat, part) in [
+                (
+                    levitas_registry::custom_stat::DAMAGE_DEALT_ABSORBED,
+                    absorbed,
+                ),
+                (
+                    levitas_registry::custom_stat::DAMAGE_DEALT_RESISTED,
+                    resisted,
+                ),
+            ] {
+                if part > 0.0 {
+                    let tenths = (part * 10.0).round() as i32;
+                    self.stat(by, levitas_registry::stat_type::CUSTOM, stat, tenths);
+                }
+            }
+        }
+        let by_player = source.filter(|s| *s != id && self.players.contains_key(s));
+        let awaited = dead
+            || self.awaits(id, "minecraft:entity_hurt_player")
+            || by_player.is_some_and(|p| self.awaits(p, "minecraft:player_hurt_entity"));
+        let harm = awaited.then(|| self.harm(kind.type_name(), source, struck_for, amount));
+        if let Some(harm) = &harm {
+            self.player_harmed(id, harm.clone());
+            if let (Some(by), Some(victim)) = (by_player, self.subject(id)) {
+                self.hurt_entity(by, &victim, harm);
+            }
+        }
         // Thorns hurts whoever struck in melee.
         if let Some(attacker) = source.filter(|_| {
             matches!(
@@ -420,6 +502,11 @@ impl World {
         self.game_event(Event::EntityDamage, at, Cause::player(id));
         if dead {
             self.game_event(Event::EntityDie, at, Cause::player(id));
+            let harm = harm.unwrap_or_default();
+            self.killed_by(id, harm.clone());
+            if let (Some(by), Some(victim)) = (by_player, self.subject(id)) {
+                self.killed_entity(by, victim, harm);
+            }
             self.die(id, kind, source);
         }
         true
@@ -428,6 +515,15 @@ impl World {
     /// Each armour piece with thorns may strike back: a 15% chance a level, 1 to 4
     /// damage (the level less 10 above level 10).
     fn thorns(&mut self, id: i32, attacker: i32) {
+        // Not what flies right now, if anything does.
+        let missile = self.missile.take();
+        let smashing = std::mem::take(&mut self.smashing);
+        self.thorns_strike(id, attacker);
+        self.missile = missile;
+        self.smashing = smashing;
+    }
+
+    fn thorns_strike(&mut self, id: i32, attacker: i32) {
         let levels: Vec<u32> = [5, 6, 7, 8]
             .iter()
             .map(|&slot| {
@@ -460,30 +556,21 @@ impl World {
     /// What is left of `amount` after the player's armor, which wears down a little.
     /// Follows the wiki's formula: each armor point takes 4% off, less against hard
     /// hits unless the armor is tough.
-    fn through_armor(&mut self, id: i32, amount: f32) -> f32 {
+    fn through_armor(&mut self, id: i32, amount: f32, kind: &str) -> f32 {
         const ARMOR_SLOTS: [usize; 4] = [5, 6, 7, 8];
         let p = &self.players[&id];
         let (armor, toughness) = ARMOR_SLOTS
             .iter()
-            .filter_map(|&slot| ItemInfo::get(p.inventory.slots[slot].item))
+            .filter_map(|&slot| p.inventory.slots[slot].info())
             .fold((0.0, 0.0), |(a, t), i| (a + i.armor, t + i.toughness));
-        let tuned = &p.attributes;
-        let (armor, toughness) = (
-            tuned.apply(levitas_registry::attribute::ARMOR, 0.0, armor.into()) as f32,
-            tuned.apply(
-                levitas_registry::attribute::ARMOR_TOUGHNESS,
-                0.0,
-                toughness.into(),
-            ) as f32,
-        );
-        if armor <= 0.0 {
-            return amount;
-        }
+        // What is held can protect too, and items can multiply what armour does.
+        use levitas_registry::attribute::{ARMOR, ARMOR_TOUGHNESS};
+        let armor = p.attribute(ARMOR, armor.into()) as f32;
+        let toughness = p.attribute(ARMOR_TOUGHNESS, toughness.into()) as f32;
         let wear = ((amount / 4.0).floor() as i32).max(1);
         for slot in ARMOR_SLOTS {
-            let worn = ItemInfo::get(self.players[&id].inventory.slots[slot].item)
-                .is_some_and(|i| i.armor > 0.0);
-            if worn {
+            let worn = self.players[&id].inventory.slots[slot];
+            if super::item_uses::worn_down(&worn, kind) {
                 // Break events 49 to 52 are the head, chest, legs and feet slots.
                 let event = ENTITY_EVENT_HEAD_BREAK + (slot - 5) as i8;
                 self.damage_item(id, slot, wear, event);
@@ -725,9 +812,7 @@ impl World {
         let Some(p) = self.players.get_mut(&id) else {
             return;
         };
-        let elytra = p.inventory.slots[6].is_named("minecraft:elytra")
-            && ItemInfo::get(p.inventory.slots[6].item)
-                .is_some_and(|i| p.inventory.slots[6].damage < i.max_damage - 1);
+        let elytra = glides(&p.inventory.slots[6]);
         // The client only asks while in the air; the server's view of the ground may be
         // a move behind, so it is not asked again.
         if !elytra || !p.alive {
@@ -739,11 +824,8 @@ impl World {
 
     /// Whether the player wears an elytra that still works.
     pub(super) fn wears_elytra(&self, id: i32) -> bool {
-        self.players.get(&id).is_some_and(|p| {
-            let chest = p.inventory.slots[6];
-            chest.is_named("minecraft:elytra")
-                && ItemInfo::get(chest.item).is_some_and(|i| chest.damage < i.max_damage - 1)
-        })
+        let worn = self.players.get(&id).map(|p| p.inventory.slots[6]);
+        worn.is_some_and(|s| glides(&s))
     }
 
     /// Chorus fruit: the eater goes to a random spot within `diameter` blocks across
@@ -781,17 +863,9 @@ impl World {
             self.game_event(Event::Teleport, from, Cause::player(id));
             self.teleport(id, to);
             self.play_sound_at("minecraft:item.chorus_fruit.teleport", to, 1.0, 1.0, None);
-            let tick = self.now();
             if let Some(p) = self.players.get_mut(&id) {
                 p.fall_distance = 0.0;
-                p.chorus_ready = tick + 20;
             }
-            self.send(
-                id,
-                Writer::packet(clientbound::COOLDOWN)
-                    .string("minecraft:chorus_fruit")
-                    .varint(20),
-            );
             return;
         }
     }
@@ -882,6 +956,13 @@ impl World {
 
     pub(super) fn use_item(&mut self, id: i32, hand: i32, sequence: i32) {
         self.ack(id, sequence);
+        let held = match self.players.get(&id) {
+            Some(p) => p.inventory.slots[p.hand_slot(hand)],
+            None => return,
+        };
+        if self.on_cooldown(id, &held) {
+            return;
+        }
         if self.use_bucket(id, hand)
             || self.place_boat(id, hand)
             || self.fill_bottle(id, hand)
@@ -895,10 +976,14 @@ impl World {
             || self.throw_eye(id, hand)
             || self.use_spyglass(id, hand)
             || self.open_empty_map(id, hand)
+            || self.use_knowledge_book(id, hand)
+            || self.empty_bundle(id, hand)
         {
+            self.leave_remainder(id, hand, held);
             return;
         }
-        if self.raise_shield(id, hand) {
+        let eaten = held.info().is_some_and(|i| i.consumable.is_some());
+        if !eaten && (self.wear_held(id, hand) || self.raise_shield(id, hand)) {
             return;
         }
         let tick = self.now();
@@ -906,7 +991,7 @@ impl World {
             return;
         };
         let stack = p.inventory.slots[p.hand_slot(hand)];
-        let Some(info) = ItemInfo::get(stack.item).filter(|i| i.consumable.is_some()) else {
+        let Some(info) = stack.info().filter(|i| i.consumable.is_some()) else {
             return;
         };
         // Food needs an appetite unless it can always be eaten; drinks never do.
@@ -914,8 +999,7 @@ impl World {
             .food
             .as_ref()
             .is_none_or(|f| p.food < 20 || f.can_always_eat || !p.survival());
-        let cooling = tick < p.chorus_ready && info.name == "minecraft:chorus_fruit";
-        if p.alive && !stack.is_empty() && hungry && !cooling {
+        if p.alive && !stack.is_empty() && hungry {
             p.eating = Some((hand, tick));
         }
     }
@@ -924,7 +1008,7 @@ impl World {
         let p = self.players.get_mut(&id).expect("player exists");
         let slot = p.hand_slot(hand);
         let stack = p.inventory.slots[slot];
-        let Some(info) = ItemInfo::get(stack.item) else {
+        let Some(info) = stack.info() else {
             return;
         };
         let Some(consumable) = info.consumable.as_ref() else {
@@ -941,29 +1025,11 @@ impl World {
         }
         if p.survival() {
             p.inventory.take(slot, 1);
-            // A bowl, bucket or bottle is left behind: in the hand if it is now empty.
-            if let Some(left) = consumable.remainder.and_then(ItemInfo::id_of) {
-                let left = Stack::new(left, 1);
-                if p.inventory.slots[slot].is_empty() {
-                    p.inventory.slots[slot] = left;
-                } else {
-                    let (changed, over) = p.inventory.add(left);
-                    let updates: Vec<Writer> = changed
-                        .into_iter()
-                        .map(|s| p.inventory.set_slot_packet(s))
-                        .collect();
-                    let pos = p.pos;
-                    for update in updates {
-                        self.send(id, update);
-                    }
-                    if over > 0 {
-                        self.scatter_item(pos, Stack::new(left.item, over));
-                    }
-                }
-            }
             let p = self.players.get_mut(&id).expect("player exists");
             let update = p.inventory.set_slot_packet(slot);
             self.send(id, update);
+            // A bowl, bucket or bottle is left behind: in the hand if it is now empty.
+            self.eaten_up(id, hand, &stack);
         }
         self.send(id, entity_event(id, ENTITY_EVENT_USE_ITEM_COMPLETE));
         for effect in stack
@@ -1025,6 +1091,7 @@ impl World {
         }
         self.stat(id, levitas_registry::stat_type::USED, eaten.item, 1);
         super::vibrations::consumed(self, id, eaten.item);
+        self.start_cooldown(id, &eaten);
         self.advance(id, super::advancements::Trigger::ConsumeItem(eaten));
     }
 
@@ -1038,8 +1105,8 @@ impl World {
                 damage.push((id, 4.0, Damage::Void));
             }
             if let Some((hand, start)) = p.eating {
-                let held = p.inventory.slots[p.hand_slot(hand)].item;
-                let ticks = ItemInfo::get(held)
+                let ticks = p.inventory.slots[p.hand_slot(hand)]
+                    .info()
                     .and_then(|i| i.consumable.as_ref())
                     .map_or(EAT_TICKS, |c| u64::from(c.ticks));
                 if tick - start >= ticks {

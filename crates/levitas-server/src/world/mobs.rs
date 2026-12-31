@@ -14,6 +14,7 @@ use levitas_registry::{collision_boxes, entity_type, SyncedRegistry, BIOMES_JSON
 use serde_json::Value;
 use tracing::error;
 
+use super::conditions::Subject;
 use super::natural_spawning::Category;
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
@@ -1159,12 +1160,12 @@ pub struct Mob {
     pub(super) knockback: [f64; 2],
     pub yaw: f32,
     pub head_yaw: f32,
-    on_ground: bool,
+    pub(super) on_ground: bool,
     pub health: f32,
     pub(super) fall_distance: f64,
     pub(super) hurt_ticks: u32,
     pub(super) last_damage: f32,
-    dying: Option<u32>,
+    pub(super) dying: Option<u32>,
     pub(super) panic: u32,
     /// Where the mob is walking to, and for how many more ticks it tries.
     pub target: Option<([f64; 2], u32)>,
@@ -1176,6 +1177,8 @@ pub struct Mob {
     pub fuse: Option<u32>,
     /// Whether a player dealt the last hit (some loot needs it).
     pub(super) killed_by_player: bool,
+    /// The player who hit it last, and when: deaths soon after are their doing.
+    pub(super) hit_by: Option<(i32, u64)>,
     /// The weapon enchantments of the player who last hit it, for looting.
     pub(super) looting: Enchantments,
     /// Negative while a baby (it grows up at 0), positive while resting after breeding.
@@ -1297,11 +1300,14 @@ pub struct Acting {
     pub pos: [f64; 3],
     pub alive: bool,
     pub owner: Option<u128>,
+    /// The item in its hand and that item's own components: its weapon.
+    pub weapon: (i32, Option<crate::item_extras::Extra>),
 }
 
 impl Acting {
     pub fn new(id: i32, mob: &Mob) -> Self {
         Self {
+            weapon: super::equipment::weapon(mob),
             id,
             kind: mob.kind,
             pos: mob.pos,
@@ -1353,6 +1359,7 @@ impl Mob {
             fire_ticks: 0,
             fuse: None,
             killed_by_player: false,
+            hit_by: None,
             looting: Enchantments::NONE,
             age: 0,
             love: 0,
@@ -1665,9 +1672,9 @@ impl Mob {
             .u8(0xFF)
     }
 
-    pub(super) fn loot_props(&self) -> EntityProps {
+    pub(super) fn loot_props(&self) -> EntityProps<'static> {
         EntityProps {
-            on_fire: false,
+            on_fire: self.fire_ticks > 0,
             sheep_color: (self.kind == MobKind::Sheep).then(|| COLORS[usize::from(self.color)]),
             sheared: self.sheared,
             cube_size: (self.kind.family() == MobKind::MagmaCube)
@@ -3234,10 +3241,6 @@ impl World {
         }
     }
 
-    /// Hurts a mob: it flinches, is knocked back along `away` (a horizontal unit
-    /// vector), and panics or, for a monster hit by a player, hunts them. A mob still
-    /// recovering from a hit only takes what a harder hit adds. Returns whether the hit
-    /// did anything.
     /// Whether a mob belongs to an entity type tag (`minecraft:undead`, ...).
     pub(super) fn mob_tagged(&self, id: i32, tag: &str) -> bool {
         let Some(mob) = self.mobs.get(&id) else {
@@ -3251,6 +3254,10 @@ impl World {
             .is_some_and(|t| t.members(tag).contains(&(kind as i64)))
     }
 
+    /// Hurts a mob: it flinches, is knocked back along `away` (a horizontal unit
+    /// vector), and panics or, for a monster hit by a player, hunts them. A mob still
+    /// recovering from a hit only takes what a harder hit adds. Returns whether the hit
+    /// did anything.
     pub(super) fn hit_mob(
         &mut self,
         target: i32,
@@ -3274,6 +3281,7 @@ impl World {
             self.mobs.insert(target, mob);
             return false;
         }
+        let struck_for = damage;
         let damage =
             super::kin::damage_taken(self, target, &mut mob, damage, damage_type, by_player);
         if damage <= 0.0 {
@@ -3281,7 +3289,18 @@ impl World {
             return false;
         }
         let mut damage = super::shulkers::through_shell(&mob, damage);
-        damage = super::equipment::after_armor(&mob, damage, damage_type);
+        let past = super::equipment::after_armor(&mob, damage, damage_type);
+        damage = match by_player {
+            Some(by)
+                if matches!(
+                    damage_type,
+                    "minecraft:mace_smash" | "minecraft:player_attack"
+                ) =>
+            {
+                self.breached(by, damage, past)
+            }
+            _ => past,
+        };
         let resistance = mob.effect_level(levitas_registry::mob_effect::RESISTANCE);
         if resistance > 0 {
             damage *= (1.0 - 0.2 * resistance as f32).max(0.0);
@@ -3326,6 +3345,7 @@ impl World {
         }
         if let Some(attacker) = by_player {
             mob.killed_by_player = true;
+            mob.hit_by = Some((attacker, self.tick));
             mob.looting = self
                 .players
                 .get(&attacker)
@@ -3379,7 +3399,21 @@ impl World {
             super::foxes::totem(self, target, &mut mob, damage_type);
         }
         let killed = mob.health <= 0.0 && mob.dying.is_none();
+        // What advancements may ask, before death takes its gear and effects.
+        let told = by_player.and_then(|attacker| {
+            let awaited = killed || self.awaits(attacker, "minecraft:player_hurt_entity");
+            awaited.then(|| {
+                (
+                    Subject::mob(target, &mob),
+                    self.harm(damage_type, Some(attacker), struck_for, dealt),
+                )
+            })
+        });
         if mob.health <= 0.0 {
+            // A mob that strikes does so in its own turn.
+            let acting = self.acting.filter(|_| damage_type.contains("mob_attack"));
+            let source = by_player.or(acting.map(|a| a.id));
+            self.blow = Some((damage_type.to_owned(), source));
             self.kill_mob(target, &mut mob);
         } else if !absorbed {
             let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(&mob));
@@ -3394,16 +3428,12 @@ impl World {
                 r.raider_killers.insert(attacker);
             }
         }
-        if let Some(attacker) = by_player.filter(|_| killed) {
-            self.stat(attacker, levitas_registry::stat_type::KILLED, kind, 1);
-            self.stat(
-                attacker,
-                levitas_registry::stat_type::CUSTOM,
-                levitas_registry::custom_stat::MOB_KILLS,
-                1,
-            );
-            self.advance(attacker, super::advancements::Trigger::KilledEntity(kind));
-            super::axolotls::helped(self, attacker, target);
+        if let (Some(attacker), Some((victim, harm))) = (by_player, told) {
+            self.hurt_entity(attacker, &victim, &harm);
+            if killed {
+                self.killed_mob(attacker, victim, harm);
+                super::axolotls::helped(self, attacker, target);
+            }
         }
         if let Some(attacker) = anger_piglins {
             self.anger_piglins(at, attacker);
@@ -3446,8 +3476,19 @@ impl World {
     }
 
     pub(super) fn kill_mob(&mut self, id: i32, mob: &mut Mob) {
+        let blow = self.blow.take();
         if mob.dying.is_some() {
             return;
+        }
+        // What its loot table may ask, before death takes its gear and what it rides.
+        let mut asked = None;
+        if crate::rules::bool("mob_drops") {
+            let mut victim = Subject::mob(id, mob);
+            victim.vehicle = mob
+                .vehicle
+                .and_then(|v| Some(Box::new(Subject::mob(v, self.mobs.get(&v)?))));
+            let harm = blow.map(|(kind, source)| self.harm(&kind, source, 0.0, 0.0));
+            asked = Some((victim, harm));
         }
         // Its riders fall off (a horse, a camel, a happy ghast).
         for p in self.players.values_mut() {
@@ -3496,6 +3537,9 @@ impl World {
         if mob.kind == MobKind::Fox {
             super::foxes::killed(self, mob);
         }
+        if mob.kind == MobKind::SulfurCube {
+            super::sulfur_cubes::killed(self, mob);
+        }
         super::piglins::killed(self, id, mob, by_player);
         // Baby animals drop nothing; baby zombies and zoglins do, baby hoglins give
         // only experience.
@@ -3510,22 +3554,46 @@ impl World {
         }
         let drops_loot = crate::rules::bool("mob_drops");
         if mob.is_patrol_leader && drops_loot {
-            if let Some(bottle) = ItemInfo::id_of("minecraft:ominous_bottle") {
+            // Pillagers have theirs in their loot table.
+            let bottle = ItemInfo::id_of("minecraft:ominous_bottle");
+            if let Some(bottle) = bottle.filter(|_| mob.kind != MobKind::Pillager) {
                 self.scatter_item(mob.pos, Stack::new(bottle, 1));
             }
+            if super::equipment::wears_banner(mob) {
+                self.scatter_item(mob.pos, super::equipment::ominous_banner());
+            }
         }
-        let drops = self.loot.entity_drops(
-            mob.kind.name(),
-            &mut LootContext {
+        if let Some((victim, harm)) = &asked {
+            let harm = harm.as_ref();
+            let asked = super::conditions::Asked {
+                this: Some(victim),
+                attacker: harm.and_then(|h| h.source.as_ref()),
+                direct_attacker: harm.and_then(|h| h.direct.as_ref()),
+                origin: Some(mob.pos),
+                harm,
+                dice: std::cell::Cell::new(self.rng.next_u64()),
+                ..Default::default()
+            };
+            let mut rng = Rng::new(self.rng.next_u64());
+            let mut ctx = LootContext {
                 state: block::AIR,
                 tool: 0,
-                rng: &mut self.rng,
+                rng: &mut rng,
                 enchants: mob.looting,
-                entity: mob.loot_props(),
-            },
-        );
-        for (item, count) in drops.into_iter().filter(|_| drops_loot) {
-            self.scatter_item(mob.pos, Stack::new(item, count));
+                entity: EntityProps {
+                    judge: Some(&|c| self.passes(c, &asked)),
+                    ..mob.loot_props()
+                },
+            };
+            let mut drops = self.loot.entity_drops(mob.kind.name(), &mut ctx);
+            if self.head_due {
+                let heads = self.loot.give("minecraft:charged_creeper/root", &mut ctx);
+                self.head_due = heads.is_empty();
+                drops.extend(heads);
+            }
+            for stack in drops {
+                self.scatter_item(mob.pos, stack);
+            }
         }
         if mob.killed_by_player && drops_loot {
             self.mob_xp(mob.pos, mob.kind);
@@ -3537,6 +3605,29 @@ impl World {
 
     /// A player uses an item on a mob: shears on a sheep, a bucket on a cow.
     pub(super) fn use_on_mob(&mut self, id: i32, target: i32, hand: i32) {
+        const TRIGGER: &str = "minecraft:player_interacted_with_entity";
+        if !self.awaits(id, TRIGGER) {
+            return self.use_held_on_mob(id, target, hand);
+        }
+        let held = |w: &World| {
+            let p = w.players.get(&id)?;
+            Some(p.inventory.slots[p.hand_slot(hand)])
+        };
+        let before = (held(self), self.subject(target));
+        self.use_held_on_mob(id, target, hand);
+        let after = (held(self), self.subject(target));
+        let (Some(item), Some(mob)) = &before else {
+            return;
+        };
+        // It did something if the item was used up or the mob is not what it was.
+        let changed = before.0 != after.0 || after.1.as_ref().is_none_or(|m| m.nbt != mob.nbt);
+        if changed {
+            let mob = after.1.unwrap_or_else(|| mob.clone());
+            self.interacted_with(id, mob, *item);
+        }
+    }
+
+    fn use_held_on_mob(&mut self, id: i32, target: i32, hand: i32) {
         let Some(p) = self.players.get(&id) else {
             return;
         };
@@ -3547,7 +3638,7 @@ impl World {
             return;
         }
         let slot = p.hand_slot(hand);
-        let held = ItemInfo::get(p.inventory.slots[slot].item).map_or("", |i| i.name);
+        let held = p.inventory.slots[slot].info().map_or("", |i| i.name);
         super::natural_spawning::player_used(self, target);
         super::camels::touched(self, target);
         if self.use_lead_on_mob(id, target, slot) {
@@ -4187,7 +4278,7 @@ fn within_reach(p: &Player, mob: &Mob) -> bool {
     let centre = [mob.pos[0], mob.pos[1] + height / 2.0, mob.pos[2]];
     let d: f64 = (0..3).map(|i| (eye[i] - centre[i]).powi(2)).sum();
     let id = levitas_registry::attribute::ENTITY_INTERACTION_RANGE;
-    d.sqrt() <= p.attributes.apply(id, 3.0, REACH)
+    d.sqrt() <= p.attribute(id, REACH)
 }
 
 #[cfg(test)]

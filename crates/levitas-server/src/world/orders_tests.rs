@@ -305,3 +305,42 @@ async fn time_and_rules_are_shared_by_the_dimensions() {
         }
     );
 }
+
+#[tokio::test]
+async fn items_with_components_recipes_and_advancements_are_given() {
+    let mut s = stage().await;
+    let id = s.ids[0];
+    let said = s
+        .run("give @s diamond_sword[damage=3,custom_name=\"Old one\",!attribute_modifiers] 2")
+        .await;
+    assert!(said.contains("Gave 2"), "{said}");
+    s.run("give Anna stick 5").await;
+    let has = |s: &mut Stage, test: &str| -> i32 {
+        let (test, _) = crate::item_syntax::item_predicate(test).unwrap();
+        let p = &s.realm.at(Dimension::Overworld).players[&id];
+        let slots = p.inventory.slots.iter();
+        slots.filter(|i| test.matches(i)).map(|i| i.count).sum()
+    };
+    assert_eq!(
+        has(&mut s, "diamond_sword[damage=3,!attribute_modifiers]"),
+        2
+    );
+    assert_eq!(has(&mut s, "stick"), 5);
+    let said = s.run("give @s diamond_sword[damage=]").await;
+    assert!(said.contains("Expected value"), "{said}");
+    assert!(s
+        .run("clear @s *[damage~{damage:{min:1}}] 1")
+        .await
+        .contains("Removed 1"));
+    assert_eq!(has(&mut s, "diamond_sword"), 1);
+    let said = s.run("clear @s #swords[x").await;
+    assert!(said.contains("Unknown item component"), "{said}");
+    assert!(s.run("recipe give @s furnace").await.contains("Unlocked 1"));
+    assert!(s.run("recipe give @s furnace").await.contains("No new"));
+    assert!(s.run("recipe take @s *").await.contains("Took"));
+    let one = "advancement grant @s only husbandry/balanced_diet apple";
+    assert!(s.run(one).await.contains("criterion 'apple'"));
+    let until = "advancement grant @s until story/upgrade_tools";
+    let said = s.run(until).await;
+    assert!(said.contains("Granted 3"), "{said}");
+}

@@ -105,7 +105,7 @@ fn used_if(done: bool, otherwise: Outcome) -> Outcome {
 }
 
 fn use_item(w: &mut World, pos: BlockPos, facing: Dir, slot: usize, stack: Stack) -> Outcome {
-    let Some(info) = ItemInfo::get(stack.item) else {
+    let Some(info) = stack.info() else {
         return Outcome::Dropped;
     };
     let name = info.name;
@@ -479,6 +479,12 @@ fn shear(w: &mut World, front: BlockPos) -> Outcome {
             return Outcome::Worn(1);
         }
         if mob.sheared {
+            continue;
+        }
+        if mob.kind == MobKind::SulfurCube {
+            if super::sulfur_cubes::shear(w, id) {
+                return Outcome::Worn(1);
+            }
             continue;
         }
         match mob.kind {

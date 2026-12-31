@@ -69,7 +69,7 @@ impl World {
         let held = p.inventory.slots[slot];
         let survival = p.survival();
         let lit = prop(state, "lit") == Some("true");
-        let held_name = ItemInfo::get(held.item).map_or("", |i| i.name);
+        let held_name = held.info().map_or("", |i| i.name);
 
         if lit && held_name.ends_with("_shovel") {
             self.set_block_updating(pos, with(state, "lit", "false"));
@@ -97,6 +97,13 @@ impl World {
             let update = p.inventory.set_slot_packet(slot);
             self.send(id, update);
         }
+        use levitas_registry::{custom_stat, stat_type};
+        self.stat(
+            id,
+            stat_type::CUSTOM,
+            custom_stat::INTERACT_WITH_CAMPFIRE,
+            1,
+        );
         self.send_campfire(pos);
         self.dirty.insert(pos.chunk());
         true

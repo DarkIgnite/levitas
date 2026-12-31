@@ -117,7 +117,7 @@ pub fn from_nbt(list: &[Tag]) -> Option<u32> {
         .iter()
         .filter_map(Tag::as_compound)
         .filter_map(|l| {
-            let pattern = reg.id_of(l.str("pattern")?)? as u16;
+            let pattern = reg.id_of(&crate::components::full_id(l.str("pattern")?))? as u16;
             let color = color_index(l.str("color").unwrap_or("white"))?;
             Some((pattern, color))
         })
@@ -185,7 +185,7 @@ pub fn selectable(pattern_item: Stack) -> Vec<u16> {
     let tag = if pattern_item.is_empty() {
         "minecraft:no_item_required".to_owned()
     } else {
-        let Some(name) = ItemInfo::get(pattern_item.item).map(|i| i.name) else {
+        let Some(name) = pattern_item.info().map(|i| i.name) else {
             return Vec::new();
         };
         let Some(kind) = name
@@ -210,7 +210,9 @@ pub fn selectable(pattern_item: Stack) -> Vec<u16> {
 /// The loom's result: the banner with one more layer of the chosen pattern in the
 /// dye's colour, or nothing.
 pub fn loom_result(banner: Stack, dye: Stack, pattern_item: Stack, choice: Option<usize>) -> Stack {
-    let is_banner = ItemInfo::get(banner.item).is_some_and(|i| banner_color(i.name).is_some());
+    let is_banner = banner
+        .info()
+        .is_some_and(|i| banner_color(i.name).is_some());
     let (Some(choice), true, Some(color)) = (choice, is_banner, dye_color(dye.item)) else {
         return Stack::EMPTY;
     };

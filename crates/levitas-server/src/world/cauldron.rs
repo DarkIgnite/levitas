@@ -27,7 +27,7 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[slot];
-        let held_name = ItemInfo::get(held.item).map_or("", |i| i.name);
+        let held_name = held.info().map_or("", |i| i.name);
         let water = name == "minecraft:water_cauldron";
         let lvl = level(state);
         // (new cauldron, what the hand gets back, sound, statistic)

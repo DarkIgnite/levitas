@@ -57,6 +57,12 @@ pub trait Terrain: Send + Sync {
     ) -> Option<(String, [i32; 3])> {
         None
     }
+
+    /// The pieces of every `structure` that may reach chunk (`x`, `z`): for each its
+    /// lowest and highest block. `None` while that is still being worked out.
+    fn structure_pieces(&self, _structure: &str, _x: i32, _z: i32) -> Option<Vec<[[i32; 3]; 2]>> {
+        Some(Vec::new())
+    }
 }
 
 impl Terrain for PumpkinTerrain {
@@ -92,6 +98,10 @@ impl Terrain for PumpkinTerrain {
         step: [i32; 2],
     ) -> Option<(String, [i32; 3])> {
         PumpkinTerrain::biome_near(self, biomes, from, reach, step)
+    }
+
+    fn structure_pieces(&self, structure: &str, x: i32, z: i32) -> Option<Vec<[[i32; 3]; 2]>> {
+        PumpkinTerrain::structure_pieces(self, structure, x, z)
     }
 }
 

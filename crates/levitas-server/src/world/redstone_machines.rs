@@ -1552,6 +1552,6 @@ fn a_pushed_pot_keeps_its_sherds_and_what_is_in_it() {
     run(&mut w, 2);
     let dropped: Vec<Stack> = w.items.values().map(|i| i.stack()).collect();
     assert_eq!(dropped.len(), 2);
-    assert!(dropped.iter().any(|s| s.sherds == Some([sherd; 4])));
+    assert!(dropped.iter().any(|s| s.sherds == Some([sherd as u16; 4])));
     assert!(dropped.iter().any(|s| s.count == 5));
 }

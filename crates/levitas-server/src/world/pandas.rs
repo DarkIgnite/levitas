@@ -535,6 +535,10 @@ fn tick_panda(w: &mut World, id: i32, mob: &mut Mob, p: &mut Panda) -> bool {
             if distance(at, mob.pos) <= FOOD_REACH {
                 p.food = None;
                 p.stand_up();
+                w.mob_takes(iid, || super::conditions::Subject {
+                    id,
+                    ..super::conditions::Subject::of(mob.kind.entity_type(), mob.pos)
+                });
                 w.take_one_item(iid, id);
                 p.eat = 1;
                 p.eating = Some(item);

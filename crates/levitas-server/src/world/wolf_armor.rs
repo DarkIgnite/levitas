@@ -51,7 +51,7 @@ pub(super) fn worn(mob: &Mob) -> Stack {
 }
 
 fn max_durability(stack: Stack) -> i32 {
-    ItemInfo::get(stack.item).map_or(64, |i| i.max_damage.max(1))
+    stack.info().map_or(64, |i| i.max_damage.max(1))
 }
 
 /// The packet showing what a wolf wears on its body.
@@ -85,7 +85,7 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         .and_then(|e| e.get("body"))
         .and_then(Tag::as_compound)
         .map(Stack::from_nbt)
-        .filter(|s| ItemInfo::get(s.item).is_some_and(|i| i.name == ARMOR));
+        .filter(|s| s.info().is_some_and(|i| i.name == ARMOR));
     if let Some(armor) = armor {
         pet_mut(mob).armor = armor.with_count(1);
     }
@@ -158,6 +158,7 @@ impl World {
                 self.send_to_viewers(mob, armor_packet(id, Stack::EMPTY));
                 self.play_sound_at("minecraft:item.armor.unequip_wolf", mob.pos, 1.0, 1.0, None);
                 self.scatter_item(mob.pos, armor);
+                self.sheared_off(player, super::conditions::Subject::mob(id, mob), armor);
                 if survival {
                     self.damage_item(player, slot, 1, ENTITY_EVENT_MAINHAND_BREAK);
                 }

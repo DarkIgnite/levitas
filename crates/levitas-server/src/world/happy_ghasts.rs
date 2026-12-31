@@ -559,7 +559,7 @@ fn tempting_player(w: &World, mob: &Mob, harnessed: bool) -> Option<[f64; 3]> {
         .filter(|p| p.takes_part())
         .filter(|p| {
             [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
-                ItemInfo::get(p.inventory.slots[slot].item).is_some_and(|i| {
+                p.inventory.slots[slot].info().is_some_and(|i| {
                     levitas_registry::item_has_tag(i.name, TEMPT_ITEMS)
                         && !(harnessed && levitas_registry::item_has_tag(i.name, HARNESSES))
                 })
@@ -866,6 +866,7 @@ fn mount(w: &mut World, player: i32, id: i32, mob: &mut Mob) {
     w.broadcast(passengers(id, riders.as_slice()), None);
     let at = seat(mob, riders.len - 1);
     w.move_player(player, Some(at), None, true);
+    w.boarded(player);
 }
 
 /// Puts a player who came through a portal on the happy ghast `id` back in a seat.
@@ -997,7 +998,8 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         .and_then(Tag::as_compound)
         .map(Stack::from_nbt)
         .filter(|s| {
-            ItemInfo::get(s.item).is_some_and(|i| levitas_registry::item_has_tag(i.name, HARNESSES))
+            s.info()
+                .is_some_and(|i| levitas_registry::item_has_tag(i.name, HARNESSES))
         })
         .map_or(Stack::EMPTY, |s| s.with_count(1));
     if !st.harnessed() {

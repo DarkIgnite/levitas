@@ -106,7 +106,10 @@ impl World {
             return false;
         };
         let held = p.inventory.slots[slot];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:firework_rocket") {
+        if held
+            .info()
+            .is_none_or(|i| i.name != "minecraft:firework_rocket")
+        {
             return false;
         }
         let at = offset(pos, face);
@@ -132,7 +135,10 @@ impl World {
         };
         let slot = p.hand_slot(hand);
         let held = p.inventory.slots[slot];
-        if ItemInfo::get(held.item).is_none_or(|i| i.name != "minecraft:firework_rocket") {
+        if held
+            .info()
+            .is_none_or(|i| i.name != "minecraft:firework_rocket")
+        {
             return false;
         }
         // Gliding, or in the air with an elytra on (the start-gliding command may have
@@ -232,6 +238,13 @@ impl World {
         }
         let full = 5.0 + 2.0 * stars as f64;
         let at = r.pos;
+        let missile = super::deeds::Missile {
+            id: 0,
+            name: "minecraft:firework_rocket",
+            pos: at,
+            kind: "minecraft:fireworks",
+            owner: None,
+        };
         let dist = |p: [f64; 3]| {
             let d = [p[0] - at[0], p[1] + 0.9 - at[1], p[2] - at[2]];
             (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
@@ -247,7 +260,9 @@ impl World {
         for (pid, d) in players {
             let damage = (full * ((BLAST_RANGE - d) / BLAST_RANGE).sqrt()) as f32;
             if damage > 0.0 {
-                self.damage_from(pid, damage, Damage::Explosion("Firework"), None);
+                self.with_missile(missile, |w| {
+                    w.damage_from(pid, damage, Damage::Explosion("Firework"), None)
+                });
             }
         }
         let mobs: Vec<(i32, f64)> = self
@@ -261,7 +276,9 @@ impl World {
             let damage = (full * ((BLAST_RANGE - d) / BLAST_RANGE).sqrt()) as f32;
             if damage > 0.0 {
                 let by = r.shooter.filter(|s| self.players.contains_key(s));
-                self.hit_mob(mid, damage, by, [0.0, 0.0], "minecraft:fireworks");
+                self.with_missile(missile, |w| {
+                    w.hit_mob(mid, damage, by, [0.0, 0.0], "minecraft:fireworks")
+                });
             }
         }
     }

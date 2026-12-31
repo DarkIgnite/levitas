@@ -221,11 +221,10 @@ impl World {
             return;
         };
         let grid = c.items;
-        let result = self.recipes.craft(&grid, 3);
-        if result.is_empty() {
+        let Some((result, recipe)) = self.recipes.find(&grid, 3) else {
             self.level_event(LEVEL_EVENT_FAILED, pos, 0);
             return;
-        }
+        };
         let Some(BlockEntity::Crafter(c)) = self.block_entities.get_mut(&pos) else {
             return;
         };
@@ -260,6 +259,9 @@ impl World {
             }
         }
         self.level_event(LEVEL_EVENT_CRAFTED, pos, 0);
+        let used: Vec<Stack> = grid.iter().filter(|s| !s.is_empty()).copied().collect();
+        let name = self.recipes.name(recipe).to_owned();
+        self.crafter_crafted(pos, &name, &used);
         if thrown {
             self.level_event(LEVEL_EVENT_WHITE_SMOKE, pos, facing.face() as i32);
         }

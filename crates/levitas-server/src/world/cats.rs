@@ -99,7 +99,8 @@ fn can_hop(at: [f64; 3], pos: BlockPos) -> bool {
 /// Whether a player holds raw cod or salmon.
 fn holds_fish(p: &Player) -> bool {
     [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
-        ItemInfo::get(p.inventory.slots[slot].item)
+        p.inventory.slots[slot]
+            .info()
             .is_some_and(|i| matches!(i.name, "minecraft:cod" | "minecraft:salmon"))
     })
 }

@@ -40,7 +40,7 @@ pub(super) fn end_stale_uses(w: &mut World) {
     for (&id, p) in &mut w.players {
         let holds = |hand: i32, usable: &dyn Fn(&ItemInfo) -> bool| {
             let stack = p.inventory.slots[p.hand_slot(hand)];
-            !stack.is_empty() && ItemInfo::get(stack.item).is_some_and(usable)
+            !stack.is_empty() && stack.info().is_some_and(usable)
         };
         let eating = p
             .eating
@@ -55,7 +55,7 @@ pub(super) fn end_stale_uses(w: &mut World) {
         });
         let blocking = p
             .blocking
-            .filter(|&(h, _)| holds(h, &|i| i.name == "minecraft:shield"));
+            .filter(|&(h, _)| super::shields::is_shield(&p.inventory.slots[p.hand_slot(h)]));
         let brushing = p
             .brushing
             .filter(|b| holds(b.hand, &|i| i.name == "minecraft:brush"));

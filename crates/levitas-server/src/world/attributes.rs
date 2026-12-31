@@ -175,7 +175,8 @@ pub(super) fn modifiers(p: &Player) -> Modifiers {
     let tuned = &p.attributes;
     // One that was changed is told of from then on, so that it can go back.
     let before = p.sent_attributes.iter().flatten().map(|(a, ..)| *a);
-    for id in tuned.touched().chain(before) {
+    let of_items = p.item_modifiers.iter().map(|m| m.0);
+    for id in tuned.touched().chain(of_items).chain(before) {
         if out.iter().any(|(a, ..)| *a == id) {
             continue;
         }
@@ -189,6 +190,11 @@ pub(super) fn modifiers(p: &Player) -> Modifiers {
         for (id, base, list) in &mut out {
             *base = tuned.base.get(id).copied().unwrap_or(*base);
             list.extend(tuned.added.get(id).into_iter().flatten().cloned());
+        }
+    }
+    for (id, modifier) in &p.item_modifiers {
+        if let Some((_, _, list)) = out.iter_mut().find(|(a, ..)| a == id) {
+            list.push(modifier.clone());
         }
     }
     out
@@ -220,7 +226,7 @@ fn attack_speed(p: &Player) -> Vec<Modifier> {
     use levitas_registry::mob_effect::{HASTE, MINING_FATIGUE};
     let mut out = Vec::new();
     let held = p.inventory.held(p.held);
-    let item = ItemInfo::get(held.item).filter(|_| !held.is_empty());
+    let item = held.info().filter(|_| !held.is_empty());
     let own = item.map_or(0.0, |i| {
         f64::from(i.attack_speed) - base_of_player(attribute::ATTACK_SPEED)
     });
@@ -251,7 +257,7 @@ fn armor(p: &Player) -> (Vec<Modifier>, Vec<Modifier>) {
     let mut out = (Vec::new(), Vec::new());
     for (slot, piece) in pieces {
         let stack = p.inventory.slots[slot];
-        let Some(item) = ItemInfo::get(stack.item).filter(|_| !stack.is_empty()) else {
+        let Some(item) = stack.info().filter(|_| !stack.is_empty()) else {
             continue;
         };
         for (value, list) in [(item.armor, &mut out.0), (item.toughness, &mut out.1)] {
@@ -294,6 +300,7 @@ impl World {
 
     /// Sends a player their attributes if they changed.
     pub(super) fn sync_attributes(&mut self, id: i32) {
+        self.refresh_item_modifiers(id);
         let p = &self.players[&id];
         let now = modifiers(p);
         if p.sent_attributes.as_ref() == Some(&now) {

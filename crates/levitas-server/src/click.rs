@@ -13,6 +13,7 @@ use crate::inventory::Stack;
 use crate::potions;
 use crate::recipes::{fuel_ticks, Cooker, Recipes};
 use crate::repair;
+use crate::world::recipe_book::RecipeBook;
 
 /// Click modes as numbered by the protocol.
 const PICKUP: i32 = 0;
@@ -96,7 +97,7 @@ pub enum HorseBody {
 impl HorseBody {
     /// Whether `stack` may go in a body slot of this kind.
     pub fn takes(self, stack: &Stack) -> bool {
-        let Some(info) = ItemInfo::get(stack.item) else {
+        let Some(info) = stack.info() else {
             return false;
         };
         match self {
@@ -211,7 +212,7 @@ impl Layout {
         if self != Layout::Inventory {
             return None;
         }
-        match ItemInfo::get(stack.item)?.equip_slot? {
+        match stack.info()?.equip_slot? {
             "head" => Some(5),
             "chest" => Some(6),
             "legs" => Some(7),
@@ -225,9 +226,9 @@ impl Layout {
             return false;
         }
         match self {
-            Layout::ShulkerBox if slot < 27 => {
-                ItemInfo::get(stack.item).is_none_or(|i| !i.name.ends_with("shulker_box"))
-            }
+            Layout::ShulkerBox if slot < 27 => stack
+                .info()
+                .is_none_or(|i| !i.name.ends_with("shulker_box")),
             Layout::Crafter(off) if slot < 9 => off & (1 << slot) == 0,
             Layout::Inventory if (5..9).contains(&slot) => self.armor_slot(stack) == Some(slot),
             Layout::Furnace(_) if slot == 2 => false,
@@ -247,10 +248,7 @@ impl Layout {
                 _ => true,
             },
             Layout::Horse(h) => match slot {
-                0 => {
-                    h.saddle
-                        && ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:saddle")
-                }
+                0 => h.saddle && stack.info().is_some_and(|i| i.name == "minecraft:saddle"),
                 1 => h.body.takes(stack),
                 _ => true,
             },
@@ -275,7 +273,7 @@ impl Layout {
 }
 
 pub fn is_beacon_payment(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| {
+    stack.info().is_some_and(|i| {
         matches!(
             i.name,
             "minecraft:netherite_ingot"
@@ -288,11 +286,13 @@ pub fn is_beacon_payment(stack: &Stack) -> bool {
 }
 
 fn is_lapis(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:lapis_lazuli")
+    stack
+        .info()
+        .is_some_and(|i| i.name == "minecraft:lapis_lazuli")
 }
 
 fn is_bucket(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:bucket")
+    stack.info().is_some_and(|i| i.name == "minecraft:bucket")
 }
 
 /// The trade the payment slots pay for, and whether they hold its items the other way
@@ -315,20 +315,28 @@ fn merchant_trade(w: &Window) -> Option<(usize, bool)> {
 }
 
 fn is_glass_bottle(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:glass_bottle")
+    stack
+        .info()
+        .is_some_and(|i| i.name == "minecraft:glass_bottle")
 }
 
 fn is_blaze_powder(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:blaze_powder")
+    stack
+        .info()
+        .is_some_and(|i| i.name == "minecraft:blaze_powder")
 }
 
 /// What a crafting ingredient leaves behind in the grid (a bucket from milk, ...).
 fn is_banner(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| crate::banners::banner_color(i.name).is_some())
+    stack
+        .info()
+        .is_some_and(|i| crate::banners::banner_color(i.name).is_some())
 }
 
 fn is_pattern_item(stack: &Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name.ends_with("_banner_pattern"))
+    stack
+        .info()
+        .is_some_and(|i| i.name.ends_with("_banner_pattern"))
 }
 
 pub(crate) fn crafting_remainder(item: i32) -> Option<i32> {
@@ -383,7 +391,32 @@ pub struct Window<'a> {
     pub rename: Option<&'a str>,
     /// Results taken from a crafting grid, stonecutter or smithing table, for the
     /// crafted statistics.
-    pub crafted: Vec<Stack>,
+    pub crafted: Vec<Crafted>,
+    /// What the player knows, when only that can be crafted (`limited_crafting`).
+    pub known: Option<&'a RecipeBook>,
+    /// The item picked in a bundle by scrolling: the bundle's slot and the item's place.
+    pub picked: Option<(usize, usize)>,
+}
+
+/// One craft of a crafting grid, stonecutter or smithing table.
+pub struct Crafted {
+    pub result: Stack,
+    pub recipe: Option<u16>,
+    /// What went into it, one of each.
+    pub ingredients: Vec<Stack>,
+}
+
+/// What a crafting grid makes for someone who may craft all, or just what is `known`.
+pub fn crafted(
+    recipes: &Recipes,
+    grid: &[Stack],
+    size: usize,
+    known: Option<&RecipeBook>,
+) -> Stack {
+    recipes
+        .find(grid, size)
+        .filter(|&(_, id)| known.is_none_or(|book| book.allows(id)))
+        .map_or(Stack::EMPTY, |(made, _)| made)
 }
 
 /// Applies one click. Returns the stacks the player threw out.
@@ -477,7 +510,7 @@ fn refresh_result(w: &mut Window) {
         }
         _ => {
             if let Some((grid, size)) = w.layout.grid() {
-                w.slots[0] = w.recipes.craft(&w.slots[grid], size);
+                w.slots[0] = crafted(w.recipes, &w.slots[grid], size, w.known);
             }
         }
     }
@@ -496,8 +529,8 @@ pub fn cartography_recipe(map: Stack, material: Stack, state: Option<(u8, bool)>
     if map.is_empty() {
         return Stack::EMPTY;
     }
-    let map_name = ItemInfo::get(map.item).map_or("", |i| i.name);
-    let mat_name = ItemInfo::get(material.item).map_or("", |i| i.name);
+    let map_name = map.info().map_or("", |i| i.name);
+    let mat_name = material.info().map_or("", |i| i.name);
     let is_glass_pane = mat_name == "minecraft:glass_pane";
     let (scale, locked) = state.unwrap_or((0, false));
 
@@ -569,10 +602,14 @@ fn take_result(w: &mut Window) -> Stack {
             if result.is_empty() {
                 return Stack::EMPTY;
             }
+            w.crafted.push(Crafted {
+                result,
+                recipe: w.recipes.smithing_id(w.slots[0], w.slots[1], w.slots[2]),
+                ingredients: w.slots[..3].iter().map(|s| s.with_count(1)).collect(),
+            });
             for slot in w.slots.iter_mut().take(3) {
                 *slot = slot.with_count(slot.count - 1);
             }
-            w.crafted.push(result);
             refresh_result(w);
             return result;
         }
@@ -593,11 +630,17 @@ fn take_result(w: &mut Window) -> Stack {
             if result.is_empty() {
                 return Stack::EMPTY;
             }
+            w.crafted.push(Crafted {
+                result,
+                recipe: w
+                    .choice
+                    .and_then(|c| w.recipes.stonecutting_id(w.slots[0].item, c)),
+                ingredients: vec![w.slots[0].with_count(1)],
+            });
             w.slots[0] = w.slots[0].with_count(w.slots[0].count - 1);
             if w.slots[0].is_empty() {
                 w.choice = None;
             }
-            w.crafted.push(result);
             refresh_result(w);
             return result;
         }
@@ -628,13 +671,22 @@ fn take_result(w: &mut Window) -> Stack {
         }
         _ => {}
     }
-    let Some((grid, _)) = w.layout.grid() else {
+    let Some((grid, size)) = w.layout.grid() else {
         return Stack::EMPTY;
     };
     let result = w.slots[0];
     if result.is_empty() {
         return Stack::EMPTY;
     }
+    w.crafted.push(Crafted {
+        result,
+        recipe: w.recipes.find(&w.slots[grid.clone()], size).map(|r| r.1),
+        ingredients: w.slots[grid.clone()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.with_count(1))
+            .collect(),
+    });
     for i in grid {
         let s = w.slots[i];
         if s.is_empty() {
@@ -652,9 +704,50 @@ fn take_result(w: &mut Window) -> Stack {
             _ => s.with_count(s.count - 1),
         };
     }
-    w.crafted.push(result);
     refresh_result(w);
     result
+}
+
+/// Clicks with or on a bundle: a left click puts items in, a right click takes one out.
+/// Returns whether the click did either.
+fn use_bundle(w: &mut Window, s: usize, left: bool) -> bool {
+    let (slot, carried) = (w.slots[s], *w.carried);
+    if crate::bundles::is_bundle(&carried) {
+        if left && !slot.is_empty() {
+            let moved = crate::bundles::insert(w.carried, &slot);
+            w.slots[s] = slot.with_count(slot.count - moved);
+            return true;
+        }
+        if !left && slot.is_empty() {
+            let mut bundle = carried;
+            let Some(out) = crate::bundles::take(&mut bundle, None) else {
+                return false;
+            };
+            if w.layout.may_place(s, &out) {
+                let put = out.count.min(w.layout.limit(s, &out));
+                w.slots[s] = out.with_count(put);
+                // What does not go there goes back in, first again.
+                crate::bundles::put_back(&mut bundle, out.with_count(out.count - put));
+                *w.carried = bundle;
+            }
+            return true;
+        }
+    }
+    if crate::bundles::is_bundle(&slot) {
+        if left && !carried.is_empty() && w.layout.may_place(s, &slot) {
+            let moved = crate::bundles::insert(&mut w.slots[s], &carried);
+            *w.carried = carried.with_count(carried.count - moved);
+            return true;
+        }
+        if !left && carried.is_empty() {
+            let picked = w.picked.filter(|p| p.0 == s).map(|p| p.1);
+            if let Some(out) = crate::bundles::take(&mut w.slots[s], picked) {
+                *w.carried = out;
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn pickup(w: &mut Window, s: usize, left: bool) {
@@ -673,6 +766,9 @@ fn pickup(w: &mut Window, s: usize, left: bool) {
             };
             *w.carried = taken.with_count(count + taken.count);
         }
+        return;
+    }
+    if use_bundle(w, s, left) {
         return;
     }
     let slot = w.slots[s];

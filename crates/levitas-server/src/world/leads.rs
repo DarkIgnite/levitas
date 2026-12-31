@@ -262,11 +262,11 @@ fn pays(p: &Player) -> bool {
 }
 
 fn holds_lead(stack: Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:lead")
+    stack.info().is_some_and(|i| i.name == "minecraft:lead")
 }
 
 fn holds_shears(stack: Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:shears")
+    stack.info().is_some_and(|i| i.name == "minecraft:shears")
 }
 
 fn chunk_of(at: [f64; 3]) -> (i32, i32) {

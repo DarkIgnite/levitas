@@ -812,7 +812,17 @@ fn breath_is_bottled_fruit_cools_down_and_eggs_drop_on_torches() {
     assert_eq!(held, item("minecraft:dragon_breath"));
 
     give(&mut w, "minecraft:chorus_fruit");
-    w.teleport_randomly(player, 16.0);
+    w.use_item(player, 0, 0);
+    assert!(w.players[&player].eating.is_some());
+    // They eat it, which takes them somewhere near and makes the fruit cool down.
+    for _ in 0..40 {
+        w.tick += 1;
+        w.tick_survival();
+        if w.players[&player].eating.is_none() {
+            break;
+        }
+    }
+    give(&mut w, "minecraft:chorus_fruit");
     w.use_item(player, 0, 0);
     assert!(w.players[&player].eating.is_none(), "too soon");
     w.tick += 20;

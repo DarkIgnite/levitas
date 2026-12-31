@@ -71,6 +71,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         MobKind::HappyGhast => super::happy_ghasts::tick(w, id, mob),
         MobKind::Cow | MobKind::Pig | MobKind::Chicken => super::farm_animals::tick(w, id, mob),
         MobKind::Rabbit => super::rabbits::tick(w, id, mob),
+        MobKind::SulfurCube => super::sulfur_cubes::tick(w, id, mob),
         kind if super::fish::is_fish(kind) => super::fish::tick(w, id, mob),
         _ => false,
     }
@@ -99,6 +100,7 @@ pub(super) fn use_on(w: &mut World, player: i32, target: i32, slot: usize, held:
         MobKind::Bat => super::bats::use_on(w, player, target, slot, held),
         MobKind::CopperGolem => super::copper_golems::use_on(w, player, target, slot, held),
         MobKind::HappyGhast => super::happy_ghasts::use_on(w, player, target, slot, held),
+        MobKind::SulfurCube => super::sulfur_cubes::use_on(w, player, target, slot, held),
         _ => false,
     }
 }
@@ -157,6 +159,7 @@ pub(super) fn spawn_extras(id: i32, mob: &Mob) -> Vec<Writer> {
             super::farm_animals::spawn_extras(id, mob)
         }
         MobKind::Rabbit => super::rabbits::spawn_extras(id, mob),
+        MobKind::SulfurCube => super::sulfur_cubes::spawn_extras(id, mob),
         kind if super::fish::is_fish(kind) => super::fish::spawn_extras(id, mob),
         _ => Vec::new(),
     }
@@ -187,6 +190,7 @@ pub(super) fn write_nbt(mob: &Mob, nbt: &mut Compound) {
         MobKind::HappyGhast => super::happy_ghasts::write_nbt(mob, nbt),
         MobKind::Cow | MobKind::Pig | MobKind::Chicken => super::farm_animals::write_nbt(mob, nbt),
         MobKind::Rabbit => super::rabbits::write_nbt(mob, nbt),
+        MobKind::SulfurCube => super::sulfur_cubes::write_nbt(mob, nbt),
         kind if super::fish::is_fish(kind) => super::fish::write_nbt(mob, nbt),
         _ => {}
     }
@@ -217,6 +221,7 @@ pub(super) fn read_nbt(mob: &mut Mob, nbt: &Compound) {
         MobKind::HappyGhast => super::happy_ghasts::read_nbt(mob, nbt),
         MobKind::Cow | MobKind::Pig | MobKind::Chicken => super::farm_animals::read_nbt(mob, nbt),
         MobKind::Rabbit => super::rabbits::read_nbt(mob, nbt),
+        MobKind::SulfurCube => super::sulfur_cubes::read_nbt(mob, nbt),
         kind if super::fish::is_fish(kind) => super::fish::read_nbt(mob, nbt),
         _ => {}
     }

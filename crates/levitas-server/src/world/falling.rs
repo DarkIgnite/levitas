@@ -181,8 +181,8 @@ impl World {
                     enchants: Default::default(),
                     entity: Default::default(),
                 });
-                for (item, count) in drops {
-                    self.drop_at_block(landing_pos, Stack::new(item, count));
+                for stack in drops {
+                    self.drop_at_block(landing_pos, stack);
                 }
                 return;
             }
@@ -231,8 +231,8 @@ impl World {
                 enchants: Default::default(),
                 entity: Default::default(),
             });
-            for (item, count) in drops {
-                self.drop_at_block(landing_pos, Stack::new(item, count));
+            for stack in drops {
+                self.drop_at_block(landing_pos, stack);
             }
             self.broadcast(
                 Writer::packet(clientbound::LEVEL_EVENT)

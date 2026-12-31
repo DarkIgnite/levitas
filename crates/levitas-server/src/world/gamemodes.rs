@@ -7,7 +7,7 @@
 //! kept from everything they may not do in one place, [`World::allowed_to_spectators`],
 //! before an event reaches the code for it.
 
-use serde_json::Value;
+use levitas_nbt::Tag;
 
 use super::containers::View;
 use super::*;
@@ -385,13 +385,14 @@ impl World {
         if stack.is_empty() || stack.extra.is_none() {
             return false;
         }
-        let nbt = stack.to_nbt();
-        let Some(named) = nbt.compound("components").and_then(|c| c.get(component)) else {
-            return false;
+        let fits = |p: &Tag| {
+            p.as_compound()
+                .is_some_and(|p| self.block_at_passes(p, pos, None))
         };
-        match super::predicates::json_of(named) {
-            Value::Array(all) => all.iter().any(|p| super::predicates::block(self, p, pos)),
-            one => super::predicates::block(self, &one, pos),
+        match stack.component(component) {
+            Some(Tag::List(all)) => all.iter().any(fits),
+            Some(one) => fits(&one),
+            None => false,
         }
     }
 }

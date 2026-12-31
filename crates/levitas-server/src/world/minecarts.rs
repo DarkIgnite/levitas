@@ -445,8 +445,7 @@ impl World {
             return false;
         };
         let stack = p.inventory.slots[slot];
-        let Some(kind) = CartKind::from_name(ItemInfo::get(stack.item).map_or("", |i| i.name))
-        else {
+        let Some(kind) = CartKind::from_name(stack.info().map_or("", |i| i.name)) else {
             return false;
         };
         let survival = p.survival();
@@ -522,6 +521,7 @@ impl World {
         self.players.get_mut(&id).expect("checked above").riding = Some(target);
         self.broadcast(passengers(target, Some(id)), None);
         self.move_player(id, Some(at), None, true);
+        self.boarded(id);
         true
     }
 
@@ -549,8 +549,9 @@ impl World {
             return true;
         };
         let creative = !p.survival();
-        let strength =
-            ItemInfo::get(p.inventory.slots[p.hand_slot(0)].item).map_or(1.0, |i| i.attack_damage);
+        let strength = p.inventory.slots[p.hand_slot(0)]
+            .info()
+            .map_or(1.0, |i| i.attack_damage);
         let cart = self.carts.get_mut(&target).expect("checked above");
         cart.hurt_direction = -cart.hurt_direction;
         cart.damage += strength * 10.0;
@@ -613,6 +614,9 @@ impl World {
     /// Opens a chest minecart's 27 slots.
     fn open_cart_chest(&mut self, id: i32, cart_id: i32) {
         if let Some(mut cart) = self.carts.remove(&cart_id) {
+            if let Some((table, _)) = &cart.loot {
+                self.loot_generated(id, table);
+            }
             self.roll_cart_loot(&mut cart);
             self.carts.insert(cart_id, cart);
         }
@@ -700,7 +704,8 @@ impl World {
         let p = &self.players[&id];
         let slot = p.hand_slot(0);
         let held = p.inventory.slots[slot];
-        let coal = ItemInfo::get(held.item)
+        let coal = held
+            .info()
             .is_some_and(|i| matches!(i.name, "minecraft:coal" | "minecraft:charcoal"));
         let (from, survival) = (p.pos, p.survival());
         let Some(cart) = self.carts.get_mut(&cart_id) else {

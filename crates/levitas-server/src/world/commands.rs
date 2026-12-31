@@ -490,8 +490,8 @@ pub(super) async fn carry_out(a: Args<'_>) -> Parsed<i32> {
             super::command_board::run(a, first).await
         }
         "data" | "item" | "loot" => super::command_data::run(a, first).await,
-        // The commands of the advancements and recipes go here: `/recipe` still has to come.
         "advancement" => super::command_players::advancement(a).await,
+        "recipe" => super::command_players::recipe(a).await,
         _ => super::admin::run(a, first).await,
     }
 }

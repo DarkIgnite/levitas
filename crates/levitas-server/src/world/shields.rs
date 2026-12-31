@@ -3,12 +3,15 @@
 //! a quarter of a second. Blocking a hit of 3 or more wears it down; an axe blow
 //! knocks it down for five seconds.
 
-use super::*;
+use levitas_nbt::{Compound, Tag};
 
-/// Ticks a shield must be up before it blocks.
-const RAISE_TICKS: u64 = 5;
-/// Ticks an axe keeps a shield down.
-const DISABLED_TICKS: u64 = 100;
+use super::*;
+use crate::components::set_contains;
+
+const BLOCKS: &str = "minecraft:blocks_attacks";
+/// Seconds a warden's blow keeps a shield down.
+const WARDEN_DISABLES: f32 = 5.0;
+
 const ENTITY_EVENT_SHIELD_BLOCK: i8 = 29;
 const ENTITY_EVENT_SHIELD_DISABLED: i8 = 30;
 const ENTITY_EVENT_OFFHAND_BREAK: i8 = 48;
@@ -21,8 +24,34 @@ pub(super) const OFFHAND_ACTIVE: u8 = 0x02;
 /// How hard a shield pushes back a melee attacker it blocks.
 const SHIELD_KNOCKBACK: f64 = 0.5;
 
-fn is_shield(stack: Stack) -> bool {
-    ItemInfo::get(stack.item).is_some_and(|i| i.name == "minecraft:shield")
+/// Whether a stack is held up against attacks when it is used.
+pub(super) fn is_shield(stack: &Stack) -> bool {
+    !stack.is_empty() && stack.has_component(BLOCKS)
+}
+
+/// What a shield does against a blow of `amount` of a type of damage that comes from
+/// `angle` degrees off the way its holder looks: how much it stops, or `None` if it does
+/// nothing against it.
+fn stops(blocks: &Compound, damage_type: &str, angle: f64, amount: f32) -> Option<f32> {
+    let is = |set: &Tag| set_contains("minecraft:damage_type", set, damage_type);
+    if blocks.get("bypassed_by").is_some_and(is) {
+        return None;
+    }
+    let Some(rules) = blocks.list("damage_reductions") else {
+        return (angle < 90.0).then_some(amount);
+    };
+    let mut stopped = None;
+    for rule in rules.iter().filter_map(Tag::as_compound) {
+        let widest = rule.float("horizontal_blocking_angle").unwrap_or(90.0);
+        if angle >= widest || !rule.get("type").is_none_or(is) {
+            continue;
+        }
+        let base = rule.float("base").unwrap_or(0.0) as f32;
+        let factor = rule.float("factor").unwrap_or(0.0) as f32;
+        let part = (base + factor * amount).clamp(0.0, amount);
+        stopped = Some(stopped.unwrap_or(0.0) + part);
+    }
+    stopped.map(|s: f32| s.min(amount))
 }
 
 impl World {
@@ -32,7 +61,7 @@ impl World {
         let Some(p) = self.players.get_mut(&id) else {
             return false;
         };
-        if !is_shield(p.inventory.slots[p.hand_slot(hand)]) {
+        if !is_shield(&p.inventory.slots[p.hand_slot(hand)]) {
             return false;
         }
         if p.alive && tick >= p.shield_ready {
@@ -48,65 +77,88 @@ impl World {
         }
     }
 
-    /// Whether the player's shield takes a hit of `amount` coming from `from`. A
-    /// blocked hit wears the shield; one from an axe (`axe`) knocks it down.
+    /// What is left of a hit of `amount` coming from `from` that the player's shield
+    /// takes; `None` if it does not. A blocked hit wears the shield, and a blow with an
+    /// axe or the like (`disables`, in seconds) knocks it down.
     pub(super) fn shield_blocks(
         &mut self,
         id: i32,
         amount: f32,
         from: [f64; 3],
-        axe: bool,
-    ) -> bool {
+        disables: f32,
+        damage_type: &str,
+    ) -> Option<f32> {
         let tick = self.now();
-        if !self.shield_faces(id, from) {
-            return false;
-        }
+        let (hand, blocks, angle) = self.raised_shield(id, from)?;
+        let stopped = stops(&blocks, damage_type, angle, amount)?;
         let p = &self.players[&id];
-        let (hand, _) = p.blocking.expect("checked by shield_faces");
         let slot = p.hand_slot(hand);
+        let shield = p.inventory.slots[slot];
         let survival = p.survival();
         self.broadcast(entity_event(id, ENTITY_EVENT_SHIELD_BLOCK), None);
-        if amount >= 3.0 && survival {
+        let worn = blocks.compound("item_damage");
+        let worn = |key: &str, default: f64| -> f32 {
+            worn.and_then(|w| w.float(key)).unwrap_or(default) as f32
+        };
+        if stopped > 0.0 && stopped >= worn("threshold", 0.0) && survival {
             let event = if hand == 1 {
                 ENTITY_EVENT_OFFHAND_BREAK
             } else {
                 ENTITY_EVENT_MAINHAND_BREAK
             };
-            self.damage_item(id, slot, 1 + amount.floor() as i32, event);
+            let wear = (worn("base", 0.0) + worn("factor", 1.5) * stopped).floor();
+            self.damage_item(id, slot, wear as i32, event);
         }
-        if axe {
+        let scale = blocks.float("disable_cooldown_scale").unwrap_or(1.0) as f32;
+        let down = (disables * scale * 20.0).round().clamp(0.0, 1e9) as u64;
+        if down > 0 {
             self.lower_shield(id);
             let p = self.players.get_mut(&id).expect("player exists");
-            p.shield_ready = tick + DISABLED_TICKS;
+            p.shield_ready = tick + down;
             self.broadcast(entity_event(id, ENTITY_EVENT_SHIELD_DISABLED), None);
             // Greys the shield out until it can be raised again.
             self.send(
                 id,
                 Writer::packet(clientbound::COOLDOWN)
-                    .string("minecraft:shield")
-                    .varint(DISABLED_TICKS as i32),
+                    .string(shield.info().map_or("minecraft:shield", |i| i.name))
+                    .varint(down as i32),
             );
         }
-        true
+        Some(amount - stopped)
     }
 
-    /// Whether the player holds a raised shield towards `from` (raised long enough).
-    pub(super) fn shield_faces(&self, id: i32, from: [f64; 3]) -> bool {
-        let Some(p) = self.players.get(&id) else {
-            return false;
+    /// The hand of the raised shield (raised long enough), what it blocks, and how far
+    /// off the player's view `from` is, in degrees.
+    fn raised_shield(&self, id: i32, from: [f64; 3]) -> Option<(i32, Compound, f64)> {
+        let p = self.players.get(&id)?;
+        let (hand, since) = p.blocking?;
+        let shield = p.inventory.slots[p.hand_slot(hand)];
+        let Some(Tag::Compound(blocks)) = shield.component(BLOCKS) else {
+            return None;
         };
-        let Some((hand, since)) = p.blocking else {
-            return false;
-        };
-        let slot = p.hand_slot(hand);
-        if self.now() < since + RAISE_TICKS || !is_shield(p.inventory.slots[slot]) {
-            return false;
+        let delay = blocks.float("block_delay_seconds").unwrap_or(0.0) * 20.0;
+        if self.now() < since + delay.clamp(0.0, 1e6).round() as u64 {
+            return None;
         }
-        // Only hits from in front: the way to the source lies along the player's view.
         let yaw = f64::from(p.yaw).to_radians();
         let look = [-yaw.sin(), yaw.cos()];
         let to = [from[0] - p.pos[0], from[2] - p.pos[2]];
-        to[0] * look[0] + to[1] * look[1] > 0.0
+        let far = to[0].hypot(to[1]);
+        let along = to[0] * look[0] + to[1] * look[1];
+        // From right on top of them it comes from nowhere.
+        let angle = if far < 1e-9 {
+            180.0
+        } else {
+            (along / far).clamp(-1.0, 1.0).acos().to_degrees()
+        };
+        Some((hand, blocks, angle))
+    }
+
+    /// Whether the player holds a raised shield towards an arrow from `from`.
+    pub(super) fn shield_faces(&self, id: i32, from: [f64; 3]) -> bool {
+        self.raised_shield(id, from)
+            .and_then(|(_, blocks, angle)| stops(&blocks, "minecraft:arrow", angle, 1.0))
+            .is_some_and(|stopped| stopped >= 1.0)
     }
 
     /// A melee attacker whose blow a shield stopped is pushed back.
@@ -136,14 +188,26 @@ impl World {
         }
     }
 
-    /// Where an entity that caused damage is, and whether it swung an axe.
-    pub(super) fn attacker(&self, source: i32) -> Option<([f64; 3], bool)> {
+    /// Where an entity that caused damage is, and for how many seconds its blows keep
+    /// shields down: as its weapon says, and a warden's always.
+    pub(super) fn attacker(&self, source: i32) -> Option<([f64; 3], f32)> {
+        let disables = |held: &Stack| super::item_uses::weapon(held).map_or(0.0, |w| w.1);
         if let Some(p) = self.players.get(&source) {
             let held = p.inventory.slots[p.hand_slot(0)];
-            let axe = ItemInfo::get(held.item).is_some_and(|i| i.name.ends_with("_axe"));
-            return Some((p.pos, axe));
+            return Some((p.pos, disables(&held)));
         }
-        self.known_mob(source).map(|m| (m.pos, false))
+        let mob = self.known_mob(source)?;
+        let seconds = if mob.kind == mobs::MobKind::Warden {
+            WARDEN_DISABLES
+        } else {
+            let (item, extra) = mob.weapon;
+            let held = Stack {
+                extra,
+                ..Stack::new(item, 1)
+            };
+            disables(&held)
+        };
+        Some((mob.pos, seconds))
     }
 }
 
@@ -158,6 +222,10 @@ pub(super) fn living_flags(id: i32, flags: u8) -> Writer {
 
 #[cfg(test)]
 mod tests {
+    /// Ticks a shield must be up before it blocks, and an axe keeps it down.
+    const RAISE_TICKS: u64 = 5;
+    const DISABLED_TICKS: u64 = 100;
+
     use super::survival::Damage;
     use super::*;
     use crate::connection::Profile;

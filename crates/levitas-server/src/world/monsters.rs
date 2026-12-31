@@ -10,6 +10,7 @@
 use levitas_registry::collision_boxes;
 
 use super::arrows::Shot;
+use super::conditions::Subject;
 use super::mobs::{Mob, MobKind};
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
@@ -251,7 +252,9 @@ impl World {
                     } else {
                         CREEPER_POWER
                     };
+                    self.head_due = mob.powered;
                     self.explode(mob.pos, power, "Creeper");
+                    self.head_due = false;
                     return true;
                 }
             }
@@ -751,6 +754,12 @@ impl World {
 
     /// Gives a player a push (knockback); the client moves itself.
     pub(super) fn push_player(&mut self, id: i32, velocity: [f64; 3]) {
+        // Some armour holds its ground, but for the way up.
+        let resists = self.players.get(&id).map_or(0.0, |p| {
+            p.attribute(levitas_registry::attribute::KNOCKBACK_RESISTANCE, 0.0)
+        });
+        let share = 1.0 - resists.clamp(-2.0, 1.0);
+        let velocity = [velocity[0] * share, velocity[1], velocity[2] * share];
         self.send(
             id,
             Writer::packet(clientbound::SET_ENTITY_MOTION)
@@ -900,7 +909,19 @@ impl World {
             super::foxes::totem(self, id, mob, damage_type);
         }
         if mob.health <= 0.0 {
+            // A player who hit it just before has killed it.
+            let killer = mob
+                .hit_by
+                .filter(|&(_, at)| {
+                    mob.dying.is_none() && self.tick.saturating_sub(at) <= deeds::KILL_CREDIT
+                })
+                .map(|(pid, _)| (pid, Subject::mob(id, mob)));
+            self.blow = Some((damage_type.to_owned(), None));
             self.kill_mob(id, mob);
+            if let Some((pid, victim)) = killer {
+                let harm = self.harm(damage_type, None, amount, amount);
+                self.killed_mob(pid, victim, harm);
+            }
         } else {
             if !absorbed {
                 let sound = format!("minecraft:entity.{}.hurt", super::kin::sound_name(mob));

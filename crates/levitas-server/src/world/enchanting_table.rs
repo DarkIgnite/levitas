@@ -55,7 +55,7 @@ impl World {
         let (window, item, seed) = (open.window, open.grid[0], p.enchant_seed);
         let enchantable = !item.is_empty()
             && item.enchants.is_empty()
-            && ItemInfo::get(item.item).is_some_and(|i| i.enchantability > 0);
+            && item.info().is_some_and(|i| i.enchantability > 0);
         let mut offers = [Offer::default(); 3];
         if enchantable {
             let shelves = self.bookshelves(table);
@@ -120,7 +120,7 @@ impl World {
             enchants.set(e, level);
         }
         let mut result = Stack { enchants, ..item };
-        if ItemInfo::get(item.item).is_some_and(|i| i.name == "minecraft:book") {
+        if item.info().is_some_and(|i| i.name == "minecraft:book") {
             if let Some(book) = ItemInfo::id_of("minecraft:enchanted_book") {
                 result.item = book;
             }

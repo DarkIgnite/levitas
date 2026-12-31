@@ -766,17 +766,11 @@ impl World {
 
     /// The twitching is over: it dies, killed by whoever broke its heart.
     fn creaking_dies(&mut self, id: i32, mob: &mut Mob, by: Option<i32>) {
+        let victim = super::conditions::Subject::mob(id, mob);
         self.kill_mob(id, mob);
         if let Some(pid) = by.filter(|p| self.players.contains_key(p)) {
-            let kind = mob.kind.entity_type();
-            self.stat(pid, levitas_registry::stat_type::KILLED, kind, 1);
-            self.stat(
-                pid,
-                levitas_registry::stat_type::CUSTOM,
-                levitas_registry::custom_stat::MOB_KILLS,
-                1,
-            );
-            self.advance(pid, super::advancements::Trigger::KilledEntity(kind));
+            let harm = self.harm("minecraft:player_attack", Some(pid), 0.0, 0.0);
+            self.killed_mob(pid, victim, harm);
         }
     }
 

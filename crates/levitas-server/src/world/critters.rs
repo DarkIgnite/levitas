@@ -20,6 +20,8 @@ use super::mobs::{Mob, MobKind};
 use super::*;
 use crate::blocks::{prop, with};
 
+/// The block a bucket of sulfur cube has inside its cube.
+const CUBE_CONTENT: &str = "minecraft:sulfur_cube_content";
 const DATA_FOX_TYPE: u8 = 18;
 const DATA_PARROT_VARIANT: u8 = 20;
 const DATA_TURTLE_HAS_EGG: u8 = 18;
@@ -210,6 +212,11 @@ impl World {
         let mut filled = Stack::new(item, 1);
         filled.bucket = crate::buckets::intern(super::fish::bucket_components(&mob));
         filled.name = mob.name;
+        let inside = super::sulfur_cubes::swallowed(&mob);
+        if !inside.is_empty() {
+            let content = levitas_nbt::Tag::Compound(inside.to_nbt());
+            filled = filled.with_component(CUBE_CONTENT, Some(content));
+        }
         if let Some(p) = self.players.get_mut(&id) {
             // Creative players keep the water bucket and get the mob's besides.
             let updates = if p.survival() {
@@ -233,7 +240,7 @@ impl World {
     /// The mob a filled bucket held comes out where its water was poured, as the bucket
     /// kept it.
     pub(super) fn release_from_bucket(&mut self, bucket: Stack, pos: BlockPos) {
-        let Some(kind) = ItemInfo::get(bucket.item).and_then(|i| match i.name {
+        let Some(kind) = bucket.info().and_then(|i| match i.name {
             "minecraft:sulfur_cube_bucket" => Some(MobKind::SulfurCube),
             name => mob_in_bucket(name),
         }) else {
@@ -250,6 +257,12 @@ impl World {
             mob.age = -24_000;
         }
         super::fish::from_bucket(&mut mob, &crate::buckets::get(bucket.bucket));
+        if let Some(levitas_nbt::Tag::Compound(inside)) = bucket
+            .component(CUBE_CONTENT)
+            .filter(|_| kind == MobKind::SulfurCube)
+        {
+            super::sulfur_cubes::poured(&mut mob, Stack::from_nbt(&inside));
+        }
         if bucket.name.is_some() {
             mob.name = bucket.name;
         }
@@ -357,10 +370,7 @@ impl World {
                 mob.sitting = true;
                 self.send_to_viewers(&mob, entity_event(target, 7));
                 self.send_to_viewers(&mob, super::wolves::wolf_data(&mob, target));
-                self.advance(
-                    id,
-                    super::advancements::Trigger::TamedAnimal(mob.kind.entity_type()),
-                );
+                self.tamed(id, super::conditions::Subject::mob(target, &mob));
             } else {
                 self.send_to_viewers(&mob, entity_event(target, 6));
             }

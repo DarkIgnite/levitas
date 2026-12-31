@@ -7,7 +7,7 @@ use crate::text::Text;
 
 /// The damage types by name, with their message and its English; those that say something
 /// else when somebody is to blame have a second one under `.player`.
-const MESSAGES: [(&str, &str, &str); 40] = [
+const MESSAGES: [(&str, &str, &str); 41] = [
     ("arrow", "arrow", "%s was shot by %s"),
     ("cactus", "cactus", "%s was pricked to death"),
     ("campfire", "inFire", "%s went up in flames"),
@@ -82,6 +82,7 @@ const MESSAGES: [(&str, &str, &str); 40] = [
     ),
     ("thorns", "thorns", "%s was killed while trying to hurt %s"),
     ("thrown", "thrown", "%s was pummeled by %s"),
+    ("wind_charge", "mob", "%s was slain by %s"),
     ("wither", "wither", "%s withered away"),
     (
         "wither_skull",

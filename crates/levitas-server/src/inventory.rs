@@ -5,7 +5,9 @@ use levitas_nbt::{Compound, Tag};
 use levitas_protocol::{BlockPos, Writer};
 use levitas_registry::{component, ItemInfo, SyncedRegistry};
 
+use crate::components::full_id;
 use crate::enchanting::Enchantments;
+use crate::item_extras::{Applied, Extra};
 
 pub const SLOTS: usize = 46;
 pub const CRAFTING_GRID: std::ops::RangeInclusive<usize> = 1..=4;
@@ -63,7 +65,7 @@ pub struct Stack {
     pub charged: Option<Charged>,
     /// A decorated pot's four sides (`minecraft:pot_decorations`): back, left, right,
     /// front, by item ID.
-    pub sherds: Option<[i32; 4]>,
+    pub sherds: Option<[u16; 4]>,
     /// A book's pages (and title), by handle in the book store (`crate::books`).
     pub book: Option<u32>,
     /// A banner's (or shield's) layers, by handle in `crate::banners`.
@@ -76,8 +78,9 @@ pub struct Stack {
     /// A bucket of aquatic mob's mob: its `minecraft:bucket_entity_data` and looks, by
     /// handle in `crate::buckets`.
     pub bucket: Option<u32>,
-    /// Components Levitas does not handle, kept to be saved back (`crate::item_extras`).
-    pub extra: Option<u32>,
+    /// Every other component, and those the fields above are too small for
+    /// (`crate::item_extras`).
+    pub extra: Option<Extra>,
 }
 
 /// What a crossbow is loaded with: an arrow (tipped with a potion, perhaps), as many
@@ -281,8 +284,8 @@ impl Trim {
     /// A trim from its material and pattern names (`minecraft:gold`, `minecraft:bolt`).
     pub fn named(material: &str, pattern: &str) -> Option<Trim> {
         Some(Trim {
-            material: Self::registry("minecraft:trim_material")?.id_of(material)? as u16,
-            pattern: Self::registry("minecraft:trim_pattern")?.id_of(pattern)? as u16,
+            material: Self::registry("minecraft:trim_material")?.id_of(&full_id(material))? as u16,
+            pattern: Self::registry("minecraft:trim_pattern")?.id_of(&full_id(pattern))? as u16,
         })
     }
 
@@ -388,7 +391,83 @@ impl Stack {
     }
 
     pub fn max_stack(&self) -> i32 {
-        ItemInfo::get(self.item).map_or(64, |i| i32::from(i.max_stack))
+        self.info().map_or(64, |i| i32::from(i.max_stack))
+    }
+
+    /// The item's properties, as this stack's own components change them. What does not
+    /// wear out (or is unbreakable) has a `max_damage` of 0 here.
+    pub fn info(&self) -> Option<&'static ItemInfo> {
+        match self.extra {
+            None => ItemInfo::get(self.item),
+            Some(extra) => extra.info(self.item),
+        }
+    }
+
+    /// The `minecraft:max_damage` component (0 without one), also of what is unbreakable.
+    pub fn max_damage(&self) -> i32 {
+        match self.extra {
+            None => ItemInfo::get(self.item).map_or(0, |i| i.max_damage),
+            Some(_) => self
+                .component("minecraft:max_damage")
+                .and_then(|t| t.as_i64())
+                .unwrap_or(0) as i32,
+        }
+    }
+
+    /// A component of this stack in its saved form: its own, or its item's default.
+    /// `None` if it has none, or it was removed.
+    pub fn component(&self, name: &str) -> Option<Tag> {
+        if self.is_empty() {
+            return None;
+        }
+        let own = self.components();
+        match own.get(name) {
+            Some(value) => Some(value.clone()),
+            None if own.get(&format!("!{name}")).is_some() => None,
+            None => crate::item_extras::defaults(self.item).get(name).cloned(),
+        }
+    }
+
+    /// Whether this stack has a component, its own or its item's default.
+    pub fn has_component(&self, name: &str) -> bool {
+        if self.extra.is_none() && !Stack::has_field(name) {
+            return !self.is_empty() && crate::item_extras::defaults(self.item).get(name).is_some();
+        }
+        self.component(name).is_some()
+    }
+
+    /// This stack with a component set, or removed (`None`).
+    pub fn with_component(self, name: &str, value: Option<Tag>) -> Stack {
+        let mut components = self.components();
+        components.remove(name);
+        components.remove(&format!("!{name}"));
+        match value {
+            Some(value) => components.insert(name, value),
+            None => components.insert(format!("!{name}"), Compound::new()),
+        }
+        self.with_components(components)
+    }
+
+    /// This stack with these components, in their saved form, in place of its own.
+    pub fn with_components(self, components: Compound) -> Stack {
+        let nbt = Compound::new()
+            .with("id", ItemInfo::get(self.item).map_or("", |i| i.name))
+            .with("count", self.count)
+            .with("components", components);
+        Stack::from_nbt(&nbt)
+    }
+
+    /// The components that differ from the item's defaults, in their saved form.
+    pub fn components(&self) -> Compound {
+        match self.extra {
+            None => self.own_components(),
+            Some(extra) => {
+                let applied = extra.applied(self);
+                let mut components = applied.rest.own_components();
+                applied.save(&mut components);
+                components
+            }
+        }
     }
 
     /// Whether the enchantments are stored (an enchanted book) rather than active.
@@ -396,11 +475,19 @@ impl Stack {
         ItemInfo::get(self.item).is_some_and(|i| i.name == "minecraft:enchanted_book")
     }
 
-    /// The vanilla saved form: `{id, count, components}`. Of the components damage and
-    /// enchantments are tracked so far.
+    /// The vanilla saved form: `{id, count, components}`.
     pub fn to_nbt(self) -> Compound {
         let name = ItemInfo::get(self.item).map_or("minecraft:air", |i| i.name);
         let mut nbt = Compound::new().with("id", name).with("count", self.count);
+        let components = self.components();
+        if !components.is_empty() {
+            nbt.insert("components", components);
+        }
+        nbt
+    }
+
+    /// The components the fields of this stack stand for, in their saved form.
+    pub fn own_components(&self) -> Compound {
         let mut components = Compound::new();
         if self.damage > 0 {
             components.insert("minecraft:damage", self.damage);
@@ -506,17 +593,12 @@ impl Stack {
             }
         }
         if let Some(sides) = self.sherds {
-            let names: Vec<Tag> = sides
-                .iter()
-                .map(|&s| {
-                    Tag::String(
-                        ItemInfo::get(s)
-                            .map_or("minecraft:brick", |i| i.name)
-                            .into(),
-                    )
-                })
-                .collect();
-            components.insert("minecraft:pot_decorations", names);
+            let mut faces = Compound::new();
+            for (face, item) in POT_FACES.iter().zip(sides) {
+                let name = ItemInfo::get(i32::from(item)).map_or("minecraft:brick", |i| i.name);
+                faces.insert(*face, Compound::new().with("id", name));
+            }
+            components.insert("minecraft:pot_decorations", faces);
         }
         if let Some(c) = self.charged {
             let shots: Vec<Tag> = (0..c.count)
@@ -533,13 +615,7 @@ impl Stack {
         if let Some(bucket) = self.bucket {
             crate::buckets::merge_into(bucket, &mut components);
         }
-        if let Some(extra) = self.extra {
-            crate::item_extras::merge_into(extra, &mut components);
-        }
-        if !components.is_empty() {
-            nbt.insert("components", components);
-        }
-        nbt
+        components
     }
 
     /// Reads a saved stack; unknown items come back empty.
@@ -550,14 +626,32 @@ impl Stack {
         {
             return Stack::from_nbt(&upgrade_legacy_item(nbt));
         }
-        let Some(item) = nbt.str("id").and_then(|id| match id.contains(':') {
-            true => ItemInfo::id_of_saved(id),
-            false => ItemInfo::id_of_saved(&format!("minecraft:{id}")),
-        }) else {
+        let Some(item) = nbt
+            .str("id")
+            .and_then(|id| crate::components::entry_id("minecraft:item", id))
+        else {
             return Stack::EMPTY;
         };
         let count = nbt.int("count").unwrap_or(1) as i32;
         let components = nbt.compound("components");
+        // Names may be written without their namespace.
+        let named;
+        let components = match components {
+            Some(c) if c.iter().any(|(key, _)| !key.contains(':')) => {
+                let mut full = Compound::new();
+                for (key, value) in c.iter() {
+                    let (mark, name) = match key.strip_prefix('!') {
+                        Some(name) => ("!", name),
+                        None => ("", key),
+                    };
+                    let name = full_id(name);
+                    full.insert(format!("{mark}{name}"), value.clone());
+                }
+                named = full;
+                Some(&named)
+            }
+            other => other,
+        };
         let damage = components
             .and_then(|c| c.int("minecraft:damage"))
             .unwrap_or(0) as i32;
@@ -607,7 +701,7 @@ impl Stack {
             .and_then(|c| c.int("minecraft:map_post_processing"))
             .and_then(|v| u8::try_from(v).ok())
             .filter(|&v| v <= MAP_SCALE);
-        Stack {
+        let mut stack = Stack {
             item,
             count,
             damage: damage.max(0),
@@ -617,14 +711,7 @@ impl Stack {
                 .and_then(|c| c.get("minecraft:custom_name"))
                 .map(crate::names::plain_text)
                 .and_then(|n| crate::names::intern(&n)),
-            potion: components
-                .and_then(|c| c.get("minecraft:potion_contents"))
-                .and_then(|p| match p {
-                    // A potion name alone is the short form.
-                    Tag::String(name) => crate::potions::id(name),
-                    Tag::Compound(c) => crate::potions::id(c.str("potion")?),
-                    _ => None,
-                }),
+            potion: components.and_then(potion_of),
             trim: components
                 .and_then(|c| c.compound("minecraft:trim"))
                 .and_then(|t| Trim::named(t.str("material")?, t.str("pattern")?)),
@@ -645,13 +732,13 @@ impl Stack {
                 .and_then(|c| c.list("minecraft:suspicious_stew_effects"))
                 .and_then(|l| l.first()?.as_compound())
                 .and_then(|e| {
-                    let name = e.str("id")?;
+                    let name = full_id(e.str("id")?);
                     let id = levitas_registry::mob_effect::NAMES
                         .iter()
                         .position(|&n| n == name)?;
                     Some((id as u8, e.int("duration").unwrap_or(160) as i32))
                 }),
-            extra: components.and_then(crate::item_extras::unknown_of),
+            extra: None,
             bucket: components.and_then(crate::buckets::from_components),
             firework: components.and_then(|c| {
                 c.compound("minecraft:firework_explosion")
@@ -675,26 +762,23 @@ impl Stack {
                 crate::books::intern(crate::books::from_nbt(content, written))
             }),
             sherds: components
-                .and_then(|c| c.list("minecraft:pot_decorations"))
-                .map(|l| {
-                    let brick = ItemInfo::id_of("minecraft:brick").unwrap_or(0);
-                    let mut sides = [brick; 4];
-                    for (i, t) in l.iter().take(4).enumerate() {
-                        if let Some(id) = t.as_str().and_then(ItemInfo::id_of) {
-                            sides[i] = id;
-                        }
-                    }
-                    sides
-                }),
+                .and_then(|c| c.get("minecraft:pot_decorations"))
+                .and_then(pot_sides),
             charged: components
                 .and_then(|c| c.list("minecraft:charged_projectiles"))
                 .and_then(|l| {
-                    let first = Stack::from_nbt(l.first()?.as_compound()?);
-                    (!first.is_empty()).then_some(Charged {
-                        item: first.item,
+                    // Only what `Charged` keeps is read: a projectile may be loaded with
+                    // projectiles of its own, and so on.
+                    let first = l.first()?.as_compound()?;
+                    let own = first.compound("components");
+                    let item = crate::components::entry_id("minecraft:item", first.str("id")?)?;
+                    (item != 0 && first.int("count").unwrap_or(1) > 0).then_some(Charged {
+                        item,
                         count: l.len().min(3) as u8,
-                        potion: first.potion,
-                        firework: first.firework,
+                        potion: own.and_then(potion_of),
+                        firework: own
+                            .and_then(|c| c.compound("minecraft:fireworks"))
+                            .and_then(crate::fireworks::rocket_from),
                     })
                 }),
             ominous: components
@@ -702,10 +786,110 @@ impl Stack {
                 .map(|a| a.clamp(0, 4) as u8),
             instrument: components
                 .and_then(|c| c.str("minecraft:instrument"))
-                .and_then(|n| instrument_registry()?.id_of(n))
+                .and_then(|n| instrument_registry()?.id_of(&full_id(n)))
                 .map(|i| i as u8),
-        }
+        };
+        stack.extra = components.and_then(|c| crate::item_extras::beyond(c, &stack));
+        stack
     }
+}
+
+/// The potion named in a stack's components.
+fn potion_of(components: &Compound) -> Option<u8> {
+    match components.get("minecraft:potion_contents")? {
+        // A potion name alone is the short form.
+        Tag::String(name) => crate::potions::id(&full_id(name)),
+        Tag::Compound(c) => crate::potions::id(&full_id(c.str("potion")?)),
+        _ => None,
+    }
+}
+
+macro_rules! fields {
+    ($($field:ident: $($name:literal)|+;)*) => {
+        impl Stack {
+            /// Whether the component `name` has a field of its own here.
+            pub fn has_field(name: &str) -> bool {
+                match name {
+                    $($($name)|+ => true,)*
+                    _ => false,
+                }
+            }
+
+            /// Whether two stacks agree in the field for the component `name`.
+            pub fn same_field(&self, other: &Stack, name: &str) -> bool {
+                match name {
+                    $($($name)|+ => self.$field == other.$field,)*
+                    _ => true,
+                }
+            }
+
+            /// Empties the field for the component `name`.
+            pub fn clear_field(&mut self, name: &str) {
+                match name {
+                    $($($name)|+ => self.$field = Stack::EMPTY.$field,)*
+                    _ => {}
+                }
+            }
+        }
+    };
+}
+
+fields! {
+    damage: "minecraft:damage";
+    enchants: "minecraft:enchantments" | "minecraft:stored_enchantments";
+    repair_cost: "minecraft:repair_cost";
+    trim: "minecraft:trim";
+    potion: "minecraft:potion_contents";
+    name: "minecraft:custom_name";
+    color: "minecraft:dyed_color";
+    lodestone: "minecraft:lodestone_tracker";
+    map_id: "minecraft:map_id";
+    map_post: "minecraft:map_post_processing";
+    map_target: "minecraft:map_decorations";
+    stew: "minecraft:suspicious_stew_effects";
+    ominous: "minecraft:ominous_bottle_amplifier";
+    instrument: "minecraft:instrument";
+    charged: "minecraft:charged_projectiles";
+    sherds: "minecraft:pot_decorations";
+    book: "minecraft:writable_book_content" | "minecraft:written_book_content";
+    patterns: "minecraft:banner_patterns";
+    base_color: "minecraft:base_color";
+    firework: "minecraft:firework_explosion" | "minecraft:fireworks";
+    bucket: "minecraft:bucket_entity_data" | "minecraft:axolotl/variant"
+        | "minecraft:salmon/size" | "minecraft:tropical_fish/pattern"
+        | "minecraft:tropical_fish/base_color" | "minecraft:tropical_fish/pattern_color";
+}
+
+/// The faces of a decorated pot as `pot_decorations` names them, in the order of
+/// [`Stack::sherds`].
+const POT_FACES: [&str; 4] = ["back", "left", "right", "front"];
+
+/// The sides of a pot from its component: since 26.3 a stack for each face, before that
+/// a list of item names. A face without one is plain brick. `None` if a face holds more
+/// than a plain item, which only the component itself can say.
+pub fn pot_sides(tag: &Tag) -> Option<[u16; 4]> {
+    let brick = ItemInfo::id_of("minecraft:brick")?;
+    let mut sides = [brick; 4];
+    match tag {
+        Tag::List(l) => {
+            for (side, t) in sides.iter_mut().zip(l) {
+                *side = t.as_str().and_then(ItemInfo::id_of_saved).unwrap_or(brick);
+            }
+        }
+        Tag::Compound(c) => {
+            for (side, face) in sides.iter_mut().zip(POT_FACES) {
+                let Some(stack) = c.compound(face) else {
+                    continue;
+                };
+                *side = ItemInfo::id_of_saved(stack.str("id")?)?;
+                if stack.get("components").is_some() || stack.int("count").unwrap_or(1) != 1 {
+                    return None;
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(sides.map(|id| id as u16))
 }
 
 /// Stacks as a saved item list: each entry is a stack with a `Slot` byte.
@@ -729,6 +913,53 @@ pub fn items_from_nbt(list: &[Tag]) -> Vec<(usize, Stack)> {
         .collect()
 }
 
+/// What a client says is in a slot: the item, the count and which components it has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Claim {
+    item: i32,
+    count: i32,
+    /// The component types added and removed, mixed into one number whatever their order.
+    kinds: u64,
+}
+
+impl Claim {
+    /// Notes a component by its type.
+    pub fn add(&mut self, kind: i32, removed: bool) {
+        // SplitMix64's mixing step spreads the types over all bits.
+        let mut z = (i64::from(kind) as u64 * 2 + u64::from(removed) + 1)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        self.kinds = self.kinds.wrapping_add(z ^ (z >> 27));
+    }
+}
+
+impl From<Stack> for Claim {
+    fn from(stack: Stack) -> Claim {
+        if stack.is_empty() {
+            return Claim::default();
+        }
+        let mut claim = Claim {
+            item: stack.item,
+            count: stack.count,
+            kinds: 0,
+        };
+        if stack == Stack::new(stack.item, stack.count) {
+            return claim;
+        }
+        for (key, value) in stack.components().iter() {
+            let removed = key.starts_with('!');
+            let name = key.trim_start_matches('!');
+            // What clients are not told of they do not have.
+            if let Some(kind) = crate::components::id_of(name)
+                .filter(|_| removed || crate::components::encode(name, value).is_some())
+            {
+                claim.add(kind, removed);
+            }
+        }
+        claim
+    }
+}
+
 /// Appends a stack in the protocol's slot format: count, item, then the components that
 /// differ from the item's defaults.
 pub fn write_stack(packet: Writer, stack: Stack) -> Writer {
@@ -744,8 +975,22 @@ pub fn write_template(packet: Writer, stack: Stack) -> Writer {
     write_components(packet.varint(stack.item).varint(stack.count), &stack)
 }
 
+/// Appends the components of a stack that differ from its item's defaults, for stacks
+/// inside other components.
+pub fn put_components(stack: &Stack, out: &mut Vec<u8>) {
+    out.extend(write_components(Writer::raw(), stack).into_bytes());
+}
+
 /// The components of a stack that differ from its item's defaults.
 fn write_components(packet: Writer, stack: &Stack) -> Writer {
+    let Some(extra) = stack.extra else {
+        return write_fields(packet, stack, None);
+    };
+    let applied = extra.applied(stack);
+    write_fields(packet, &applied.rest, Some(&applied))
+}
+
+fn write_fields(packet: Writer, stack: &Stack, extra: Option<&Applied>) -> Writer {
     // Both counts come first (components to add, then to remove), then the components.
     let damaged = stack.damage > 0;
     let enchanted = !stack.enchants.is_empty();
@@ -762,7 +1007,6 @@ fn write_components(packet: Writer, stack: &Stack) -> Writer {
     let ominous = stack.ominous.is_some();
     let horned = stack.instrument.is_some();
     let loaded = stack.charged.is_some();
-    let decorated = stack.sherds.is_some();
     let booked = stack.book.is_some();
     let patterned = stack.patterns.is_some();
     let fired = stack.firework.is_some();
@@ -782,13 +1026,13 @@ fn write_components(packet: Writer, stack: &Stack) -> Writer {
         + i32::from(ominous)
         + i32::from(horned)
         + i32::from(loaded)
-        + i32::from(decorated)
         + i32::from(booked)
         + i32::from(patterned)
         + i32::from(fired)
         + i32::from(based)
         + crate::buckets::count(stack.bucket);
-    let mut packet = packet.varint(added).varint(0);
+    let (more, removed) = extra.map_or((0, 0), Applied::counts);
+    let mut packet = packet.varint(added + more).varint(removed);
     if damaged {
         packet = packet.varint(component::DAMAGE).varint(stack.damage);
     }
@@ -890,18 +1134,13 @@ fn write_components(packet: Writer, stack: &Stack) -> Writer {
         packet =
             crate::books::write_component(packet.varint(id), &crate::books::get(book), written);
     }
-    if let Some(sides) = stack.sherds {
-        packet = packet.varint(component::POT_DECORATIONS).varint(4);
-        for s in sides {
-            packet = packet.varint(s);
-        }
-    }
+    // A pot's sides (`stack.sherds`) are not sent: see `components::UNSENT`.
     if let Some(c) = stack.charged {
         packet = packet
             .varint(component::CHARGED_PROJECTILES)
             .varint(i32::from(c.count));
         for _ in 0..c.count {
-            packet = write_stack(packet, c.stack());
+            packet = write_template(packet, c.stack());
         }
     }
     if let Some(i) = stack.instrument {
@@ -910,7 +1149,14 @@ fn write_components(packet: Writer, stack: &Stack) -> Writer {
             .varint(component::INSTRUMENT)
             .varint(i32::from(i) + 1);
     }
-    crate::buckets::write(packet, stack.bucket)
+    let packet = crate::buckets::write(packet, stack.bucket);
+    let Some(extra) = extra else {
+        return packet;
+    };
+    let mut parts = Vec::new();
+    extra.put_set(&mut parts);
+    extra.put_removed(&mut parts);
+    packet.bytes(&parts)
 }
 
 pub struct Inventory {
@@ -1312,16 +1558,22 @@ mod tests {
         // Two such swords still stack with each other, not with plain ones.
         assert!(stack.same_kind(&Stack::from_nbt(&saved)));
         assert!(!stack.same_kind(&Stack::new(stack.item, 1)));
-        // The network form leaves them out.
+        // Clients are told of all of them.
         let sent = write_stack(Writer::packet(0), stack).into_frame();
-        let plain = write_stack(
-            Writer::packet(0),
-            Stack {
-                extra: None,
-                ..stack
-            },
-        )
-        .into_frame();
-        assert_eq!(sent, plain);
+        let custom = levitas_nbt::to_network(&Tag::Compound(Compound::new().with("shop_id", 42)));
+        let expected = Writer::packet(0)
+            .varint(1)
+            .varint(stack.item)
+            .varint(4)
+            .varint(0)
+            .varint(component::DAMAGE)
+            .varint(3)
+            .varint(component::CUSTOM_DATA)
+            .bytes(&custom)
+            .varint(component::RARITY)
+            .varint(3)
+            .varint(component::UNBREAKABLE)
+            .into_frame();
+        assert_eq!(sent, expected);
     }
 }

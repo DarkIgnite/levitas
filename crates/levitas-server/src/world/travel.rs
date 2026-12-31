@@ -134,6 +134,7 @@ impl World {
         }
         let mut player = self.players.remove(&id)?;
         // Warden warnings go with them, as part of their saved data.
+        let player_at = player.pos;
         let uuid = player.profile.uuid;
         super::wardens::write_tracker(self, uuid, &mut player.saved_extra);
         super::wardens::forget_tracker(self, uuid);
@@ -144,6 +145,9 @@ impl World {
                     .varint(id),
                 None,
             );
+        }
+        if !logging_in {
+            super::ways::leaves(&mut player, self.dimension, to, player_at);
         }
         if let Some(pos) = pos {
             player.pos = pos;
@@ -165,8 +169,7 @@ impl World {
         player.brushing = None;
         // Every dimension counts its own ticks: what is left of a wait goes along.
         player.shield_ready = player.shield_ready.saturating_sub(self.now());
-        player.pearl_ready = player.pearl_ready.saturating_sub(self.now());
-        player.chorus_ready = player.chorus_ready.saturating_sub(self.now());
+        player.cooldowns.packed(self.now());
         player.step = Default::default();
         player.fall_distance = 0.0;
         player.in_dimension = to;
@@ -198,8 +201,8 @@ impl World {
         let mut player = *player;
         player.attack_reset = self.now();
         player.shield_ready += self.now();
-        player.pearl_ready += self.now();
-        player.chorus_ready += self.now();
+        player.creative_drops = (0, 0);
+        player.cooldowns.unpacked(self.now());
         player.in_dimension = self.dimension;
         // Operators may have changed while they were on the way.
         let level = crate::access::level_of(&player.profile.name, player.profile.uuid);
@@ -298,6 +301,7 @@ impl World {
             self.pearl_took(id);
         }
         if from != self.dimension {
+            self.nether_travelled(id, from);
             self.advance(
                 id,
                 super::advancements::Trigger::ChangedDimension {

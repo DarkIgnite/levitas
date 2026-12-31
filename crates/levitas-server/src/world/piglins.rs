@@ -37,6 +37,7 @@
 //! warped fungi, nether portals and respawn anchors (`minecraft:hoglin_repellents`)
 //! within 7 blocks unless already attacking, and baby hoglins run when hurt.
 
+use super::conditions::Subject;
 use super::equipment::{self, MAIN_HAND, OFF_HAND};
 use super::mobs::{Mob, MobKind};
 use super::monsters::{horizontal_distance, yaw_towards};
@@ -190,7 +191,7 @@ fn item(name: &str) -> Stack {
 }
 
 fn name_of(stack: Stack) -> &'static str {
-    ItemInfo::get(stack.item).map_or("", |i| i.name)
+    stack.info().map_or("", |i| i.name)
 }
 
 /// The weapon a new piglin holds: a crossbow or a golden sword (babies none); a brute's
@@ -214,7 +215,7 @@ pub fn weapon(mob: &Mob) -> Option<&'static str> {
 /// Whether a player wears at least one piece of gold armour.
 pub fn wears_gold(p: &Player) -> bool {
     (5..=8).any(|slot| {
-        ItemInfo::get(p.inventory.slots[slot].item).is_some_and(|i| {
+        p.inventory.slots[slot].info().is_some_and(|i| {
             levitas_registry::item_has_tag(i.name, "minecraft:piglin_safe_armor")
                 || i.name.starts_with("minecraft:golden_")
         })
@@ -453,7 +454,7 @@ fn wants(mob: &Mob, name: &str) -> bool {
 /// Puts a stack into a piglin's inventory, on a stack of the same item if it fits.
 /// Returns what did not fit.
 fn keep(mob: &mut Mob, stack: Stack) -> Option<Stack> {
-    let max = ItemInfo::get(stack.item).map_or(64, |i| i32::from(i.max_stack));
+    let max = stack.info().map_or(64, |i| i32::from(i.max_stack));
     let s = state(mob);
     let same = |a: &Stack| Stack { count: 1, ..*a } == Stack { count: 1, ..stack };
     if let Some(slot) = s
@@ -706,6 +707,7 @@ impl World {
         let Some((iid, mut stack, pork)) = found else {
             return;
         };
+        self.mob_takes(iid, || Subject::mob(id, mob));
         self.take_one_item(iid, id);
         stack.count = 1;
         mob.persistent = true;
@@ -782,6 +784,7 @@ impl World {
         let s = state(mob);
         s.seek = None;
         s.seek_ticks = 0;
+        self.mob_takes(iid, || Subject::mob(id, mob));
         self.take_one_item(iid, id);
         stack.count = 1;
         mob.persistent = true;

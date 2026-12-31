@@ -154,8 +154,15 @@ pub struct Movement {
     /// The eyes are in water too.
     pub head_in_water: bool,
     pub climbing: bool,
-    pub flying: bool,
+    /// On an elytra.
+    pub gliding: bool,
+    /// Nothing to stand on within a block below them.
+    pub high: bool,
 }
+
+/// Falls shorter than this are jumps, which do not count as distance fallen. The wiki
+/// has no number: a jump is a block and a quarter high.
+const SHORTEST_FALL: f64 = 2.0;
 
 impl Stats {
     /// Counts one movement: the distance by how it was covered, and jumps.
@@ -182,13 +189,11 @@ impl Stats {
                 custom_stat::WALK_ONE_CM
             };
             self.custom(stat, cm(m.horizontal));
-        } else if m.flying {
-            self.custom(custom_stat::FLY_ONE_CM, cm(total));
-        } else {
+        } else if m.gliding {
+            self.custom(custom_stat::AVIATE_ONE_CM, cm(total));
+        } else if m.high {
+            // Flown is what they cover more than a block above the ground: not jumps.
             self.custom(custom_stat::FLY_ONE_CM, cm(m.horizontal));
-            if m.vertical < 0.0 {
-                self.custom(custom_stat::FALL_ONE_CM, cm(-m.vertical));
-            }
         }
         if m.was_on_ground && !m.on_ground && m.vertical > 0.0 && !m.in_water && !m.climbing {
             self.custom(custom_stat::JUMP, 1);
@@ -196,7 +201,64 @@ impl Stats {
     }
 }
 
+impl Stats {
+    /// Counts a landing after a fall of so many blocks, unless it was a jump.
+    pub fn landed(&mut self, fallen: f64) {
+        if fallen >= SHORTEST_FALL {
+            self.custom(custom_stat::FALL_ONE_CM, cm(fallen));
+        }
+    }
+}
+
+/// The statistic for the distance ridden on a mob.
+fn ridden(kind: mobs::MobKind) -> Option<i32> {
+    use mobs::MobKind::*;
+    Some(match kind {
+        Pig => custom_stat::PIG_ONE_CM,
+        Strider => custom_stat::STRIDER_ONE_CM,
+        HappyGhast => custom_stat::HAPPY_GHAST_ONE_CM,
+        Nautilus | ZombieNautilus => custom_stat::NAUTILUS_ONE_CM,
+        // Whatever takes a saddle like a horse.
+        Horse | Donkey | Mule | SkeletonHorse | ZombieHorse | Camel | CamelHusk | Llama
+        | TraderLlama => custom_stat::HORSE_ONE_CM,
+        _ => return None,
+    })
+}
+
 impl World {
+    /// Counts how far what players ride went since the last tick.
+    fn count_rides(&mut self) {
+        for p in self.players.values_mut() {
+            let Some(vehicle) = p.riding else {
+                p.rode = None;
+                continue;
+            };
+            let found = if let Some(m) = self.mobs.get(&vehicle) {
+                ridden(m.kind).map(|stat| (stat, m.pos))
+            } else if let Some(b) = self.boats.get(&vehicle) {
+                Some((custom_stat::BOAT_ONE_CM, b.pos))
+            } else {
+                let cart = self.carts.get(&vehicle);
+                cart.map(|c| (custom_stat::MINECART_ONE_CM, c.pos))
+            };
+            let Some((stat, at)) = found else {
+                p.rode = None;
+                continue;
+            };
+            let before = p.rode.replace((vehicle, at));
+            if let Some((_, from)) = before.filter(|b| b.0 == vehicle && b.1 != at) {
+                let far = (0..3)
+                    .map(|i| (at[i] - from[i]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                // Longer than that it was moved, not ridden.
+                if far < 10.0 {
+                    p.stats.custom(stat, cm(far));
+                }
+            }
+        }
+    }
+
     /// Adds to one of a player's statistics.
     pub(super) fn stat(&mut self, id: i32, category: i32, stat: i32, amount: i32) {
         if let Some(p) = self.players.get_mut(&id) {
@@ -218,6 +280,7 @@ impl World {
 
     /// The time statistics, once a tick for everyone here.
     pub(super) fn tick_stats(&mut self) {
+        self.count_rides();
         for p in self.players.values_mut() {
             p.stats.custom(custom_stat::PLAY_TIME, 1);
             p.stats.custom(custom_stat::TOTAL_WORLD_TIME, 1);
@@ -374,7 +437,8 @@ mod tests {
             in_water: false,
             head_in_water: false,
             climbing: false,
-            flying: false,
+            gliding: false,
+            high: false,
         };
         stats.moved(&walk, false, false);
         stats.moved(&walk, false, true);

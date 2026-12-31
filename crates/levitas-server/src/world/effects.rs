@@ -70,10 +70,8 @@ impl Player {
     /// Most health the player can have: 20, and 4 more a level of Health Boost.
     pub fn max_health(&self) -> f32 {
         let boost = self.effect_level(mob_effect::HEALTH_BOOST);
-        let own = f64::from(MAX_HEALTH);
-        let id = levitas_registry::attribute::MAX_HEALTH;
-        let value = own + 4.0 * f64::from(boost);
-        self.attributes.apply(id, own, value) as f32
+        let own = MAX_HEALTH + 4.0 * boost as f32;
+        self.attribute(levitas_registry::attribute::MAX_HEALTH, own.into()) as f32
     }
 
     pub fn effect_level(&self, id: i32) -> u32 {
@@ -175,6 +173,7 @@ impl World {
             self.send_absorption(id);
         }
         self.broadcast(effect_packet(id, &new, ambient), None);
+        self.effects_changed(id, None);
     }
 
     /// Takes an effect away.
@@ -192,6 +191,7 @@ impl World {
             self.send_absorption(id);
         }
         self.broadcast(remove_packet(id, effect), None);
+        self.effects_changed(id, None);
         true
     }
 

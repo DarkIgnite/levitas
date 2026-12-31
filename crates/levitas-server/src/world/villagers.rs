@@ -847,7 +847,7 @@ const LOOT_MAPS: &[(&str, &str, i32)] = &[
 ];
 
 /// Whether an item is one of 26.3's explorer or treasure map items.
-pub(super) fn is_explorer_map(item: i32) -> bool {
+pub fn is_explorer_map(item: i32) -> bool {
     ItemInfo::get(item).is_some_and(|i| i.name != "minecraft:filled_map")
         && TagRegistry::get("minecraft:item").is_some_and(|t| {
             t.members("minecraft:clonable_maps")
@@ -1269,7 +1269,8 @@ impl World {
             .collect();
         let at = [f64::from(pos.x), f64::from(pos.y), f64::from(pos.z)];
         for (slot, mut stack) in pending {
-            let treasure = ItemInfo::get(stack.item)
+            let treasure = stack
+                .info()
                 .is_some_and(|i| i.name == "minecraft:buried_treasure_map");
             let drawn = self.draw_explorer_map(&mut stack, at, if treasure { 1 } else { 2 });
             if let Some(entity) = self.block_entities.get_mut(&pos) {
@@ -1417,6 +1418,8 @@ impl World {
         };
         self.close_container(id);
         let p = self.players.get_mut(&id).expect("player exists");
+        p.stats
+            .custom(levitas_registry::custom_stat::TALKED_TO_VILLAGER, 1);
         p.next_window = p.next_window % MAX_WINDOW_ID + 1;
         let window = p.next_window;
         p.open = Some(Open {
@@ -1589,7 +1592,7 @@ impl World {
     /// Trades went through: the villager counts the uses and its experience, the player
     /// gets a little experience, and the villager may climb a level.
     pub(super) fn traded(&mut self, id: i32, target: i32, index: usize, times: i32) {
-        self.advance(id, super::advancements::Trigger::VillagerTrade);
+        self.villager_traded(id, target, index);
         self.stat(
             id,
             levitas_registry::stat_type::CUSTOM,

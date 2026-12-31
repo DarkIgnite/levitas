@@ -130,6 +130,27 @@ pub struct Tuned {
     pub(super) added: BTreeMap<i32, Vec<Modifier>>,
 }
 
+impl Player {
+    /// What an attribute comes to that is `value` with all that Levitas itself puts on it
+    /// (`ItemInfo`, effects, ...): with what `/attribute` changed, and the modifiers of
+    /// what the player holds and wears (`item_attributes.rs`).
+    pub(super) fn attribute(&self, id: i32, value: f64) -> f64 {
+        let (tuned, items) = (&self.attributes, &self.item_modifiers);
+        if !tuned.touches(id) && !items.iter().any(|(a, _)| *a == id) {
+            return value;
+        }
+        let shift = tuned.base.get(&id).map_or(0.0, |b| b - base_of_player(id));
+        let added = tuned.added.get(&id).map_or(&[][..], |a| a);
+        let items = items.iter().filter(|(a, _)| *a == id).map(|(_, m)| m);
+        let all = modified(value + shift, added.iter().chain(items));
+        // Amounts too large to add up cancel out into nothing sensible.
+        if all.is_nan() {
+            return value;
+        }
+        within(id, all)
+    }
+}
+
 impl Tuned {
     pub fn is_empty(&self) -> bool {
         self.base.is_empty() && self.added.is_empty()
