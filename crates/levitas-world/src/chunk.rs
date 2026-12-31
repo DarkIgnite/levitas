@@ -201,7 +201,6 @@ impl Chunk {
         }
     }
 
-    /// Sets a block and returns the previous state; out-of-range y is ignored.
     /// Changes the biome of the cell of 4x4x4 blocks a block is in.
     pub fn set_biome(&mut self, x: usize, y: i32, z: usize, biome: u16) {
         if let Some((s, ly)) = section_of(y) {
@@ -210,6 +209,7 @@ impl Chunk {
         }
     }
 
+    /// Sets a block and returns the previous state; out-of-range y is ignored.
     pub fn set(&mut self, x: usize, y: i32, z: usize, state: u16) -> u16 {
         match section_of(y) {
             Some((s, ly)) => self.sections[s].set(x, ly, z, state),

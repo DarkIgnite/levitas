@@ -195,7 +195,8 @@ impl Tuned {
         nbt.insert("attributes", out);
     }
 
-    /// Reads them back: base values unlike `base`, and every modifier.
+    /// Reads them back: base values unlike `base`, and every modifier but those the game
+    /// works out by itself, which vanilla saves as well.
     pub(super) fn read(nbt: &Compound, base: impl Fn(i32) -> f64) -> Tuned {
         let mut out = Tuned::default();
         for one in nbt.list("attributes").unwrap_or_default() {
@@ -215,6 +216,9 @@ impl Tuned {
                 .iter()
                 .filter_map(|m| {
                     let m = m.as_compound()?;
+                    if is_made_anew(m.str("id")?) {
+                        return None;
+                    }
                     let amount = m.get("amount")?.as_f64().filter(|v| v.is_finite())?;
                     let op = OPERATIONS
                         .iter()
@@ -232,6 +236,14 @@ impl Tuned {
 }
 
 const OPERATIONS: [&str; 3] = ["add_value", "add_multiplied_base", "add_multiplied_total"];
+
+/// Whether a modifier comes from what an entity is or has now, not from a command: a
+/// status effect, or the shell of a shulker (Minecraft Wiki: Attribute, "Vanilla
+/// modifiers"). Kept, it would count twice, and stay when its cause is gone.
+fn is_made_anew(id: &str) -> bool {
+    let id = id.strip_prefix("minecraft:").unwrap_or(id);
+    id.starts_with("effect.") || id == "covered"
+}
 
 fn id_of(name: &str) -> Option<i32> {
     let name = super::selectors::full_name(name);

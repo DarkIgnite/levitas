@@ -182,6 +182,8 @@ impl Sequences {
         let Some(data) = data else { return };
         if let Err(e) = super::storage::save_data(dir, "random_sequences", data) {
             tracing::error!("could not save the random sequences: {e}");
+            // Tried again the next time.
+            self.with(|all| all.changed = true);
         }
     }
 }

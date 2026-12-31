@@ -283,7 +283,7 @@ impl World {
     /// Sends each player the attributes their enchanted equipment gives, whenever that
     /// changes (checked every few ticks).
     pub(super) fn tick_attributes(&mut self) {
-        if !self.tick.is_multiple_of(4) {
+        if !self.now().is_multiple_of(4) {
             return;
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();

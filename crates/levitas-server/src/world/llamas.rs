@@ -491,7 +491,7 @@ impl World {
             let f = f64::from(step) / f64::from(SPIT_SUBSTEPS);
             let at = [0, 1, 2].map(|i| spit.pos[i] + spit.vel[i] * f);
             for (&pid, p) in &self.players {
-                if p.alive && inside(at, p.pos, PLAYER_WIDTH, PLAYER_HEIGHT) {
+                if p.takes_part() && inside(at, p.pos, PLAYER_WIDTH, PLAYER_HEIGHT) {
                     return Some(Hit::Player(pid));
                 }
             }

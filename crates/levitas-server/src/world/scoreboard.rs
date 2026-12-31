@@ -559,8 +559,18 @@ impl Board {
                     }
                 }
             }
+            // `.` and `..` are fine namespaces, but no folders of their own.
+            if namespace.bytes().all(|b| b == b'.') {
+                continue;
+            }
             let file = dir.join("data").join(namespace).join("command_storage.dat");
-            write_file(&file, Compound::new().with("contents", contents));
+            if !write_file(&file, Compound::new().with("contents", contents)) {
+                // Tried again the next time.
+                let again = changed
+                    .iter()
+                    .filter(|n| n.split(':').next() == Some(namespace));
+                self.storage_changed.extend(again.cloned());
+            }
         }
     }
 

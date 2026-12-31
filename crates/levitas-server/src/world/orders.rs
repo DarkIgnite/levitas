@@ -215,11 +215,6 @@ impl World {
                 self.handle(event);
             }
         }
-        self.tick_functions();
-        self.tick_board();
-        if self.tick.is_multiple_of(1200) {
-            self.prune_tags();
-        }
     }
 
     /// The dragon, if `id` is its.

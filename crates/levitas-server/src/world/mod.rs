@@ -118,6 +118,8 @@ mod nature;
 mod news;
 mod ocelots;
 #[cfg(test)]
+mod operator_edge_tests;
+#[cfg(test)]
 mod operator_tests;
 mod orders;
 #[cfg(test)]
@@ -634,9 +636,9 @@ struct Player {
     previous_mode: Option<u8>,
     /// Whose eyes a spectator looks through.
     camera: Option<i32>,
-    /// What the scoreboard last knew of them, and how much news of it they heard.
     /// The statistics objectives count, as they were last tick.
     counted: HashMap<(i32, i32), i32>,
+    /// What the scoreboard last knew of them, and how much news of it they heard.
     followed: Option<(u64, scoreboard::State)>,
     heard: u64,
     pos: [f64; 3],
@@ -1073,6 +1075,8 @@ struct World {
     recipes: Recipes,
     rng: Rng,
     tick: u64,
+    /// Ticks spent while the game stood still (`/tick freeze`).
+    still: u64,
     /// Maps used here, loaded as needed (see `maps.rs`).
     maps: HashMap<i32, maps::MapData>,
 }
@@ -1232,6 +1236,7 @@ impl World {
             recipes: Recipes::load(),
             rng: Rng::from_time(),
             tick: level.time.max(0) as u64,
+            still: 0,
             maps: HashMap::new(),
         };
         let mut world = world;
@@ -1403,6 +1408,7 @@ impl World {
             Event::HeldSlot { id, slot } => {
                 let mut lower = false;
                 let mut stop_glass = false;
+                let now = self.now();
                 if let (Some(p), Ok(slot)) = (self.players.get_mut(&id), usize::try_from(slot)) {
                     if slot < 9 {
                         p.held = slot;
@@ -1410,7 +1416,7 @@ impl World {
                         p.eating = p.eating.filter(|&(hand, _)| hand != 0);
                         p.brushing = p.brushing.filter(|b| b.hand != 0);
                         p.drawing = p.drawing.filter(|&(hand, _)| hand != 0);
-                        p.attack_reset = self.tick;
+                        p.attack_reset = now;
                         lower = p.blocking.is_some_and(|(hand, _)| hand == 0);
                         stop_glass = p.using_spyglass.is_some_and(|hand| hand == 0);
                     }
@@ -2025,11 +2031,12 @@ impl World {
                     } else {
                         // The client says it finished: check it dug long enough.
                         started.is_some_and(|(at, tick)| {
-                            at == pos && progress * (self.tick - tick + 1) as f32 >= DIG_TOLERANCE
+                            at == pos && progress * (self.now() - tick + 1) as f32 >= DIG_TOLERANCE
                         })
                     };
+                    let now = self.now();
                     let p = self.players.get_mut(&id).expect("player exists");
-                    p.digging = (status == DIG_START && !breaks).then_some((pos, self.tick));
+                    p.digging = (status == DIG_START && !breaks).then_some((pos, now));
                     if breaks {
                         self.break_block(id, pos, state);
                     } else if status == DIG_FINISH {
@@ -2072,7 +2079,7 @@ impl World {
         self.lower_shield(id);
         self.stop_spyglass(id);
         player_spears::raise(self, id);
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get_mut(&id).filter(|p| p.mode != SPECTATOR) else {
             return;
         };
@@ -2296,18 +2303,47 @@ impl World {
 
     /// What goes on in a frozen game: players move and are looked after, and commands run.
     fn still_tick(&mut self) {
+        self.still += 1;
+        player_looks::end_stale_uses(self);
         self.send_light_changes();
         self.show_moves();
+        player_spears::tick(self);
         self.tick_survival();
+        self.tick_hazards();
         self.tick_crossings();
         self.tick_orders();
         self.tick_cameras();
-        self.tick_board();
-        self.tell_news();
+        self.tick_forced();
+        self.tick_idlers();
+        self.tick_portals();
+        self.tick_end_portals();
+        self.tick_effects();
         self.track_ground_entities();
+        self.tick_brushing();
         self.tick_attributes();
         player_looks::tick(self);
-        self.tick_idlers();
+        self.tick_stats();
+        self.tick_board();
+        self.tell_news();
+        self.keep_house();
+    }
+
+    /// Ticks since the world began, those included in which the game stood still: what
+    /// players do is timed by it, as they go on in a frozen game. `self.tick` times the
+    /// rest.
+    pub(super) fn now(&self) -> u64 {
+        self.tick + self.still
+    }
+
+    /// Saves now and then, and lets go of what nobody needs any more.
+    fn keep_house(&mut self) {
+        if self.now().is_multiple_of(AUTOSAVE_TICKS) && self.pace.saves() {
+            self.save_all();
+        }
+        if self.now().is_multiple_of(UNLOAD_TICKS) {
+            self.unload_unseen_chunks();
+            self.prune_tags();
+        }
     }
 
     /// Broadcasts entity movement and runs survival and item updates.
@@ -2404,13 +2440,7 @@ impl World {
         self.tick_redstone();
         self.tick_board();
         self.tell_news();
-        if self.tick.is_multiple_of(AUTOSAVE_TICKS) && self.pace.saves() {
-            self.save_all();
-        }
-        if self.tick.is_multiple_of(UNLOAD_TICKS) {
-            self.unload_unseen_chunks();
-            self.prune_tags();
-        }
+        self.keep_house();
     }
 
     /// Shows everyone where the players went.
@@ -2804,7 +2834,7 @@ impl World {
     /// loaded and takes them away from those who no longer do; like mobs, each is
     /// looked at every third tick.
     fn track_ground_entities(&mut self) {
-        let tick = self.tick;
+        let tick = self.now();
         let due = |id: i32| (tick + u64::from(id.unsigned_abs())).is_multiple_of(3);
         let item_ids: Vec<i32> = self.items.keys().copied().filter(|&id| due(id)).collect();
         for id in item_ids {

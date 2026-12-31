@@ -360,7 +360,7 @@ impl World {
                 && at[1] <= pos[1] + height + 0.15
         };
         for (&id, p) in &self.players {
-            if p.alive && !(skip_shooter && id == arrow.shooter) && inside(p.pos, 0.6, 1.8) {
+            if p.takes_part() && !(skip_shooter && id == arrow.shooter) && inside(p.pos, 0.6, 1.8) {
                 return Some(Hit::Player(id));
             }
         }
@@ -538,7 +538,7 @@ impl World {
     /// A player starts drawing a bow; it shoots when they let go. Returns whether the
     /// item was a bow they can use (they need arrows unless in creative).
     pub(super) fn start_drawing(&mut self, id: i32, hand: i32) -> bool {
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get_mut(&id) else {
             return false;
         };
@@ -556,7 +556,7 @@ impl World {
     /// A player lets go of a drawn bow: the longer it was drawn (up to a second), the
     /// faster the arrow flies.
     pub(super) fn release_bow(&mut self, id: i32) {
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get_mut(&id) else {
             return;
         };

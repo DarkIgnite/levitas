@@ -88,7 +88,7 @@ pub(super) fn kind_text(kind: &str) -> Text {
 }
 
 impl World {
-    /// Looks at every entity of this dimension, players first. `f` returns whether to go on.
+    /// Shows `f` every entity of this dimension, players first.
     pub(super) fn each_entity<'a>(&'a self, players_only: bool, f: &mut dyn FnMut(Seen<'a>)) {
         for (&id, p) in &self.players {
             f(seen_player(id, p));
@@ -360,15 +360,24 @@ impl World {
             triple_of(&nbt, "Motion").map(|m| m.map(|v| if v.abs() > 10.0 { 0.0 } else { v }));
         let done = if let Some(old) = self.mobs.get(&id) {
             let (uuid, age_seen) = (old.uuid, old.age);
+            if nbt.float("Health").is_some_and(|h| h <= 0.0) {
+                self.kill_by_command(id);
+                return true;
+            }
+            // It stays what it is.
+            nbt.insert("id", old.kind.name());
             let Some(mut mob) = mobs::Mob::from_nbt(&nbt, &mut self.rng) else {
                 return false;
             };
+            mob.health = mob.health.min(mob.max_health());
             mob.uuid = uuid;
             mob.age = nbt.int("Age").map_or(age_seen, |a| a as i32);
             if let Some(v) = motion {
                 mob.vel = v;
             }
-            let old = self.mobs.insert(id, mob).expect("checked");
+            let mut old = self.mobs.remove(&id).expect("checked");
+            keep_seats(&mut old, &mut mob);
+            self.mobs.insert(id, mob);
             self.send_to_viewers(&old, items::remove_entity(id));
             super::anger::load(self, id, &nbt);
             self.track_leash(id);
@@ -415,7 +424,9 @@ impl World {
         } else if self.falling_blocks.contains_key(&id) {
             // Shown again to whoever has the chunk.
             let made = falling::FallingBlock::from_nbt(&nbt);
-            self.broadcast(items::remove_entity(id), None);
+            if made.is_some() {
+                self.broadcast(items::remove_entity(id), None);
+            }
             replace(&mut self.falling_blocks, id, made)
         } else if let Some(s) = self.stills.get_mut(&id) {
             s.change(&nbt);
@@ -448,6 +459,20 @@ impl World {
         });
         self.crossing.tags.retain(|id, _| there.contains(id));
     }
+}
+
+/// Who rides a mob and what it rides stays so when its data changes.
+fn keep_seats(old: &mut mobs::Mob, new: &mut mobs::Mob) {
+    new.vehicle = old.vehicle;
+    if let (Some(o), Some(n)) = (&old.horse, &mut new.horse) {
+        (n.rider, n.ridden_for) = (o.rider, o.ridden_for);
+    }
+    if let Some(o) = old.jockey.as_mut() {
+        let n = new.jockey.get_or_insert_with(Box::default);
+        n.passengers = std::mem::take(&mut o.passengers);
+        n.mount = o.mount;
+    }
+    happy_ghasts::keep_riders(old, new);
 }
 
 fn replace<T>(map: &mut HashMap<i32, T>, id: i32, new: Option<T>) -> bool {

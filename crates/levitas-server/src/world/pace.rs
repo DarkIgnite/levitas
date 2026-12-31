@@ -249,7 +249,7 @@ impl World {
     /// Kicks whoever has done nothing for longer than the timeout allows.
     pub(super) fn tick_idlers(&mut self) {
         let minutes = self.pace.idle_minutes();
-        if minutes <= 0 || !self.tick.is_multiple_of(20) {
+        if minutes <= 0 || !self.now().is_multiple_of(20) {
             return;
         }
         let limit = Duration::from_secs(minutes as u64 * 60);
@@ -286,9 +286,6 @@ impl World {
             | Event::Command { id, .. } => *id,
             _ => return,
         };
-        if self.pace.idle_minutes() == 0 && !matches!(event, Event::Command { .. }) {
-            return;
-        }
         // Standing still, a client says where it is once a second all the same.
         if let Event::Move { pos, rot, .. } = event {
             let Some(p) = self.players.get(&id) else {

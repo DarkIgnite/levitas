@@ -316,7 +316,7 @@ impl World {
                 return false;
             }
         }
-        let now = self.tick;
+        let now = self.now();
         let hurt_by = source
             .and_then(|s| self.known_mob(s))
             .map(|m| m.kind.entity_type());
@@ -522,7 +522,7 @@ impl World {
     }
 
     fn die(&mut self, id: i32, kind: Damage, source: Option<i32>) {
-        let now = self.tick;
+        let now = self.now();
         let player_source = source.filter(|&s| s != id && self.players.contains_key(&s));
         self.get_off(id);
         self.wake_up(id);
@@ -781,7 +781,7 @@ impl World {
             self.game_event(Event::Teleport, from, Cause::player(id));
             self.teleport(id, to);
             self.play_sound_at("minecraft:item.chorus_fruit.teleport", to, 1.0, 1.0, None);
-            let tick = self.tick;
+            let tick = self.now();
             if let Some(p) = self.players.get_mut(&id) {
                 p.fall_distance = 0.0;
                 p.chorus_ready = tick + 20;
@@ -901,7 +901,7 @@ impl World {
         if self.raise_shield(id, hand) {
             return;
         }
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get_mut(&id) else {
             return;
         };
@@ -1030,7 +1030,7 @@ impl World {
 
     /// Hunger, natural regeneration, starvation, void damage and eating, once per tick.
     pub(super) fn tick_survival(&mut self) {
-        let tick = self.tick;
+        let tick = self.now();
         let mut damage = Vec::new();
         let mut eaten = Vec::new();
         for (&id, p) in self.players.iter_mut().filter(|(_, p)| p.alive) {

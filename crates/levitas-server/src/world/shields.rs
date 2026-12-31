@@ -28,7 +28,7 @@ fn is_shield(stack: Stack) -> bool {
 impl World {
     /// Raises the shield in `hand`, if there is one. Returns whether there was.
     pub(super) fn raise_shield(&mut self, id: i32, hand: i32) -> bool {
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get_mut(&id) else {
             return false;
         };
@@ -57,7 +57,7 @@ impl World {
         from: [f64; 3],
         axe: bool,
     ) -> bool {
-        let tick = self.tick;
+        let tick = self.now();
         if !self.shield_faces(id, from) {
             return false;
         }
@@ -99,7 +99,7 @@ impl World {
             return false;
         };
         let slot = p.hand_slot(hand);
-        if self.tick < since + RAISE_TICKS || !is_shield(p.inventory.slots[slot]) {
+        if self.now() < since + RAISE_TICKS || !is_shield(p.inventory.slots[slot]) {
             return false;
         }
         // Only hits from in front: the way to the source lies along the player's view.

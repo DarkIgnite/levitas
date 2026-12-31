@@ -365,10 +365,11 @@ impl Tree {
                 let path = format!("{path} {}", n.name);
                 if read && c.peek() == Some(' ') {
                     let next = n.redirect.unwrap_or(child);
-                    let path = if n.redirect == Some(0) {
-                        String::new()
-                    } else {
-                        path
+                    // Where it goes on somewhere else, so does the path.
+                    let path = match n.redirect {
+                        None => path,
+                        Some(0) => String::new(),
+                        Some(r) => self.nodes[r].name.clone(),
                     };
                     open.push((next, c.at + 1, path));
                     continue;

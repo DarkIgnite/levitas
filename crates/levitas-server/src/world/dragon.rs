@@ -941,15 +941,16 @@ impl World {
         let item = ItemInfo::get(stack.item);
         let (damage, speed) = item.map_or((1.0, 4.0), |i| (i.attack_damage, i.attack_speed));
         let cooldown = p.attack_ticks(speed);
-        let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
+        let charge = ((self.now().saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
         let sharp = stack.enchants.level_of("minecraft:sharpness") as f32;
         let sharp = if sharp > 0.0 { 0.5 * sharp + 0.5 } else { 0.0 };
         // No critical hits on the dragon.
         let damage = (damage + p.attack_bonus()).max(0.0) * (0.2 + (charge * charge) as f32 * 0.8)
             + sharp * charge as f32;
         let (at, survival) = (p.pos, p.survival());
+        let now = self.now();
         if let Some(p) = self.players.get_mut(&player) {
-            p.attack_reset = self.tick;
+            p.attack_reset = now;
             p.exhaustion += 0.1;
         }
         let hurt = self.hurt_dragon(damage, part == HEAD, Some(player));

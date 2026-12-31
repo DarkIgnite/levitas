@@ -312,8 +312,11 @@ fn tidy_compound(c: &Compound, depth: usize) -> Result<Compound, String> {
             ),
             "separator" => tidy(value, depth + 1)?,
             "text" | "translate" | "fallback" | "selector" | "keybind" | "nbt" | "block"
-            | "entity" | "storage" | "insertion" | "font" | "sprite" | "atlas" => {
+            | "entity" | "storage" | "insertion" => {
                 value.as_str().map(|_| value.clone()).ok_or_else(bad)?
+            }
+            "font" | "sprite" | "atlas" => {
+                Tag::from(value.as_str().and_then(snbt::full_id).ok_or_else(bad)?)
             }
             "color" => match value.as_str() {
                 Some(name) if is_color(name) => value.clone(),
@@ -342,10 +345,7 @@ fn tidy_compound(c: &Compound, depth: usize) -> Result<Compound, String> {
                 };
                 value.clone()
             }
-            "player" => match value {
-                Tag::String(_) | Tag::Compound(_) => value.clone(),
-                _ => return Err(bad()),
-            },
+            "player" => tidy_profile(value).ok_or_else(bad)?,
             "click_event" => Tag::Compound(tidy_click(value).ok_or_else(bad)?),
             "hover_event" => Tag::Compound(tidy_hover(value, depth)?),
             // `type`, `source` and `object` follow from the rest, and a wrong one would throw
@@ -355,6 +355,46 @@ fn tidy_compound(c: &Compound, depth: usize) -> Result<Compound, String> {
         out.insert(key, value);
     }
     Ok(out)
+}
+
+/// The profile of the player a component shows the face of, in the format of the
+/// `profile` item component; clients refuse others by leaving.
+fn tidy_profile(tag: &Tag) -> Option<Tag> {
+    let is_name = |n: &str| n.len() <= 16 && n.bytes().all(|b| (0x21..0x7f).contains(&b));
+    let c = match tag {
+        Tag::String(name) => return is_name(name).then(|| tag.clone()),
+        tag => tag.as_compound()?,
+    };
+    let mut out = Compound::new();
+    for (key, value) in c.iter() {
+        let value = match key {
+            "name" => Tag::from(value.as_str().filter(|n| is_name(n))?),
+            "id" => match value {
+                Tag::IntArray(a) if a.len() == 4 => value.clone(),
+                _ => return None,
+            },
+            "texture" | "cape" | "elytra" => Tag::from(value.as_str().and_then(snbt::full_id)?),
+            "model" => Tag::from(value.as_str().filter(|m| matches!(*m, "wide" | "slim"))?),
+            "properties" => {
+                let all = value.as_list().filter(|l| l.len() <= 16)?;
+                let one = |p: &Tag| -> Option<Tag> {
+                    let p = p.as_compound()?;
+                    let text = |key: &str, most: usize| p.str(key).filter(|t| t.len() <= most);
+                    let mut out = Compound::new()
+                        .with("name", text("name", 64)?)
+                        .with("value", text("value", 32_767)?);
+                    if p.get("signature").is_some() {
+                        out.insert("signature", text("signature", 1024)?);
+                    }
+                    Some(out.into())
+                };
+                Tag::List(all.iter().map(one).collect::<Option<_>>()?)
+            }
+            _ => continue,
+        };
+        out.insert(key, value);
+    }
+    Some(out.into())
 }
 
 fn tidy_all(list: &[Tag], depth: usize) -> Result<Vec<Tag>, String> {
@@ -530,7 +570,6 @@ fn pretty_to(tag: &Tag, plain: bool, out: &mut Vec<Text>, depth: usize) {
     }
 }
 
-/// Writes components into packets.
 /// The translation keys of what the game itself puts on the screen.
 const PHRASES: [(&str, &str); 47] = [
     ("Crafting", "container.crafting"),

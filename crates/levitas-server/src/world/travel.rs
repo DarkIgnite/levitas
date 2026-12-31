@@ -164,9 +164,9 @@ impl World {
         player.using_spyglass = None;
         player.brushing = None;
         // Every dimension counts its own ticks: what is left of a wait goes along.
-        player.shield_ready = player.shield_ready.saturating_sub(self.tick);
-        player.pearl_ready = player.pearl_ready.saturating_sub(self.tick);
-        player.chorus_ready = player.chorus_ready.saturating_sub(self.tick);
+        player.shield_ready = player.shield_ready.saturating_sub(self.now());
+        player.pearl_ready = player.pearl_ready.saturating_sub(self.now());
+        player.chorus_ready = player.chorus_ready.saturating_sub(self.now());
         player.step = Default::default();
         player.fall_distance = 0.0;
         player.in_dimension = to;
@@ -196,10 +196,10 @@ impl World {
         } = arrival;
         super::wardens::read_tracker(self, player.profile.uuid, &player.saved_extra);
         let mut player = *player;
-        player.attack_reset = self.tick;
-        player.shield_ready += self.tick;
-        player.pearl_ready += self.tick;
-        player.chorus_ready += self.tick;
+        player.attack_reset = self.now();
+        player.shield_ready += self.now();
+        player.pearl_ready += self.now();
+        player.chorus_ready += self.now();
         player.in_dimension = self.dimension;
         // Operators may have changed while they were on the way.
         let level = crate::access::level_of(&player.profile.name, player.profile.uuid);
@@ -261,7 +261,7 @@ impl World {
             p.sent_pos = exit;
             p.center = center_of(exit);
         }
-        let until = self.tick + FIRST_MOVE_TICKS;
+        let until = self.now() + FIRST_MOVE_TICKS;
         let p = self.players.get_mut(&id).expect("just arrived");
         p.arrived = Some(until);
         p.yaw = p.yaw.rem_euclid(360.0);
@@ -311,7 +311,7 @@ impl World {
     /// Whether a move of player `id` to `pos` is one they made before they knew that
     /// they are in another dimension now.
     pub(super) fn stale_move(&mut self, id: i32, pos: [f64; 3]) -> bool {
-        let now = self.tick;
+        let now = self.now();
         let Some(p) = self.players.get_mut(&id) else {
             return true;
         };

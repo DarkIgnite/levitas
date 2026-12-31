@@ -220,7 +220,7 @@ impl World {
     /// Throws what player `id` holds in `hand`, if it is something thrown. Returns
     /// whether it was.
     pub(super) fn throw_held(&mut self, id: i32, hand: i32) -> bool {
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get(&id) else {
             return false;
         };
@@ -402,7 +402,7 @@ impl World {
         if self.chunks.contains_key(&(cx, cz)) && !self.tick.is_multiple_of(PEARL_TICKET_TICKS) {
             return true;
         }
-        self.crossing.hold((cx, cz), self.tick);
+        self.crossing.hold((cx, cz), self.now());
         self.ensure_chunk(cx, cz)
     }
 

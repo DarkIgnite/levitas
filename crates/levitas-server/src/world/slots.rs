@@ -205,6 +205,10 @@ impl World {
                 p.inventory.carried = stack;
             } else if let Some(i) = player_slot(p, slot) {
                 p.inventory.slots[i] = stack;
+                if (1..=4).contains(&i) {
+                    let made = self.recipes.craft(&p.inventory.slots[1..5], 2);
+                    p.inventory.slots[0] = made;
+                }
             }
             let content = p.inventory.content_packet();
             self.send(id, content);
@@ -301,7 +305,16 @@ impl World {
         pos: BlockPos,
         slots: &str,
     ) -> Option<Vec<(String, Stack)>> {
-        let there = self.block_entities.get(&pos)?.stacks();
+        // One that nobody has opened yet is not there, but would be empty.
+        let unopened;
+        let entity = match self.block_entities.get(&pos) {
+            Some(e) => e,
+            None => {
+                unopened = BlockEntity::for_block(self.loaded_block(pos)?)?;
+                &unopened
+            }
+        };
+        let there = entity.stacks();
         if there.is_empty() {
             return None;
         }
@@ -319,6 +332,13 @@ impl World {
 
     pub(super) fn put_into_block(&mut self, pos: BlockPos, slot: &str, stack: Stack) -> bool {
         let (row, n) = parts(slot);
+        if !self.block_entities.contains_key(&pos) {
+            let state = self.loaded_block(pos);
+            let new = state.and_then(BlockEntity::for_block);
+            if let Some(new) = new.filter(|e| !e.stacks().is_empty()) {
+                self.block_entities.insert(pos, new);
+            }
+        }
         let entity = self.block_entities.get_mut(&pos);
         let Some(s) = entity
             .and_then(|e| e.stacks_mut().get_mut(n))

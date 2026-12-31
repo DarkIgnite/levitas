@@ -16,6 +16,14 @@ use crate::data_paths::Path;
 
 /// How deep predicates and numbers may refer to others.
 const MAX_DEPTH: u32 = 32;
+/// How many predicates one may ask in all: those naming each other over and over would
+/// never come to an end.
+const MAX_ASKED: u32 = 10_000;
+
+thread_local! {
+    /// How many more the predicate being looked at may ask.
+    static LEFT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 /// The most trials of a binomial number.
 const MAX_TRIALS: i64 = 100_000;
 
@@ -102,7 +110,9 @@ fn one_of(registry: &str, want: &Value, id: &str) -> bool {
 
 /// Whether a predicate holds for an entity at a place.
 pub(super) fn holds(w: &World, p: &Value, id: Option<i32>, pos: [f64; 3], depth: u32) -> bool {
-    if depth > MAX_DEPTH {
+    let left = if depth == 0 { MAX_ASKED } else { LEFT.get() };
+    LEFT.set(left.saturating_sub(1));
+    if depth > MAX_DEPTH || left == 0 {
         return false;
     }
     let again = |p: &Value| holds(w, p, id, pos, depth + 1);

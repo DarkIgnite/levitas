@@ -87,7 +87,7 @@ impl World {
         let speed =
             tuned.apply(levitas_registry::attribute::ATTACK_SPEED, 4.0, speed.into()) as f32;
         let cooldown = p.attack_ticks(speed);
-        let charge = ((self.tick.saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
+        let charge = ((self.now().saturating_sub(p.attack_reset) as f64 + 0.5) / cooldown).min(1.0);
         let base_damage = (damage + p.attack_bonus()).max(0.0);
         let enchants = p.inventory.slots[slot].enchants;
         let mut damage = base_damage * (0.2 + (charge * charge) as f32 * 0.8)
@@ -110,8 +110,9 @@ impl World {
         let away = [-yaw.sin(), yaw.cos()];
         let attacker_pos = p.pos;
 
+        let now = self.now();
         let p = self.players.get_mut(&attacker).expect("player exists");
-        p.attack_reset = self.tick;
+        p.attack_reset = now;
         p.exhaustion += 0.1;
 
         let knockback = KNOCKBACK
@@ -274,7 +275,7 @@ impl World {
         hit.extend(
             self.players
                 .iter()
-                .filter(|(&id, p)| id != attacker && p.alive && near(p.pos, PLAYER_HEIGHT))
+                .filter(|(&id, p)| id != attacker && p.takes_part() && near(p.pos, PLAYER_HEIGHT))
                 .map(|(&id, _)| Target::Player(id)),
         );
         for other in hit.into_iter().filter(|&t| t != target) {

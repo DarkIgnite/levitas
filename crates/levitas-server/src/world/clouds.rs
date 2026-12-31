@@ -277,7 +277,7 @@ impl World {
                 .players
                 .iter()
                 .filter(|(&p_id, p)| {
-                    if !p.alive || cloud.reapplication_map.contains_key(&p_id) {
+                    if !p.takes_part() || cloud.reapplication_map.contains_key(&p_id) {
                         return false;
                     }
                     let dx = p.pos[0] - cloud.pos[0];

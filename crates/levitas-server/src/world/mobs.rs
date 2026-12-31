@@ -1440,6 +1440,7 @@ impl Mob {
         mob
     }
 
+    /// Full health.
     pub fn max_health(&self) -> f32 {
         let own = self.natural_health();
         let base = f64::from(own);
@@ -1461,7 +1462,8 @@ impl Mob {
         self.attributes.apply(id, own, own)
     }
 
-    /// Full health: tamed wolves have far more than wild ones.
+    /// Full health but for what `/attribute` changed: tamed wolves have far more than wild
+    /// ones.
     pub(super) fn natural_health(&self) -> f32 {
         if let Some(h) = &self.horse {
             h.max_health

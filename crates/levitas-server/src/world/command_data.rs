@@ -17,6 +17,9 @@ use crate::text::Text;
 
 /// The longest a string made by `/data modify ... string` or a list may get here.
 const MAX_PATHS: usize = 100_000;
+/// How deep and how large the data of one thing may get.
+const MAX_NESTED: usize = 500;
+const MAX_SIZE: usize = 20_000_000;
 
 pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
     match first {
@@ -181,6 +184,31 @@ async fn put(cx: &Cx, holder: &Holder, slot: String, stack: Stack) -> bool {
     }
 }
 
+/// Whether data can be saved and read again: vanilla allows 512 levels, of which files
+/// need a few themselves. It also has to stay within `left` values and letters, or what a
+/// function puts into itself again and again would take all memory there is.
+fn fits(tag: &Tag, depth: usize, left: &mut usize) -> bool {
+    let own = match tag {
+        Tag::String(s) => s.len(),
+        Tag::ByteArray(a) => a.len(),
+        Tag::IntArray(a) => a.len(),
+        Tag::LongArray(a) => a.len(),
+        _ => 1,
+    };
+    let Some(rest) = left.checked_sub(own).filter(|_| depth <= MAX_NESTED) else {
+        return false;
+    };
+    *left = rest;
+    match tag {
+        Tag::List(l) => l.iter().all(|t| fits(t, depth + 1, left)),
+        Tag::Compound(c) => c.iter().all(|(k, t)| {
+            *left = left.saturating_sub(k.len());
+            fits(t, depth + 1, left)
+        }),
+        _ => true,
+    }
+}
+
 fn no_change() -> Fail {
     fail(
         "commands.data.merge.failed",
@@ -220,6 +248,14 @@ async fn data(a: Args<'_>) -> Parsed<i32> {
     };
     if changed == 0 || new == old {
         return Err(no_change());
+    }
+    let mut left = MAX_SIZE;
+    if !new.iter().all(|(_, t)| fits(t, 1, &mut left)) {
+        return Err(fail(
+            "arguments.nbtpath.too_deep",
+            "Resulting NBT too deeply nested",
+            vec![],
+        ));
     }
     if let Holder::Entity(f) = &holder {
         if f.player {

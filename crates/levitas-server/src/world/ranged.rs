@@ -58,7 +58,7 @@ impl World {
     /// Using a crossbow (loading or shooting it) or a trident (starting the throw).
     /// Returns whether the item was one of them.
     pub(super) fn start_ranged(&mut self, id: i32, hand: i32) -> bool {
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get_mut(&id) else {
             return false;
         };
@@ -88,7 +88,7 @@ impl World {
     /// Letting go of use: a crossbow held long enough is loaded, a trident thrown (or
     /// ridden, with Riptide). Returns whether it was one of them.
     pub(super) fn release_ranged(&mut self, id: i32) -> bool {
-        let tick = self.tick;
+        let tick = self.now();
         let Some(p) = self.players.get(&id) else {
             return false;
         };

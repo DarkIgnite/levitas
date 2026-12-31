@@ -223,7 +223,7 @@ impl World {
         let near: Vec<(i32, f64)> = self
             .players
             .iter()
-            .filter(|(_, p)| p.alive)
+            .filter(|(_, p)| p.takes_part())
             .filter_map(|(&id, p)| {
                 let d = [p.pos[0] - at[0], p.pos[1] + 0.9 - at[1], p.pos[2] - at[2]];
                 let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();

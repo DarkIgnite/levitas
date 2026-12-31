@@ -260,7 +260,7 @@ impl World {
     /// and chunks nobody came out in lately go. A world without portals, or without
     /// anybody in them, hardly notices.
     pub(super) fn tick_crossings(&mut self) {
-        let now = self.tick;
+        let now = self.now();
         if !self.crossing.kept.is_empty() {
             self.crossing.kept.retain(|_, until| *until > now);
         }
@@ -311,7 +311,7 @@ impl World {
     /// A player logs in. If they are already playing, that ends first: they are saved,
     /// and only then is their data read again, so nothing they carry is doubled.
     pub(super) fn log_in(&mut self, login: Login) {
-        self.try_login(self.tick, login);
+        self.try_login(self.now(), login);
     }
 
     fn try_login(&mut self, since: u64, login: Login) {
@@ -338,7 +338,7 @@ impl World {
             return self.join(id, profile, out, route, settings);
         }
         // Again and again, should they be between two dimensions just now.
-        if (self.tick - since).is_multiple_of(20) {
+        if (self.now() - since).is_multiple_of(20) {
             let name = login.profile.name.clone();
             let why = crate::text::Text::tr(
                 "multiplayer.disconnect.duplicate_login",
@@ -683,7 +683,7 @@ impl World {
     /// Whether the chunk at `pos` is in memory, asking for it if it is not.
     fn ready_at(&mut self, pos: [f64; 3]) -> bool {
         let (cx, cz) = cell_of(pos).chunk();
-        self.crossing.hold((cx, cz), self.tick);
+        self.crossing.hold((cx, cz), self.now());
         self.ensure_chunk(cx, cz)
     }
 
@@ -721,7 +721,7 @@ impl World {
         for dx in -1..=1 {
             for dz in -1..=1 {
                 let c = (chunk.0 + dx, chunk.1 + dz);
-                self.crossing.hold(c, self.tick);
+                self.crossing.hold(c, self.now());
                 self.ensure_chunk(c.0, c.1);
             }
         }
@@ -888,7 +888,7 @@ impl World {
     /// then.
     pub(super) fn begin_stopping(&mut self, done: Option<oneshot::Sender<()>>) {
         let new = self.crossing.stop.is_none();
-        let (since, open) = (self.tick, self.links.keys().copied().collect());
+        let (since, open) = (self.now(), self.links.keys().copied().collect());
         let stop = self.crossing.stop.get_or_insert_with(|| Stop {
             since,
             open,

@@ -75,12 +75,16 @@ impl World {
 
     /// Loads forced chunks that are not there, those of generated terrain when it is ready.
     pub(super) fn tick_forced(&mut self) {
-        if self.forced.is_empty() || !self.tick.is_multiple_of(LOOK_TICKS) {
+        if self.forced.is_empty() || !self.now().is_multiple_of(LOOK_TICKS) {
             return;
         }
-        let missing = self.forced.iter().find(|c| !self.chunks.contains_key(c));
-        // One at a time: reading or making them takes a while.
-        if let Some(&(x, z)) = missing {
+        // One at a time: reading or making them takes a while. In turns, so that one that
+        // does not come keeps no others waiting.
+        let missing = || self.forced.iter().filter(|c| !self.chunks.contains_key(c));
+        let Some(turn) = (self.now() / LOOK_TICKS).checked_rem(missing().count() as u64) else {
+            return;
+        };
+        if let Some(&(x, z)) = missing().nth(turn as usize) {
             self.ensure_chunk(x, z);
         }
     }

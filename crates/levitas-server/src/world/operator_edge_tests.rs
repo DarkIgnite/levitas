@@ -1,0 +1,427 @@
+//! Commands and game modes where they are easily got wrong: a frozen game, functions of
+//! every tick, data that has no end, saves of vanilla, and players only watching.
+
+use std::time::Duration;
+
+use super::command_tests::{join, run, world};
+use super::mobs::MobKind;
+use super::operator_tests::{script, ticks, A, B};
+use super::*;
+
+/// Puts a data pack into the world's folder and reads it.
+fn pack(w: &mut World, files: &[(&str, &str)]) {
+    let dir = w.dir.join("datapacks/one");
+    let meta = ("pack.mcmeta", r#"{"pack":{"description":"Mine"}}"#);
+    for (name, text) in files.iter().chain([&meta]) {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    w.functions.load(&w.dir, None);
+}
+
+#[test]
+fn tick_functions_run_once_a_tick_and_rest_in_a_frozen_game() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    run(&mut w, a, "scoreboard objectives add x dummy");
+    let up = "scoreboard players add #n x 1";
+    pack(
+        &mut w,
+        &[
+            ("data/t/function/up.mcfunction", up),
+            (
+                "data/minecraft/tags/function/tick.json",
+                r#"{"values":["t:up"]}"#,
+            ),
+        ],
+    );
+    ticks(&mut w, 10);
+    script(
+        &mut w,
+        a,
+        &[
+            ("scoreboard players get #n x", "#n has 10 "),
+            ("tick freeze", "frozen"),
+        ],
+    );
+    for _ in 0..10 {
+        w.paced_tick();
+    }
+    script(
+        &mut w,
+        a,
+        &[
+            ("scoreboard players get #n x", "#n has 10 "),
+            ("tick unfreeze", "running"),
+        ],
+    );
+    w.paced_tick();
+    script(&mut w, a, &[("scoreboard players get #n x", "#n has 11 ")]);
+}
+
+#[test]
+fn players_go_on_in_a_frozen_game() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    script(
+        &mut w,
+        a,
+        &[
+            ("gamemode survival", ""),
+            ("effect give @s speed 2", "Applied"),
+            ("tick freeze", "frozen"),
+        ],
+    );
+    let (ground, before) = (BlockPos::new(1, -61, 1), w.tick);
+    let dig = |w: &mut World, status| {
+        w.handle(Event::Dig {
+            id: a,
+            status,
+            pos: ground,
+            sequence: 1,
+        });
+    };
+    dig(&mut w, 0);
+    for _ in 0..30 {
+        w.paced_tick();
+    }
+    dig(&mut w, 2);
+    assert_eq!(w.block(ground), block::AIR, "mined in time");
+    assert!(!w.players[&a].effects.is_empty());
+    for _ in 0..20 {
+        w.paced_tick();
+    }
+    assert!(w.players[&a].effects.is_empty(), "the effect ran out");
+    // The void takes its time.
+    let p = w.players.get_mut(&a).unwrap();
+    p.pos = [0.5, -200.0, 0.5];
+    p.health = 20.0;
+    for _ in 0..20 {
+        w.paced_tick();
+    }
+    let health = w.players[&a].health;
+    assert!((8.0..20.0).contains(&health), "{health}");
+    assert_eq!(w.tick, before, "the rest stood still");
+}
+
+#[test]
+fn a_frozen_world_is_saved_all_the_same() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    script(
+        &mut w,
+        a,
+        &[
+            ("scoreboard objectives add kept dummy", "Created"),
+            ("tick freeze", "frozen"),
+        ],
+    );
+    let file = w.dir.join("data/minecraft/scoreboard.dat");
+    let _ = std::fs::remove_file(&file);
+    for _ in 0..=AUTOSAVE_TICKS {
+        w.paced_tick();
+    }
+    assert!(file.exists());
+}
+
+#[test]
+fn nobody_is_idle_for_what_they_did_before_the_timeout_was_set() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let long_ago = std::time::Instant::now().checked_sub(Duration::from_secs(300));
+    let Some(long_ago) = long_ago else {
+        return; // this computer has just started
+    };
+    w.players.get_mut(&a).unwrap().active = long_ago;
+    w.pace.set_idle_minutes(0);
+    let moves = Event::Move {
+        id: a,
+        pos: Some([1.0, -60.0, 0.5]),
+        rot: None,
+        on_ground: true,
+    };
+    w.is_active(&moves);
+    w.pace.set_idle_minutes(1);
+    ticks(&mut w, 20);
+    assert!(!w.players[&a].kicked, "just moved");
+    w.players.get_mut(&a).unwrap().active = long_ago;
+    ticks(&mut w, 20);
+    assert!(w.players[&a].kicked, "idle now");
+}
+
+#[test]
+fn data_put_into_itself_comes_to_an_end() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    run(&mut w, a, "data modify storage t:deep a set value 1");
+    let mut said = String::new();
+    for _ in 0..600 {
+        said = run(
+            &mut w,
+            a,
+            "data modify storage t:deep a set from storage t:deep",
+        );
+    }
+    assert!(said.contains("too deeply nested"), "{said}");
+    // It can still be read when the server starts again.
+    let dir = w.dir.clone();
+    w.board.save(&dir);
+    let again = scoreboard::Shared::default();
+    again.load(&dir);
+    assert!(again.lock().storage.contains_key("t:deep"));
+
+    // Twice as much each time, which would soon be more than any computer has.
+    run(&mut w, a, "data modify storage t:big l set value [1]");
+    let double = "data modify storage t:big l append from storage t:big l[]";
+    for _ in 0..30 {
+        said = run(&mut w, a, double);
+        if said.contains("too deeply nested") {
+            break;
+        }
+    }
+    assert!(said.contains("too deeply nested"), "{said}");
+}
+
+#[test]
+fn storage_that_could_not_be_saved_is_saved_later() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    run(&mut w, a, "data modify storage t:s v set value 5");
+    run(&mut w, a, "random value 1..5 t:seq");
+    run(&mut w, a, "data modify storage ..:s v set value 5");
+    let dir = w.dir.join("later");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A file where the folder belongs.
+    std::fs::write(dir.join("data"), "").unwrap();
+    w.board.save(&dir);
+    w.sequences.save(&dir);
+    std::fs::remove_file(dir.join("data")).unwrap();
+    w.board.save(&dir);
+    w.sequences.save(&dir);
+    let again = scoreboard::Shared::default();
+    again.load(&dir);
+    assert_eq!(again.lock().storage["t:s"].int("v"), Some(5));
+    assert!(storage::saved_data(&dir, "random_sequences").is_some());
+    assert!(!dir.join("command_storage.dat").exists(), "outside of data");
+}
+
+#[test]
+fn predicates_naming_each_other_come_to_an_end() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    pack(
+        &mut w,
+        &[
+            (
+                "data/t/predicate/a.json",
+                r#"{"condition":"any_of","terms":["t:b","t:b","t:b"]}"#,
+            ),
+            (
+                "data/t/predicate/b.json",
+                r#"{"condition":"any_of","terms":["t:a","t:a","t:a"]}"#,
+            ),
+            (
+                "data/t/predicate/c.json",
+                r#"[{"condition":"random_chance","chance":1},"t:d"]"#,
+            ),
+            (
+                "data/t/predicate/d.json",
+                r#"{"condition":"inverted","term":{"condition":"any_of","terms":[]}}"#,
+            ),
+        ],
+    );
+    script(
+        &mut w,
+        a,
+        &[
+            ("execute if predicate t:a run say yes", ""),
+            ("execute if predicate t:a", "failed"),
+            ("execute if predicate t:c", "passed"),
+        ],
+    );
+}
+
+#[test]
+fn modifiers_of_effects_are_not_kept_from_vanilla_saves() {
+    let nbt = crate::snbt::parse(
+        "{attributes:[{id:\"minecraft:movement_speed\",base:0.1d,modifiers:[\
+         {id:\"minecraft:effect.speed\",amount:0.4d,operation:\"add_multiplied_total\"},\
+         {id:\"my:own\",amount:0.5d,operation:\"add_multiplied_total\"}]},\
+         {id:\"minecraft:armor\",base:0d,modifiers:[\
+         {id:\"minecraft:covered\",amount:20d,operation:\"add_value\"}]}]}",
+    )
+    .unwrap();
+    let speed = levitas_registry::attribute::MOVEMENT_SPEED;
+    let armor = levitas_registry::attribute::ARMOR;
+    let read = command_attributes::Tuned::read(nbt.as_compound().unwrap(), |id| {
+        if id == speed {
+            0.1
+        } else {
+            0.0
+        }
+    });
+    let v = read.apply(speed, 0.1, 0.1);
+    assert!((v - 0.15).abs() < 1e-9, "{v}");
+    assert_eq!(read.apply(armor, 0.0, 0.0), 0.0);
+}
+
+#[test]
+fn spectators_are_not_in_the_way() {
+    let mut w = world();
+    let (a, b) = (
+        join(&mut w, "Anna", A),
+        join(&mut w, "Ben", [8.5, -60.0, 8.5]),
+    );
+    script(
+        &mut w,
+        b,
+        &[
+            ("gamemode survival Anna", ""),
+            ("gamemode spectator Anna", ""),
+            ("summon arrow 0.5 -57 0.5 {Motion:[0d,-1d,0d]}", "Summoned"),
+            (
+                "summon area_effect_cloud 0.5 -60 0.5 {Radius:3f,Duration:100,WaitTime:0,\
+                 potion_contents:{potion:\"minecraft:long_swiftness\"}}",
+                "Summoned",
+            ),
+        ],
+    );
+    ticks(&mut w, 30);
+    assert_eq!(w.players[&a].health, 20.0);
+    assert!(w.players[&a].effects.is_empty());
+    let arrow = w.arrows.values().next().expect("it flew through her");
+    assert!(arrow.pos[1] < -59.5, "{:?}", arrow.pos);
+}
+
+#[test]
+fn chests_nobody_opened_yet_have_slots() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let pos = BlockPos::new(3, -60, 3);
+    w.set_block(
+        pos,
+        levitas_registry::BlockInfo::by_name("minecraft:chest")
+            .unwrap()
+            .default_state,
+    );
+    w.block_entities.remove(&pos);
+    script(
+        &mut w,
+        a,
+        &[
+            ("execute if items block 3 -60 3 container.* stone", "failed"),
+            (
+                "item replace block 3 -60 3 container.4 with stone 7",
+                "Replaced",
+            ),
+            ("execute if items block 3 -60 3 container.4 stone", "7"),
+            (
+                "item replace block 3 -61 3 container.4 with stone 7",
+                "not a container",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn clearing_and_filling_a_grid_renews_what_it_makes() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    let count = |w: &World| w.players[&a].inventory.slots[0].count;
+    script(
+        &mut w,
+        a,
+        &[(
+            "item replace entity @s player.crafting.0 with oak_log",
+            "Replaced",
+        )],
+    );
+    assert_eq!(count(&w), 4, "planks");
+    // What the grid would make is nothing she has.
+    script(
+        &mut w,
+        a,
+        &[
+            ("clear @s oak_planks", "No items"),
+            ("clear @s oak_log", "Removed 1 "),
+        ],
+    );
+    assert_eq!(count(&w), 0);
+}
+
+#[test]
+fn a_mob_stays_seated_and_what_it_is_when_its_data_changes() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", A);
+    script(
+        &mut w,
+        a,
+        &[
+            ("summon chicken 4 -60 4 {NoAI:1b}", "Summoned"),
+            ("summon zombie 4 -60 4", "Summoned"),
+            (
+                "ride @e[type=zombie,limit=1] mount @e[type=chicken,limit=1]",
+                "started riding",
+            ),
+            (
+                "data merge entity @e[type=chicken,limit=1] {id:\"minecraft:cow\",Tags:[\"c\"]}",
+                "Modified",
+            ),
+            (
+                "data merge entity @e[type=zombie,limit=1] {Tags:[\"z\"]}",
+                "Modified",
+            ),
+            ("execute if entity @e[type=chicken,tag=c]", "passed"),
+            (
+                "execute as @e[tag=z] on vehicle if entity @s[type=chicken]",
+                "passed",
+            ),
+            (
+                "execute as @e[tag=c] on passengers if entity @s[type=zombie]",
+                "passed",
+            ),
+            (
+                "data merge entity @e[tag=c,limit=1] {Health:0f}",
+                "Modified",
+            ),
+            ("execute if entity @e[tag=c]", "failed"),
+        ],
+    );
+    assert_eq!(
+        w.mobs
+            .values()
+            .filter(|m| m.kind == MobKind::Chicken && m.alive())
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn bad_faces_sprites_and_fonts_reach_no_client() {
+    let mut w = world();
+    let a = join(&mut w, "Anna", B);
+    for bad in [
+        "{sprite:\"Bad Sprite\"}",
+        "{sprite:\"a\",atlas:\"No!\"}",
+        "{text:\"a\",font:\"NO WAY\"}",
+        "{player:{id:\"x\"}}",
+        "{player:{name:\"far too long for a name\"}}",
+        "{player:{properties:[{name:\"textures\"}]}}",
+        "{player:\"two words\"}",
+    ] {
+        let tag = crate::snbt::parse(bad).unwrap();
+        assert!(crate::text::Text::from_tag(&tag).is_err(), "{bad}");
+        let said = run(&mut w, a, &format!("tellraw @s {bad}"));
+        assert!(said.contains("[HERE]") || said.contains("nvalid"), "{said}");
+    }
+    for fine in [
+        "{sprite:\"block/stone\"}",
+        "{player:\"Notch\"}",
+        "{player:{name:\"Notch\",id:[I;1,2,3,4],properties:[{name:\"textures\",value:\"e\"}]}}",
+        "{text:\"a\",font:\"minecraft:alt\"}",
+    ] {
+        let tag = crate::snbt::parse(fine).unwrap();
+        assert!(crate::text::Text::from_tag(&tag).is_ok(), "{fine}");
+    }
+}

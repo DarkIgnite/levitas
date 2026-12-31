@@ -212,6 +212,16 @@ impl Ghast {
     }
 }
 
+/// Those riding one stay on when its data changes (`entity_data.rs`).
+pub(super) fn keep_riders(old: &Mob, new: &mut Mob) {
+    let ghast = |k: &Mob| k.kin.as_ref()?.downcast_ref::<Ghast>().map(|g| g.riders);
+    let riders = ghast(old).filter(|r| !r.is_empty());
+    let new = new.kin.as_mut().and_then(|k| k.downcast_mut::<Ghast>());
+    if let (Some(riders), Some(new)) = (riders, new) {
+        new.riders = riders;
+    }
+}
+
 /// A lead came off it: its home is where it is now.
 pub(super) fn lead_off(mob: &mut Mob) {
     let at = mob.pos;

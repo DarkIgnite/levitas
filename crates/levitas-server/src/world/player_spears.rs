@@ -83,7 +83,7 @@ fn reach(p: &Player) -> (f64, f64) {
 
 /// The player, or what they steer, went from `before` to where they are now.
 pub(super) fn stepped(w: &mut World, id: i32, before: [f64; 3]) {
-    let tick = w.tick;
+    let tick = w.now();
     if let Some(p) = w.players.get_mut(&id) {
         let step: [f64; 3] = std::array::from_fn(|i| p.pos[i] - before[i]);
         if step != [0.0; 3] {
@@ -130,7 +130,7 @@ fn velocity(w: &World, id: i32) -> [f64; 3] {
         };
         steers = driver.and_then(|d| w.players.get(&d)).unwrap_or(p);
     }
-    if w.tick < steers.step.1 + STEP_TICKS {
+    if w.now() < steers.step.1 + STEP_TICKS {
         steers.step.0
     } else {
         [0.0; 3]
@@ -224,7 +224,7 @@ fn middle(b: BlockPos) -> [f64; 3] {
 
 /// A player jabs with the spear in their main hand.
 pub(super) fn jab(w: &mut World, id: i32) {
-    let tick = w.tick;
+    let tick = w.now();
     let Some(p) = w.players.get(&id) else {
         return;
     };
@@ -346,7 +346,7 @@ fn lunge(w: &mut World, id: i32, enchants: &Enchantments, dir: [f64; 3]) {
 
 /// Lowers the spear in `hand` for a charge. Returns whether there is one.
 pub(super) fn lower(w: &mut World, id: i32, hand: i32) -> bool {
-    let tick = w.tick;
+    let tick = w.now();
     let Some(p) = w.players.get_mut(&id) else {
         return false;
     };
@@ -401,7 +401,7 @@ pub(super) fn tick(w: &mut World) {
         let Some(k) = k else {
             continue;
         };
-        if let Some(t) = (w.tick - l.since).checked_sub(u64::from(k.delay)) {
+        if let Some(t) = (w.now() - l.since).checked_sub(u64::from(k.delay)) {
             strike(w, id, &mut l, k, t as u32);
         }
         // Thorns may have killed them.
@@ -415,7 +415,7 @@ fn strike(w: &mut World, id: i32, l: &mut Lowered, k: Kinetic, t: u32) {
     if t > k.damage.ticks {
         return;
     }
-    let now = w.tick;
+    let now = w.now();
     l.struck.retain(|&(_, when)| now < when + AGAIN);
     let p = &w.players[&id];
     let (from, dir) = aim(w, p);

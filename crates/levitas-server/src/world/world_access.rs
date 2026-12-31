@@ -5,6 +5,7 @@
 use levitas_nbt::{Compound, Tag};
 
 use super::command_players::ItemTest;
+use super::containers::View;
 use super::survival::Damage;
 use super::*;
 
@@ -24,6 +25,16 @@ impl mobs::Mob {
 
     pub(super) fn owner_uuid(&self) -> Option<u128> {
         self.owner
+    }
+}
+
+/// The slot of a window's own grid that shows what it would make.
+fn result_slot(view: View) -> Option<usize> {
+    match view {
+        View::Anvil(_) | View::Grindstone(_) | View::Cartography(_) | View::Merchant(_) => Some(2),
+        View::Stonecutter(_) => Some(1),
+        View::Smithing(_) | View::Loom(_) => Some(3),
+        _ => None,
     }
 }
 
@@ -326,10 +337,12 @@ impl World {
         };
         let most = limit.map_or(i64::MAX, i64::from);
         let mut taken = 0i64;
+        // What a grid would make is not there yet.
+        let result = p.open.as_ref().and_then(|o| result_slot(o.view));
         let open = p.open.as_mut().map(|o| &mut o.grid[..]).unwrap_or_default();
-        let all = p
-            .inventory
-            .slots
+        let open = open.iter_mut().enumerate();
+        let open = open.filter(|(i, _)| Some(*i) != result).map(|(_, s)| s);
+        let all = p.inventory.slots[1..]
             .iter_mut()
             .chain(std::iter::once(&mut p.inventory.carried))
             .chain(open);
@@ -353,6 +366,16 @@ impl World {
             }
         }
         if taken > 0 && most != 0 {
+            p.inventory.slots[0] = self.recipes.craft(&p.inventory.slots[1..5], 2);
+            if let Some(o) = &mut p.open {
+                if matches!(o.view, View::Crafting) {
+                    o.result = self.recipes.craft(&o.grid, 3);
+                }
+                // The others show theirs again with the next item put in.
+                if let Some(i) = result {
+                    o.grid[i] = Stack::EMPTY;
+                }
+            }
             let content = p.inventory.content_packet();
             let open = p.open.as_ref().map(|o| (o.window, o.view));
             self.send(id, content);

@@ -8,7 +8,7 @@ use super::mobs::MobKind;
 use super::*;
 
 /// Runs lines and checks that what is said holds what is expected.
-fn script(w: &mut World, id: i32, lines: &[(&str, &str)]) {
+pub(super) fn script(w: &mut World, id: i32, lines: &[(&str, &str)]) {
     for (line, expected) in lines {
         let said = run(w, id, line);
         assert!(said.contains(expected), "/{line} said: {said}");
@@ -16,7 +16,7 @@ fn script(w: &mut World, id: i32, lines: &[(&str, &str)]) {
 }
 
 /// The packets of one kind a player got, without length and ID; all others are dropped.
-fn packets(frames: &mut mpsc::Receiver<Frame>, kind: i32) -> Vec<Vec<u8>> {
+pub(super) fn packets(frames: &mut mpsc::Receiver<Frame>, kind: i32) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     while let Ok(f) = frames.try_recv() {
         let mut r = Reader::new(&f);
@@ -28,7 +28,7 @@ fn packets(frames: &mut mpsc::Receiver<Frame>, kind: i32) -> Vec<Vec<u8>> {
     out
 }
 
-fn ticks(w: &mut World, n: usize) {
+pub(super) fn ticks(w: &mut World, n: usize) {
     for _ in 0..n {
         w.tick();
     }
@@ -38,8 +38,8 @@ fn hit(w: &mut World, by: i32, target: i32) {
     w.handle(Event::Attack { id: by, target });
 }
 
-const A: [f64; 3] = [0.5, -60.0, 0.5];
-const B: [f64; 3] = [2.0, -60.0, 0.5];
+pub(super) const A: [f64; 3] = [0.5, -60.0, 0.5];
+pub(super) const B: [f64; 3] = [2.0, -60.0, 0.5];
 
 #[test]
 fn objectives_count_what_happens() {
