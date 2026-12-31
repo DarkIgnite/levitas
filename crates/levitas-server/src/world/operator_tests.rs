@@ -874,3 +874,43 @@ fn short_forms_of_old_still_work() {
         ],
     );
 }
+
+/// The scoreboard is the server's: whoever is in the Nether sees what changes in the
+/// Overworld, and the other way round.
+#[tokio::test]
+async fn the_scoreboard_is_the_same_in_every_dimension() {
+    let mut realm = super::crossing_tests::Realm::new(super::crossing_tests::temp_dir(), 64);
+    let (a, mut fa, _ra) = realm.player(Dimension::Overworld, "Anna", A);
+    let (b, mut fb, _rb) = realm.player(Dimension::Nether, "Ben", B);
+    for d in [Dimension::Overworld, Dimension::Nether] {
+        realm.at(d).chunk(0, 0);
+    }
+    let over = realm.at(Dimension::Overworld);
+    over.players.get_mut(&a).unwrap().level = 4;
+    let nether = realm.at(Dimension::Nether);
+    nether.players.get_mut(&b).unwrap().level = 4;
+    realm.tick(2).await;
+    let over = realm.at(Dimension::Overworld);
+    script(
+        over,
+        a,
+        &[
+            ("scoreboard objectives add n dummy", "Created"),
+            ("scoreboard objectives setdisplay sidebar n", "display"),
+        ],
+    );
+    run(over, a, "scoreboard players set Ben n 4");
+    realm.tick(3).await;
+    assert_eq!(packets(&mut fb, clientbound::SET_SCORE).len(), 1);
+
+    let nether = realm.at(Dimension::Nether);
+    run(nether, b, "scoreboard players add Ben n 3");
+    realm.tick(3).await;
+    assert_eq!(packets(&mut fb, clientbound::SET_SCORE).len(), 1);
+    let over = realm.at(Dimension::Overworld);
+    // Ben is asked for in his own world, so the answer takes a moment.
+    run(over, a, "scoreboard players get Ben n");
+    realm.tick(1).await;
+    let said = told(&mut fa);
+    assert!(said.contains("Ben has 7"), "{said}");
+}

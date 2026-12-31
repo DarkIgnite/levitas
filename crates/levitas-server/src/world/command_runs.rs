@@ -345,7 +345,7 @@ impl World {
                 Some(Ask::Do(Some(to), job)) if to != self.dimension => {
                     if self.links.contains_key(&to) {
                         run.next = Some(Ask::Do(Some(to), job));
-                        self.post(to, Event::Command2(run));
+                        self.post(to, Event::CommandRun(run));
                         return;
                     }
                     // The run finds that nobody did it.
@@ -360,7 +360,7 @@ impl World {
             let ask = lock(&run.slot).take();
             match ask {
                 Some(Ask::Wait) => {
-                    self.hold_event(Event::Command2(run));
+                    self.hold_event(Event::CommandRun(run));
                     return;
                 }
                 Some(ask) => run.next = Some(ask),

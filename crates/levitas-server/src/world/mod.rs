@@ -317,7 +317,7 @@ pub enum Event {
         owner: u128,
     },
     /// A command goes on here.
-    Command2(Box<command_runs::Run>),
+    CommandRun(Box<command_runs::Run>),
     /// Everything is to be saved now.
     Save,
     /// What time it is in the overworld.
@@ -1308,7 +1308,7 @@ impl World {
             Event::Cross(traveller) => self.entity_comes(traveller),
             Event::PearlsVanish { owner } => self.pearls_vanish(owner),
             Event::Pearl { owner, to, pos } => self.pearl_calls(owner, to, pos),
-            Event::Command2(run) => self.carry_on(run),
+            Event::CommandRun(run) => self.carry_on(run),
             Event::Save => self.save_all(),
             Event::Time { day_time, clocks } => self.clock_set(day_time, clocks),
             Event::WorldSpawn(pos, look) => {
