@@ -170,11 +170,7 @@ impl World {
             pos: p.pos,
             yaw: p.yaw,
             pitch: p.pitch,
-            level: if p.op {
-                admin::level_of(&p.profile.name, p.profile.uuid).max(2)
-            } else {
-                0
-            },
+            level: p.level,
             ..Source::console()
         })
     }

@@ -31,6 +31,7 @@ const FLAG_GLIDING: u8 = 0x80;
 const FLAG_SNEAKING: u8 = 0x02;
 const FLAG_SPRINTING: u8 = 0x08;
 const FLAG_SWIMMING: u8 = 0x10;
+const FLAG_INVISIBLE: u8 = 0x20;
 const DATA_POSE: u8 = 6;
 const SERIALIZER_POSE: i32 = 20;
 const POSE_STANDING: i32 = 0;
@@ -206,6 +207,9 @@ impl World {
         }
         if p.swimming {
             flags |= FLAG_SWIMMING;
+        }
+        if p.is_spectator() {
+            flags |= FLAG_INVISIBLE;
         }
         flags
     }

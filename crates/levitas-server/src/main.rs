@@ -38,6 +38,14 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tracing::{debug, info, warn};
 
+/// Waits for Ctrl-C, or an operator's `/stop`.
+async fn asked_to_stop() {
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = world::STOP.notified() => {}
+    }
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
@@ -105,7 +113,7 @@ async fn main() -> io::Result<()> {
                 info!("stopped");
                 return Ok(());
             }
-            _ = tokio::signal::ctrl_c() => {
+            () = asked_to_stop() => {
                 info!("stopping: saving the world");
                 let (done, saved) = oneshot::channel();
                 if world.send(world::Event::Shutdown { done }).await.is_ok() {

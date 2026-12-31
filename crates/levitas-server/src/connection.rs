@@ -118,6 +118,7 @@ pub struct Profile {
 
 pub async fn handle(stream: TcpStream, world: mpsc::Sender<Event>) -> io::Result<()> {
     stream.set_nodelay(true)?;
+    let address = stream.peer_addr()?.ip();
     let mut conn = Conn::new(stream);
 
     let packet = conn.read().await?;
@@ -129,7 +130,7 @@ pub async fn handle(stream: TcpStream, world: mpsc::Sender<Event>) -> io::Result
     match r.varint()? {
         INTENT_STATUS => status(&mut conn).await,
         INTENT_LOGIN | INTENT_TRANSFER => {
-            let Some(profile) = login(&mut conn, protocol).await? else {
+            let Some(profile) = login(&mut conn, protocol, address).await? else {
                 return Ok(());
             };
             configure(&mut conn).await?;
@@ -173,7 +174,7 @@ fn status_json() -> serde_json::Value {
 }
 
 /// Runs the login phase. Returns `None` if the client was turned away.
-async fn login(conn: &mut Conn, protocol: i32) -> io::Result<Option<Profile>> {
+async fn login(conn: &mut Conn, protocol: i32, address: IpAddr) -> io::Result<Option<Profile>> {
     let packet = conn.read().await?;
     let mut r = Reader::new(&packet);
     expect_id(&mut r, login_ids::serverbound::HELLO, "login start")?;
@@ -211,8 +212,9 @@ async fn login(conn: &mut Conn, protocol: i32) -> io::Result<Option<Profile>> {
 
     // Banned, not on the whitelist, or no room: turned away.
     let full = crate::world::online() >= crate::config::get().max_players as i32
-        && !crate::access::is_op(&name, uuid);
+        && !crate::access::may_overfill(&name, uuid);
     let refusal = crate::access::refusal(&name, uuid)
+        .or_else(|| crate::access::address_refusal(address))
         .or_else(|| full.then(|| "The server is full!".to_owned()));
     if let Some(reason) = refusal {
         info!(name, "turned away: {reason}");
@@ -243,6 +245,7 @@ async fn login(conn: &mut Conn, protocol: i32) -> io::Result<Option<Profile>> {
         login_ids::serverbound::LOGIN_ACKNOWLEDGED,
         "login acknowledged",
     )?;
+    crate::access::came_from(&name, address);
     info!(name, "logged in");
     Ok(Some(Profile {
         name,

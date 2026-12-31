@@ -746,7 +746,9 @@ impl World {
     /// Opens a container window on `view` for the player.
     pub(super) fn open_view(&mut self, id: i32, view: View, menu: i32, title: &str) {
         self.close_container(id);
-        if let Some(&(part, _)) = view.parts().first() {
+        // Nothing in the world takes notice of a spectator looking.
+        let unseen = self.players.get(&id).is_some_and(Player::is_spectator);
+        if let Some(&(part, _)) = view.parts().first().filter(|_| !unseen) {
             let state = self.block(part);
             self.piglins_guard(id, part, state);
         }
@@ -756,7 +758,7 @@ impl World {
             if let Some(entity) = BlockEntity::for_block(part_state) {
                 self.block_entities.entry(part).or_insert(entity);
             }
-            if let Some(entity) = self.block_entities.get_mut(&part) {
+            if let Some(entity) = self.block_entities.get_mut(&part).filter(|_| !unseen) {
                 let viewers = entity.viewers_mut();
                 viewers.insert(id);
                 first_viewer |= viewers.len() == 1;

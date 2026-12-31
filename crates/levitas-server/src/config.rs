@@ -31,6 +31,17 @@ pub struct Config {
     pub difficulty: String,
     /// How chunks are compressed in region files: `deflate`, `lz4` or `none`.
     pub region_file_compression: String,
+    /// The game mode of new players, by its number, and whether everyone gets it on
+    /// joining.
+    pub gamemode: u8,
+    pub force_gamemode: bool,
+    /// The permission level `/op` gives, and the one functions run with.
+    pub op_permission_level: u8,
+    pub function_permission_level: u8,
+    /// After how many minutes without doing anything a player is kicked; 0 for never.
+    pub player_idle_timeout: i32,
+    /// Whether players not on the whitelist are kicked once it is on.
+    pub enforce_whitelist: bool,
 }
 
 impl Default for Config {
@@ -54,6 +65,12 @@ impl Default for Config {
             // Vanilla's default; Levitas's own tests are written for Normal.
             difficulty: if cfg!(test) { "normal" } else { "easy" }.to_owned(),
             region_file_compression: "deflate".to_owned(),
+            gamemode: 0,
+            force_gamemode: false,
+            op_permission_level: 4,
+            function_permission_level: 2,
+            player_idle_timeout: 0,
+            enforce_whitelist: false,
         }
     }
 }
@@ -107,6 +124,12 @@ pub fn load(dir: &Path) -> &'static Config {
         "region-file-compression",
         defaults.region_file_compression.clone(),
     );
+    let gamemode = get_or("gamemode", "survival".to_owned());
+    let force_gamemode = get_or("force-gamemode", "false".to_owned());
+    let op_level = get_or("op-permission-level", "4".to_owned());
+    let function_level = get_or("function-permission-level", "2".to_owned());
+    let idle = get_or("player-idle-timeout", "0".to_owned());
+    let enforce_whitelist = get_or("enforce-whitelist", "false".to_owned());
     if !levitas_world::region::set_compression(region_compression.trim()) {
         warn!("{FILE}: region-file-compression={region_compression} is not deflate, lz4 or none, using deflate");
         region_compression = "deflate".to_owned();
@@ -133,6 +156,16 @@ pub fn load(dir: &Path) -> &'static Config {
         online_mode: online.trim() == "true",
         difficulty,
         region_file_compression: region_compression.trim().to_owned(),
+        gamemode: game_mode(&gamemode).unwrap_or_else(|| {
+            warn!("{FILE}: gamemode={gamemode} is not a game mode, using survival");
+            0
+        }),
+        force_gamemode: force_gamemode.trim() == "true",
+        op_permission_level: number("op-permission-level", op_level, 4).clamp(0, 4) as u8,
+        function_permission_level: number("function-permission-level", function_level, 2)
+            .clamp(1, 4) as u8,
+        player_idle_timeout: number("player-idle-timeout", idle, 0).clamp(0, 1_000_000) as i32,
+        enforce_whitelist: enforce_whitelist.trim() == "true",
     };
     if changed {
         if let Err(e) = fs::write(&path, write(&values)) {
@@ -142,6 +175,13 @@ pub fn load(dir: &Path) -> &'static Config {
         }
     }
     CONFIG.get_or_init(|| config)
+}
+
+/// A game mode by its name, or its number as old files have it.
+fn game_mode(text: &str) -> Option<u8> {
+    let names = ["survival", "creative", "adventure", "spectator"];
+    let text = text.trim();
+    (0..4u8).find(|&m| names[usize::from(m)] == text || m.to_string() == text)
 }
 
 /// A seed as vanilla reads it: a number, or any other text hashed like Java's

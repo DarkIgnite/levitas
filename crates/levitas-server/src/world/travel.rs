@@ -202,8 +202,8 @@ impl World {
         player.chorus_ready += self.tick;
         player.in_dimension = self.dimension;
         // Operators may have changed while they were on the way.
-        let op = crate::access::is_op(&player.profile.name, player.profile.uuid);
-        let op_changed = std::mem::replace(&mut player.op, op) != op;
+        let level = crate::access::level_of(&player.profile.name, player.profile.uuid);
+        let op_changed = std::mem::replace(&mut player.level, level) != level;
         self.forget_foreign_maps();
         self.players.insert(id, player);
         if op_changed && via != Via::Login {

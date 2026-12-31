@@ -80,6 +80,7 @@ mod fireballs;
 mod fish;
 mod fishing;
 mod fluids;
+mod forced_chunks;
 mod foxes;
 mod frogs;
 mod functions;
@@ -118,12 +119,15 @@ mod ocelots;
 mod orders;
 #[cfg(test)]
 mod orders_tests;
+mod pace;
 mod pandas;
 mod parrots;
+mod particles;
 mod pathfinding;
 mod piglins;
 mod piston;
 mod piston_push;
+mod placing;
 mod plates;
 mod player_looks;
 mod player_spears;
@@ -145,6 +149,7 @@ mod scoreboard;
 mod selectors;
 #[cfg(test)]
 mod sensing_tests;
+mod sequences;
 mod shelves;
 mod shields;
 mod shulker_boxes;
@@ -333,12 +338,12 @@ pub enum Event {
     /// Disconnect this player if they are here (kicked or banned elsewhere).
     Kick {
         name: String,
-        reason: String,
+        reason: Text,
     },
-    /// A player became or stopped being an operator.
+    /// A player has another permission level now.
     OpChanged {
         name: String,
-        op: bool,
+        level: u8,
     },
     Leave {
         id: i32,
@@ -576,14 +581,21 @@ pub fn spawn(dir: impl Into<PathBuf>, new: NewWorld) -> mpsc::Sender<Event> {
     let overworld_tx = senders[&Dimension::Overworld].clone();
     let tab = tablist::TabList::default();
     // The scoreboard and the data packs are the whole server's.
-    let (board, functions) = {
+    let (board, functions, sequences, pace) = {
         let first = &worlds[0].0;
-        (first.board.clone(), first.functions.clone())
+        (
+            first.board.clone(),
+            first.functions.clone(),
+            first.sequences.clone(),
+            first.pace.clone(),
+        )
     };
     for ((mut world, generated), (_, rx)) in worlds.into_iter().zip(channels) {
         world.tab = tab.clone();
         world.board = board.clone();
         world.functions = functions.clone();
+        world.sequences = sequences.clone();
+        world.pace = pace.clone();
         world.links = senders
             .iter()
             .filter(|(&d, _)| d != world.dimension)
@@ -688,8 +700,10 @@ struct Player {
     hazard_cooldown: u32,
     /// Where the player's connection sends its events; switched on changing dimension.
     route: Option<travel::Route>,
-    /// Whether the player is a server operator.
-    op: bool,
+    /// The player's permission level: 0, or up to 4 for operators.
+    level: u8,
+    /// When they last did something, for the idle timeout.
+    active: std::time::Instant,
     /// Ticks spent standing in a portal, and ticks until one may take them again.
     portal_ticks: u32,
     portal_cooldown: u32,
@@ -811,7 +825,8 @@ impl Player {
             fire_ticks: 0,
             hazard_cooldown: 0,
             route: None,
-            op: false,
+            level: 0,
+            active: std::time::Instant::now(),
             portal_ticks: 0,
             portal_cooldown: 0,
             pearl_ready: 0,
@@ -912,6 +927,15 @@ struct World {
     glance: scoreboard::Glance,
     /// Its data packs.
     functions: functions::Functions,
+    /// Random sequences by name.
+    sequences: sequences::Sequences,
+    /// How fast the game runs, and what this world made of it so far.
+    pace: pace::Pace,
+    runner: pace::Runner,
+    /// Chunks kept loaded by command.
+    forced: forced_chunks::Forced,
+    /// Whether a search for a structure or biome is under way.
+    searching: command_runs::Busy,
     /// Markers, interactions and displays.
     stills: HashMap<i32, entity_data::Still>,
     /// Nether portals in the chunks not in memory, for travellers to come out of.
@@ -1099,6 +1123,11 @@ impl World {
             board: Default::default(),
             glance: Default::default(),
             functions: Default::default(),
+            sequences: Default::default(),
+            pace: Default::default(),
+            runner: Default::default(),
+            forced: forced_chunks::load(&folder),
+            searching: Default::default(),
             stills: HashMap::new(),
             portals: portal_index::Portals::load(&folder),
             border: border::Border::load(&folder),
@@ -1183,6 +1212,7 @@ impl World {
         world.load_raids();
         if dimension == Dimension::Overworld {
             world.board.load(&world.dir);
+            world.sequences.load(&world.dir);
             world.functions.load(&world.dir, storage::data_packs(&world.dir).as_ref());
         }
         (world, generated)
@@ -1193,15 +1223,24 @@ impl World {
         mut events: mpsc::Receiver<Event>,
         mut generated: tokio::sync::mpsc::UnboundedReceiver<Vec<Generated>>,
     ) {
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut next = tokio::time::Instant::now();
         loop {
             tokio::select! {
                 event = events.recv() => match event {
                     Some(event) => self.handle(event),
                     None => return,
                 },
-                _ = tick.tick() => self.tick(),
+                () = tokio::time::sleep_until(next) => {
+                    let started = tokio::time::Instant::now();
+                    self.paced_tick();
+                    // Ticks missed are not made up for.
+                    let wait = self.runner.wait(&self.pace);
+                    next = (next + wait).max(started);
+                    if wait.is_zero() {
+                        // Even in a sprint the others get their turn.
+                        tokio::task::yield_now().await;
+                    }
+                }
                 Some(area) = generated.recv() => self.area_generated(area),
             }
             // What a click or a step set off works itself out before the next event.
@@ -1219,6 +1258,7 @@ impl World {
     }
 
     fn handle(&mut self, event: Event) {
+        self.is_active(&event);
         let Some(event) = self.allowed_to_spectators(event) else {
             return;
         };
@@ -1256,7 +1296,7 @@ impl World {
             }
             Event::Console { line } => self.console(&line),
             Event::Kick { name, reason } => self.kick_here(&name, &reason),
-            Event::OpChanged { name, op } => self.op_changed_here(&name, op),
+            Event::OpChanged { name, level } => self.level_changed_here(&name, level),
             Event::Leave { id } => self.leave(id),
             Event::Move {
                 id,
@@ -1501,14 +1541,17 @@ impl World {
         route: travel::Route,
         settings: (u8, u8),
     ) {
-        let op = crate::access::is_op(&profile.name, profile.uuid);
+        let level = crate::access::level_of(&profile.name, profile.uuid);
         let mut player = Player::new(profile, out, self.spawn);
         player.route = Some(route);
         (player.skin_parts, player.main_hand) = settings;
-        player.op = op;
+        player.level = level;
         ONLINE.fetch_add(1, Ordering::Relaxed);
         self.players.insert(id, player);
         let saved_in = self.load_player(id);
+        if crate::config::get().force_gamemode {
+            self.players.get_mut(&id).expect("joined").mode = gamemodes::default();
+        }
         let uuid = self.players[&id].profile.uuid;
         let saved = std::mem::take(&mut self.players.get_mut(&id).expect("joined").saved_extra);
         wardens::read_tracker(self, uuid, &saved);
@@ -1553,10 +1596,12 @@ impl World {
             .bool(crate::rules::bool("reduced_debug_info"))
             .bool(!crate::rules::bool("immediate_respawn")) // respawn screen
             .bool(crate::rules::bool("limited_crafting"));
+        let abilities = gamemodes::abilities_packet(&self.players[&id]);
         login = spawn_info(login, mode, self.dimension, self.players[&id].last_death)
             .bool(crate::config::get().online_mode)
             .bool(false); // enforces secure chat
         self.send(id, login);
+        self.send(id, abilities);
         self.send(id, admin::difficulty_packet());
         self.send(
             id,
@@ -1593,6 +1638,7 @@ impl World {
         self.send_status(id);
         self.send_time_and_weather(id);
         self.send_permissions(id);
+        self.send(id, self.pace.packet());
         let recipes = self.recipes.update_packet();
         self.send(id, recipes);
         self.sync_advancements(id, &[], true);
@@ -1827,7 +1873,7 @@ impl World {
             }
             self.send_player_flags(id);
         }
-        if on_ground && pos.is_some() {
+        if on_ground && pos.is_some() && !self.players[&id].is_spectator() {
             self.frost_walk(id);
         }
         let Some(p) = self.players.get_mut(&id) else {
@@ -1902,7 +1948,9 @@ impl World {
         let tool = p.inventory.held(p.held).item;
         let started = p.digging;
         match status {
-            DIG_START | DIG_FINISH if alive && self.is_off_limits(id, pos) => {
+            DIG_START | DIG_FINISH
+                if alive && (self.is_off_limits(id, pos) || !self.may_break(id, pos)) =>
+            {
                 let state = self.block(pos);
                 self.send(id, block_update(pos, state));
             }
@@ -2186,49 +2234,49 @@ impl World {
         }
     }
 
+    /// A tick as `/tick` wants it: in a frozen game only players go on.
+    fn paced_tick(&mut self) {
+        let started = std::time::Instant::now();
+        match self.runner.next(&self.pace) {
+            pace::Next::Tick => self.tick(),
+            pace::Next::Still => self.still_tick(),
+        }
+        self.runner.note(started.elapsed());
+        let over = self.runner.sprint_over(&self.pace);
+        if let Some((rate, each)) = over.filter(|_| self.dimension == Dimension::Overworld) {
+            let src = orders::Source::console();
+            let report = Text::tr(
+                "commands.tick.sprint.report",
+                "Sprint completed with %s ticks per second, or %s ms per tick",
+                vec![format!("{rate:.0}").into(), format!("{each:.2}").into()],
+            );
+            self.feedback(&src, &report, true);
+        }
+    }
+
+    /// What goes on in a frozen game: players move and are looked after, and commands run.
+    fn still_tick(&mut self) {
+        self.send_light_changes();
+        self.show_moves();
+        self.tick_survival();
+        self.tick_crossings();
+        self.tick_orders();
+        self.tick_cameras();
+        self.tick_board();
+        self.tell_news();
+        self.track_ground_entities();
+        self.tick_attributes();
+        player_looks::tick(self);
+        self.tick_idlers();
+    }
+
     /// Broadcasts entity movement and runs survival and item updates.
     fn tick(&mut self) {
         self.tick_redstone();
         self.tick += 1;
         player_looks::end_stale_uses(self);
         self.send_light_changes();
-        let mut packets = Vec::new();
-        for (&id, p) in self.players.iter_mut().filter(|(_, p)| p.moved && p.alive) {
-            p.moved = false;
-            let delta = [0, 1, 2].map(|i| ((p.pos[i] - p.sent_pos[i]) * 4096.0).round());
-            let movement = if delta.iter().all(|d| d.abs() <= f64::from(i16::MAX)) {
-                for (sent, d) in p.sent_pos.iter_mut().zip(delta) {
-                    *sent += d / 4096.0;
-                }
-                Writer::packet(clientbound::MOVE_ENTITY_POS_ROT)
-                    .varint(id)
-                    .varint(i32::from(p.on_ground)) // on the ground; no steps
-                    .i16(delta[0] as i16)
-                    .i16(delta[1] as i16)
-                    .i16(delta[2] as i16)
-                    .u8(angle(p.yaw))
-                    .u8(angle(p.pitch))
-            } else {
-                p.sent_pos = p.pos;
-                Writer::packet(clientbound::ENTITY_POSITION_SYNC)
-                    .varint(id)
-                    .varint(0) // a linear path
-                    .f64(p.pos[0])
-                    .f64(p.pos[1])
-                    .f64(p.pos[2])
-                    .f32(p.yaw)
-                    .f32(p.pitch)
-                    .bool(p.on_ground)
-            };
-            let head = Writer::packet(clientbound::ROTATE_HEAD)
-                .varint(id)
-                .u8(angle(p.yaw));
-            packets.push((id, movement));
-            packets.push((id, head));
-        }
-        for (id, packet) in packets {
-            self.broadcast(packet, Some(id));
-        }
+        self.show_moves();
         // In the order of the wiki (Tick, "Game process"): scheduled block ticks, fluids,
         // random ticks and block events, then entities, then block entities. Redstone
         // settles after each.
@@ -2277,6 +2325,10 @@ impl World {
         self.tick_potent_sulfur();
         self.tick_crossings();
         self.tick_orders();
+        self.tick_functions();
+        self.tick_cameras();
+        self.tick_forced();
+        self.tick_idlers();
         self.tick_border();
         self.tick_portals();
         self.tick_end_portals();
@@ -2310,11 +2362,55 @@ impl World {
         self.tick_daylight_detectors();
         self.tick_spawners();
         self.tick_redstone();
-        if self.tick.is_multiple_of(AUTOSAVE_TICKS) {
+        self.tick_board();
+        self.tell_news();
+        if self.tick.is_multiple_of(AUTOSAVE_TICKS) && self.pace.saves() {
             self.save_all();
         }
         if self.tick.is_multiple_of(UNLOAD_TICKS) {
             self.unload_unseen_chunks();
+            self.prune_tags();
+        }
+    }
+
+    /// Shows everyone where the players went.
+    fn show_moves(&mut self) {
+        let mut packets = Vec::new();
+        for (&id, p) in self.players.iter_mut().filter(|(_, p)| p.moved && p.alive) {
+            p.moved = false;
+            let delta = [0, 1, 2].map(|i| ((p.pos[i] - p.sent_pos[i]) * 4096.0).round());
+            let movement = if delta.iter().all(|d| d.abs() <= f64::from(i16::MAX)) {
+                for (sent, d) in p.sent_pos.iter_mut().zip(delta) {
+                    *sent += d / 4096.0;
+                }
+                Writer::packet(clientbound::MOVE_ENTITY_POS_ROT)
+                    .varint(id)
+                    .varint(i32::from(p.on_ground)) // on the ground; no steps
+                    .i16(delta[0] as i16)
+                    .i16(delta[1] as i16)
+                    .i16(delta[2] as i16)
+                    .u8(angle(p.yaw))
+                    .u8(angle(p.pitch))
+            } else {
+                p.sent_pos = p.pos;
+                Writer::packet(clientbound::ENTITY_POSITION_SYNC)
+                    .varint(id)
+                    .varint(0) // a linear path
+                    .f64(p.pos[0])
+                    .f64(p.pos[1])
+                    .f64(p.pos[2])
+                    .f32(p.yaw)
+                    .f32(p.pitch)
+                    .bool(p.on_ground)
+            };
+            let head = Writer::packet(clientbound::ROTATE_HEAD)
+                .varint(id)
+                .u8(angle(p.yaw));
+            packets.push((id, movement));
+            packets.push((id, head));
+        }
+        for (id, packet) in packets {
+            self.broadcast(packet, Some(id));
         }
     }
 

@@ -431,7 +431,7 @@ pub(super) fn item(p: &Value, s: &Stack) -> bool {
     })
 }
 
-fn block(w: &World, p: &Value, at: BlockPos) -> bool {
+pub(super) fn block(w: &World, p: &Value, at: BlockPos) -> bool {
     let Some(state) = w.loaded_block(at) else {
         return false;
     };
@@ -508,6 +508,15 @@ fn location(w: &World, p: &Value, pos: [f64; 3]) -> bool {
         "smokey" => want.as_bool() == Some(w.is_smoked(at)),
         _ => false,
     })
+}
+
+/// A number provider as commands write it: a number or `{"type":...}`. Those of data packs
+/// are not read, so a name is `None`.
+pub(super) fn provider(text: &str) -> Option<Value> {
+    match crate::snbt::parse(text).ok()? {
+        Tag::String(_) => None,
+        tag => Some(json_of(&tag)),
+    }
 }
 
 /// What a number provider provides: a number, one by its name, or `{"type":...}`. `None`

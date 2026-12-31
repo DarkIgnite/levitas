@@ -31,7 +31,7 @@ async fn stage() -> Stage {
         let w = realm.at(d);
         w.chunk(0, 0);
         for p in w.players.values_mut() {
-            p.op = true;
+            p.level = 4;
         }
     }
     Stage {
@@ -270,7 +270,7 @@ async fn players_about_to_appear_are_reached_once_they_do() {
 #[tokio::test]
 async fn only_operators_whisper_to_selectors() {
     let mut s = stage().await;
-    s.player(Dimension::Overworld, 0).op = false;
+    s.player(Dimension::Overworld, 0).level = 0;
     assert!(s.run("msg @a psst").await.contains("Selector not allowed"));
     assert!(!s.heard(1).contains("psst"));
     s.run("msg Ben psst").await;

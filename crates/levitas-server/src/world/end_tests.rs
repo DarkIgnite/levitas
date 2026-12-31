@@ -959,7 +959,7 @@ fn commands_find_the_dragon_and_its_crystals() {
     arena(&mut w);
     let player = join(&mut w, [0.5, 61.0, 20.5]);
     let p = w.players.get_mut(&player).unwrap();
-    p.op = true;
+    p.level = 4;
     for _ in 0..200 {
         w.tick_dragon_fight();
         if w.fight.as_ref().is_some_and(|f| f.dragon.is_some()) {

@@ -552,6 +552,7 @@ impl Player {
             .with("foodExhaustionLevel", self.exhaustion)
             .with("foodTickTimer", self.food_timer as i32)
             .with("playerGameType", i32::from(self.mode))
+            .with("abilities", super::gamemodes::abilities_nbt(self))
             .with("SelectedItemSlot", self.held as i32)
             .with("Inventory", inventory)
             .with("equipment", equipment);
@@ -578,8 +579,11 @@ impl Player {
         // Keep what Levitas does not manage (the ender chest, ...), minus what it
         // decides itself.
         let mut out = self.saved_extra.clone();
-        for key in ["respawn", "LastDeathLocation"] {
+        for key in ["respawn", "LastDeathLocation", "previousPlayerGameType"] {
             out.remove(key);
+        }
+        if let Some(mode) = self.previous_mode {
+            nbt.insert("previousPlayerGameType", i32::from(mode));
         }
         for key in super::parrots::SHOULDER_KEYS {
             out.remove(key);
@@ -595,9 +599,16 @@ impl Player {
     pub(super) fn load_nbt(&mut self, nbt: &Compound) {
         self.saved_extra = nbt.clone();
         super::parrots::read_nbt(self, nbt);
-        if let Some(mode) = nbt.int("playerGameType").filter(|m| (0..=1).contains(m)) {
+        if let Some(mode) = nbt.int("playerGameType").filter(|m| (0..=3).contains(m)) {
             self.mode = mode as u8;
         }
+        self.previous_mode = nbt
+            .int("previousPlayerGameType")
+            .filter(|m| (0..=3).contains(m))
+            .map(|m| m as u8);
+        let flying = nbt.compound("abilities").and_then(|a| a.int("flying"));
+        self.flying = self.mode == super::SPECTATOR
+            || (self.mode == super::GAME_MODE_CREATIVE && flying == Some(1));
         for (saved, stack) in items_from_nbt(nbt.list("Inventory").unwrap_or_default()) {
             let menu = match saved {
                 0..=8 => HOTBAR + saved,

@@ -75,6 +75,12 @@ impl World {
             return self.ack(id, sequence);
         }
 
+        // In adventure mode what follows takes an item made for this block.
+        if !self.may_place(id, slot, pos) {
+            self.resync_around(id, offset(pos, face));
+            return self.ack(id, sequence);
+        }
+
         if self.place_minecart(id, slot, pos)
             || self.place_hanging(id, slot, pos, face)
             || self.place_armor_stand(id, slot, pos, face)
@@ -165,7 +171,7 @@ impl World {
                     f64::from(pos.y) + f64::from(b[4]),
                     f64::from(pos.z) + f64::from(b[5]),
                 ];
-                self.players.values().filter(|p| p.alive).any(|p| {
+                self.players.values().filter(|p| p.alive && !p.is_spectator()).any(|p| {
                     let lo = [p.pos[0] - 0.3, p.pos[1], p.pos[2] - 0.3];
                     let hi = [p.pos[0] + 0.3, p.pos[1] + 1.8, p.pos[2] + 0.3];
                     (0..3).all(|i| min[i] < hi[i] && lo[i] < max[i])
@@ -194,6 +200,16 @@ impl World {
             return false;
         }
         let name = blocks::name(state);
+        let adjusts = matches!(
+            name,
+            "minecraft:daylight_detector"
+                | "minecraft:comparator"
+                | "minecraft:repeater"
+                | "minecraft:redstone_wire"
+        );
+        if adjusts && self.players.get(&id).is_some_and(|p| p.mode == GAME_MODE_ADVENTURE) {
+            return false;
+        }
         if block_has_tag(state, "minecraft:buttons") {
             if prop(state, "powered") != Some("true") {
                 let delay = if block_has_tag(state, "minecraft:wooden_buttons") {

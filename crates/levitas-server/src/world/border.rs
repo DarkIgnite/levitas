@@ -232,7 +232,7 @@ impl World {
         self.dimension == Dimension::Overworld
             && self.is_protected(radius, pos)
             && crate::access::has_ops()
-            && self.players.get(&id).is_some_and(|p| !p.op)
+            && self.players.get(&id).is_some_and(|p| p.level < 2)
     }
 
     /// Whether `pos` is in the square around the world spawn; 0 is none at all.

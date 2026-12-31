@@ -363,7 +363,7 @@ fn cut(text: &str, start: Option<i32>, end: Option<i32>) -> Parsed<String> {
 /// float|integer <provider>`.
 pub(super) async fn computed(a: &Args<'_>) -> Parsed<f64> {
     let text = a.text("provider");
-    let provider = match super::functions::provider(text) {
+    let provider = match super::predicates::provider(text) {
         Some(p) => p,
         None => {
             return Err(fail(

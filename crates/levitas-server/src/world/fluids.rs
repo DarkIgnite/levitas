@@ -495,7 +495,7 @@ impl World {
                     return true;
                 };
                 let state = self.block(pos);
-                if self.is_off_limits(id, pos) {
+                if self.is_off_limits(id, pos) || !self.may_place(id, slot, pos) {
                     self.send(id, block_update(pos, state));
                     return true;
                 }
@@ -532,7 +532,7 @@ impl World {
                 let Some((hit, face)) = self.ray_cast(eye, look, reach, false) else {
                     return true;
                 };
-                if self.is_off_limits(id, hit) {
+                if self.is_off_limits(id, hit) || !self.may_place(id, slot, hit) {
                     let pos = offset(hit, face);
                     let state = self.block(pos);
                     self.send(id, block_update(pos, state));
