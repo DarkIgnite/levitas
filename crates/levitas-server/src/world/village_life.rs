@@ -322,7 +322,12 @@ impl World {
     /// Beds other villagers call home.
     fn claimed_beds(&self) -> HashSet<BlockPos> {
         self.mobs
-            .values()
+            .of([
+                MobKind::Villager,
+                MobKind::ZombieVillager,
+                MobKind::WanderingTrader,
+            ])
+            .map(|(_, m)| m)
             .filter_map(|m| m.villager.as_ref()?.home)
             .collect()
     }
@@ -514,7 +519,7 @@ impl World {
         }
         let hungry = self
             .mobs
-            .iter()
+            .of([MobKind::Villager])
             .filter(|(&other, m)| {
                 other != id
                     && m.kind == MobKind::Villager

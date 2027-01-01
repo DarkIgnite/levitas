@@ -947,7 +947,7 @@ fn explode_sparing_withers(w: &mut World, at: [f64; 3], power: f32) {
     let reach = f64::from(power) * 2.0 + 4.0;
     let near: Vec<i32> = w
         .mobs
-        .iter()
+        .of([MobKind::Wither])
         .filter(|(_, m)| m.kind == MobKind::Wither && distance(m.pos, at) <= reach)
         .map(|(&id, _)| id)
         .collect();

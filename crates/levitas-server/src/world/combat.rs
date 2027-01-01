@@ -287,7 +287,7 @@ impl World {
         };
         let mut hit: Vec<Target> = self
             .mobs
-            .iter()
+            .near(at, SWEEP_SPREAD + 0.6)
             .filter(|(_, m)| m.alive() && near(m.pos, m.size().1))
             .map(|(&id, _)| Target::Mob(id))
             .collect();

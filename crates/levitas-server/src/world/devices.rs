@@ -129,12 +129,13 @@ impl World {
         };
         let raider_near = self
             .mobs
-            .values()
+            .near(centre, 32.0)
+            .map(|(_, m)| m)
             .any(|m| m.alive() && m.kind.is_raider() && dist(m.pos) <= 32.0);
         if raider_near {
             let shown: Vec<i32> = self
                 .mobs
-                .iter()
+                .near(centre, 48.0)
                 .filter(|(_, m)| m.alive() && m.kind.is_raider() && dist(m.pos) <= 48.0)
                 .map(|(&id, _)| id)
                 .collect();

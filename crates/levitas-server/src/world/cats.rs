@@ -171,16 +171,19 @@ pub(super) fn wary(w: &mut World, mob: &mut Mob) {
 
 /// Whether a cat sits on the chest at `pos`, keeping it shut.
 pub(super) fn on_chest(w: &World, pos: BlockPos) -> bool {
-    w.mobs.values().any(|m| {
-        m.kind == MobKind::Cat
-            && m.alive()
-            && (m.sitting || pet(m).is_some_and(|p| p.perch.is_some()))
-            && BlockPos::new(
-                m.pos[0].floor() as i32,
-                (m.pos[1] - 0.2).floor() as i32,
-                m.pos[2].floor() as i32,
-            ) == pos
-    })
+    w.mobs
+        .near([f64::from(pos.x) + 0.5, 0.0, f64::from(pos.z) + 0.5], 1.0)
+        .map(|(_, m)| m)
+        .any(|m| {
+            m.kind == MobKind::Cat
+                && m.alive()
+                && (m.sitting || pet(m).is_some_and(|p| p.perch.is_some()))
+                && BlockPos::new(
+                    m.pos[0].floor() as i32,
+                    (m.pos[1] - 0.2).floor() as i32,
+                    m.pos[2].floor() as i32,
+                ) == pos
+        })
 }
 
 /// Lists the living cats, ocelots and wolves for `keeps_away`, once a tick.
@@ -188,7 +191,7 @@ pub(super) fn list_scarers(w: &mut World) {
     w.scarers.clear();
     w.scarers.extend(
         w.mobs
-            .iter()
+            .of([MobKind::Cat, MobKind::Ocelot, MobKind::Wolf])
             .filter(|(_, m)| {
                 matches!(m.kind, MobKind::Cat | MobKind::Ocelot | MobKind::Wolf) && m.alive()
             })

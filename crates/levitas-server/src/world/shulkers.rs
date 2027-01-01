@@ -340,7 +340,8 @@ impl World {
                 && pos[1] < low[1] + 1.0
         };
         self.mobs
-            .values()
+            .touching([low[0] + 0.5, low[1], low[2] + 0.5])
+            .map(|(_, m)| m)
             .any(|m| m.alive() && overlaps(m.pos, m.size()))
             || self
                 .players
@@ -417,7 +418,8 @@ impl World {
         }
         let crowd = self
             .mobs
-            .values()
+            .of([MobKind::Shulker])
+            .map(|(_, m)| m)
             .filter(|m| {
                 m.kind == MobKind::Shulker
                     && m.alive()
@@ -471,7 +473,7 @@ impl World {
             b.left_owner |= !shooter_inside;
             let in_the_way = self
                 .mobs
-                .iter()
+                .of([MobKind::Shulker])
                 .filter(|&(&mid, m)| {
                     m.kind == MobKind::Shulker
                         && m.alive()

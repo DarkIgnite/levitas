@@ -147,7 +147,8 @@ impl World {
         let r = f64::from(SPAWN_RANGE * 2 + 1);
         let nearby = self
             .mobs
-            .values()
+            .of([kind])
+            .map(|(_, m)| m)
             .filter(|m| {
                 m.kind == kind
                     && (m.pos[0] - f64::from(pos.x)).abs() <= r

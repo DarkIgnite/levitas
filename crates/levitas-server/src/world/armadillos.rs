@@ -166,7 +166,8 @@ fn boxes_meet(a: ([f64; 3], f64, f64), b: ([f64; 3], f64, f64)) -> bool {
 pub(super) fn spider_flees_to(w: &World, at: [f64; 3]) -> Option<[f64; 2]> {
     let (closest, distance) = w
         .mobs
-        .values()
+        .of([MobKind::Armadillo])
+        .map(|(_, m)| m)
         .filter(|m| {
             m.kind == MobKind::Armadillo
                 && m.alive()
@@ -336,14 +337,19 @@ pub(super) fn tick_world(w: &mut World) {
     if !w.tick.is_multiple_of(SPIDER_CHECK_EVERY) {
         return;
     }
-    if !w.mobs.values().any(|m| m.kind == MobKind::Armadillo) {
+    if !w
+        .mobs
+        .of([MobKind::Armadillo])
+        .map(|(_, m)| m)
+        .any(|m| m.kind == MobKind::Armadillo)
+    {
         return;
     }
     // A hunting spider has its target set by the shared hunting every tick, so only
     // spiders that are not hunting are sent off here.
     let spiders: Vec<(i32, [f64; 3])> = w
         .mobs
-        .iter()
+        .of([MobKind::Spider, MobKind::CaveSpider])
         .filter(|(_, m)| {
             matches!(m.kind, MobKind::Spider | MobKind::CaveSpider)
                 && m.alive()
@@ -514,12 +520,16 @@ impl World {
                 && boxes_meet(sight, (p.pos, PLAYER_SIZE.0, PLAYER_SIZE.1))
         });
         player_threat
-            || self.mobs.values().any(|m| {
-                m.kind.is_undead() && m.alive() && {
-                    let (w, h) = m.size();
-                    boxes_meet(sight, (m.pos, w, h))
-                }
-            })
+            || self
+                .mobs
+                .touching_within(mob.pos, 16.0)
+                .map(|(_, m)| m)
+                .any(|m| {
+                    m.kind.is_undead() && m.alive() && {
+                        let (w, h) = m.size();
+                        boxes_meet(sight, (m.pos, w, h))
+                    }
+                })
     }
 
     /// Starts rolling up: the roll sound, and an armadillo in love forgets it.

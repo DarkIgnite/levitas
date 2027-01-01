@@ -694,7 +694,7 @@ impl World {
         }
         let ids: Vec<i32> = self
             .mobs
-            .iter()
+            .of([MobKind::Bee])
             .filter(|(_, m)| {
                 m.kind == MobKind::Bee && m.alive() && distance(m.pos, at) <= ALERT_RANGE
             })

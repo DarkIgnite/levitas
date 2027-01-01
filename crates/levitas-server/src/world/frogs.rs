@@ -244,7 +244,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
             MobKind::Frog => {
                 let at = block_at(mob.pos);
                 let biome = w.biome_at(at.x, at.y, at.z).unwrap_or_default();
-                mob.variant = variant_for(&biome);
+                mob.variant = variant_for(biome);
                 w.send_to_viewers(mob, variant_data(id, mob));
             }
             // A tadpole from a spawn egg or command starts its 20 minutes now.
@@ -292,7 +292,7 @@ fn frog_turn(w: &mut World, id: i32, mob: &mut Mob, s: &mut FrogState) -> bool {
     }
     let prey = w
         .mobs
-        .iter()
+        .near(mob.pos, HUNT_RANGE)
         .filter(|(_, m)| {
             m.alive()
                 && m.kind.family() == MobKind::MagmaCube
@@ -382,7 +382,7 @@ fn grow_up(w: &mut World, id: i32, mob: &mut Mob) {
     let biome = w.biome_at(at.x, at.y, at.z).unwrap_or_default();
     w.send_to_viewers(mob, items::remove_entity(id));
     mob.kind = MobKind::Frog;
-    mob.variant = variant_for(&biome);
+    mob.variant = variant_for(biome);
     mob.age = 0;
     mob.health = mob.max_health();
     mob.kin = Some(Box::new(FrogState {
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(t.kind, MobKind::Frog);
         let at = block_at(t.pos);
         let biome = w.biome_at(at.x, at.y, at.z).unwrap();
-        assert_eq!(t.variant, variant_for(&biome));
+        assert_eq!(t.variant, variant_for(biome));
         assert_eq!(t.health, MobKind::Frog.max_health());
     }
 

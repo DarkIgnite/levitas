@@ -352,14 +352,17 @@ impl World {
             return player;
         }
         // Riders come along with what they ride; bosses take no portals.
-        let mob = self.mobs.iter().find(|(&id, m)| {
-            let (w, h) = m.size();
-            m.alive()
-                && m.vehicle.is_none()
-                && m.kind != super::mobs::MobKind::Wither
-                && inside(m.pos, w, h)
-                && !waiting(Traveller::Mob(id))
-        });
+        let mob = self
+            .mobs
+            .touching([min[0] + 0.5, min[1], min[2] + 0.5])
+            .find(|(&id, m)| {
+                let (w, h) = m.size();
+                m.alive()
+                    && m.vehicle.is_none()
+                    && m.kind != super::mobs::MobKind::Wither
+                    && inside(m.pos, w, h)
+                    && !waiting(Traveller::Mob(id))
+            });
         if let Some((&id, _)) = mob {
             return Some(Traveller::Mob(id));
         }

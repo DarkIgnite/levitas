@@ -57,6 +57,18 @@ const SERIALIZER_BOOLEAN: i32 = 8;
 const SERIALIZER_BYTE: i32 = 0;
 const SERIALIZER_INT: i32 = 1;
 
+/// Whether two points are at most `range` blocks apart, height aside: the same answer as
+/// [`horizontal_distance`] gives, which only close calls need.
+fn within(a: [f64; 3], b: [f64; 3], range: f64) -> bool {
+    let (dx, dz) = (a[0] - b[0], a[2] - b[2]);
+    let (d, r) = (dx * dx + dz * dz, range * range);
+    if (d - r).abs() > r * 1e-9 {
+        d < r
+    } else {
+        horizontal_distance(a, b) <= range
+    }
+}
+
 /// Whether a mob counts against the cap of monsters. Those that stay for good do not, as in
 /// vanilla.
 pub(super) fn counts(m: &Mob) -> bool {
@@ -66,6 +78,21 @@ pub(super) fn counts(m: &Mob) -> bool {
 impl World {
     /// How much the night (and rain) dims sky light: 0 at noon up to 11 at midnight.
     pub(super) fn sky_darken(&self) -> i32 {
+        let of = (
+            self.day_time,
+            self.weather.rain_level.to_bits(),
+            self.weather.thunder_level.to_bits(),
+        );
+        let (last, darken) = self.darkened.get();
+        if last == of {
+            return darken;
+        }
+        let darken = self.work_out_sky_darken();
+        self.darkened.set((of, darken));
+        darken
+    }
+
+    fn work_out_sky_darken(&self) -> i32 {
         // The sun's angle as the client computes it from the time of day.
         let d = ((self.day_time.rem_euclid(24_000) as f64) / 24_000.0 - 0.25).rem_euclid(1.0);
         let e = 0.5 - (d * std::f64::consts::PI).cos() / 2.0;
@@ -187,7 +214,7 @@ impl World {
             if !prey_valid {
                 mob.prey = self
                     .mobs
-                    .iter()
+                    .of([MobKind::Villager, MobKind::IronGolem])
                     .filter(|(_, m)| {
                         m.alive() && matches!(m.kind, MobKind::Villager | MobKind::IronGolem)
                     })
@@ -983,13 +1010,16 @@ impl World {
 
     /// Whether monsters are close enough to a bed to keep players awake.
     pub(super) fn monsters_near(&self, pos: BlockPos) -> bool {
-        self.mobs.values().any(|m| {
-            m.kind.is_monster()
-                && m.alive()
-                && (m.pos[0] - f64::from(pos.x)).abs() < 8.0
-                && (m.pos[2] - f64::from(pos.z)).abs() < 8.0
-                && (m.pos[1] - f64::from(pos.y)).abs() < 5.0
-        })
+        self.mobs
+            .near([f64::from(pos.x), 0.0, f64::from(pos.z)], 8.0)
+            .map(|(_, m)| m)
+            .any(|m| {
+                m.kind.is_monster()
+                    && m.alive()
+                    && (m.pos[0] - f64::from(pos.x)).abs() < 8.0
+                    && (m.pos[2] - f64::from(pos.z)).abs() < 8.0
+                    && (m.pos[1] - f64::from(pos.y)).abs() < 5.0
+            })
     }
 
     /// Phantoms, every one to two minutes: over a player who has not slept for three days
@@ -1068,13 +1098,18 @@ impl World {
             .filter(|p| p.takes_part())
             .map(|p| (p.pos, p.center))
             .collect();
+        let mut monsters: Vec<[f64; 3]> = Vec::new();
+        let mut last = i32::MIN;
         for (pos, center) in players {
-            let near = self
-                .mobs
-                .values()
-                .filter(|m| counts(m) && horizontal_distance(m.pos, pos) <= 128.0)
-                .count();
-            if near >= MONSTER_CAP {
+            // Those that came for the players before count as well.
+            for (&id, m) in self.mobs.after(last) {
+                last = id;
+                if counts(m) {
+                    monsters.push(m.pos);
+                }
+            }
+            let near = |m: &&[f64; 3]| within(**m, pos, 128.0);
+            if monsters.iter().filter(near).count() >= MONSTER_CAP {
                 continue;
             }
             for _ in 0..SPAWN_ATTEMPTS {
@@ -1104,7 +1139,7 @@ impl World {
         let structure = self.spawn_structure(BlockPos::new(x, y, z));
         let picked = match structure {
             Some(s) => self.structure_spawns.pick_monster(s, &mut self.rng),
-            None => self.biome_spawns.pick_monster(&biome, &mut self.rng),
+            None => self.biome_spawns.pick_monster(biome, &mut self.rng),
         };
         let Some((kind, size)) = picked else {
             return;
@@ -1143,10 +1178,10 @@ impl World {
             let placed = if in_water {
                 self.monster_can_spawn_in_water(pos, any_light)
                     && (kind != MobKind::Drowned
-                        || super::natural_spawning::drowned_place(self, pos, &here))
+                        || super::natural_spawning::drowned_place(self, pos, here))
             } else if kind == MobKind::Slime {
                 // In slime chunks and swamps, by rules of their own.
-                super::natural_spawning::slime_place(self, pos, &here)
+                super::natural_spawning::slime_place(self, pos, here)
                     && self.monster_can_stand(pos)
                     && super::natural_spawning::slime_fits(self, at)
             } else if kind == MobKind::MagmaCube {
@@ -1212,9 +1247,7 @@ impl World {
     pub(super) fn top_block(&self, x: i32, z: i32) -> Option<i32> {
         let chunk = self.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
-        (MIN_Y..=MAX_Y)
-            .rev()
-            .find(|&y| !is_air(chunk.get(lx, y, lz)))
+        chunk.highest(lx, lz, MAX_Y, |_| true)
     }
 
     /// Whether a monster may appear standing at `pos`: on a solid block mobs can spawn on,
@@ -1285,7 +1318,7 @@ impl World {
             return None;
         }
         if floor == "minecraft:spruce_planks"
-            && self.biome_at(pos.x, pos.y, pos.z).as_deref() == Some("minecraft:swamp")
+            && self.biome_at(pos.x, pos.y, pos.z) == Some("minecraft:swamp")
         {
             return Some("minecraft:swamp_hut");
         }

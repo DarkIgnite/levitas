@@ -8,6 +8,7 @@
 //! vanilla `entities/` region files.
 
 use levitas_world::hash::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::{collision_boxes, entity_type, SyncedRegistry, BIOMES_JSON, DATA_VERSION};
@@ -909,7 +910,9 @@ impl MobKind {
 
     /// Base stats from the data generator.
     pub fn stats(self) -> Option<&'static levitas_registry::MobStats> {
-        levitas_registry::MobStats::of(self.name())
+        static STATS: OnceLock<Vec<Option<&'static levitas_registry::MobStats>>> = OnceLock::new();
+        let of = |row: &KindRow| levitas_registry::MobStats::of(row.1);
+        STATS.get_or_init(|| KINDS.iter().map(of).collect())[self as usize]
     }
 
     /// The mob whose behaviour it shares: husks act as zombies, strays as skeletons, cave
@@ -2136,13 +2139,13 @@ impl World {
         let Some(biome) = self.biome_at(x, surface, z) else {
             return;
         };
-        let Some(list) = self.biome_spawns.by_biome.get(&biome) else {
+        let Some(list) = self.biome_spawns.by_biome.get(biome) else {
             return;
         };
         let probability = list.creature_probability;
         let mut groups = Vec::new();
         while self.rng.f64() < probability && groups.len() < 4 {
-            let list = &self.biome_spawns.by_biome[&biome];
+            let list = &self.biome_spawns.by_biome[biome];
             match pick(&list.creatures, &mut self.rng) {
                 Some(group) => groups.push(group),
                 None => break,
@@ -2157,11 +2160,11 @@ impl World {
                 z = (z + self.rng.below(11) as i32 - 5).clamp(cz * 16, cz * 16 + 15);
                 if let Some(y) = self.animal_spawn_height(x, z) {
                     let at = BlockPos::new(x, y, z);
-                    if !super::natural_spawning::may_spawn(self, kind, at, &biome) {
+                    if !super::natural_spawning::may_spawn(self, kind, at, biome) {
                         continue;
                     }
                     let pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
-                    let mob = super::natural_spawning::new_animal(self, kind, pos, &biome);
+                    let mob = super::natural_spawning::new_animal(self, kind, pos, biome);
                     self.mobs.insert(next_entity_id(), mob);
                 }
             }
@@ -2238,10 +2241,8 @@ impl World {
     pub(super) fn surface_y(&self, x: i32, z: i32) -> Option<i32> {
         let chunk = self.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
-        (MIN_Y..MAX_Y).rev().find(|&y| {
-            let state = chunk.get(lx, y, lz);
-            !is_air(state) && !block_has_tag(state, "minecraft:leaves")
-        })
+        let leaves = |state| block_has_tag(state, "minecraft:leaves");
+        chunk.highest(lx, lz, MAX_Y - 1, |state| !leaves(state))
     }
 
     /// The y an animal can stand at in column (`x`, `z`): on top of the highest block that
@@ -2250,24 +2251,21 @@ impl World {
         let chunk = self.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
         let top = self.surface_y(x, z)?;
-        (MIN_Y..=top)
-            .rev()
-            .find(|&y| !collision_boxes(chunk.get(lx, y, lz)).is_empty())
+        chunk
+            .highest(lx, lz, top, |state| !collision_boxes(state).is_empty())
             .map(|ground| ground + 1)
     }
 
     /// The biome at a block, like `minecraft:plains`.
-    pub(super) fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<String> {
+    pub(super) fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<&'static str> {
         let chunk = self.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
         let section = chunk.sections().get(((y - MIN_Y) / 16) as usize)?;
         let index =
             ((((y - MIN_Y) & 15) >> 2) * 16 + ((z & 15) >> 2) * 4 + ((x & 15) >> 2)) as usize;
         let biome = section.biomes().get(index);
-        let registry = SyncedRegistry::get("minecraft:worldgen/biome")?;
-        registry
-            .entries
-            .get(usize::from(biome))
-            .map(|s| (*s).to_owned())
+        static BIOMES: OnceLock<Option<&'static SyncedRegistry>> = OnceLock::new();
+        let registry = (*BIOMES.get_or_init(|| SyncedRegistry::get("minecraft:worldgen/biome")))?;
+        registry.entries.get(usize::from(biome)).copied()
     }
 
     pub(super) fn tick_mobs(&mut self) {
@@ -2275,12 +2273,12 @@ impl World {
         let ids: Vec<i32> = self.mobs.keys().copied().collect();
         for id in ids {
             self.end_turn();
-            let Some(mut mob) = self.mobs.remove(&id) else {
+            let Some(mut mob) = self.mobs.take(id) else {
                 continue;
             };
             // Mobs in chunks that are not loaded stand still.
             if !self.chunks.contains_key(&mob.chunk()) {
-                self.mobs.insert(id, mob);
+                self.mobs.put(id, mob);
                 continue;
             }
             if mob.dying.is_some() && mob.villager.as_ref().is_some_and(|v| v.sleeping.is_some()) {
@@ -2296,7 +2294,7 @@ impl World {
                     self.send_to_viewers(&mob, items::remove_entity(id));
                     continue;
                 }
-                self.mobs.insert(id, mob);
+                self.mobs.put(id, mob);
                 continue;
             }
             // Peaceful leaves no monsters about.
@@ -2324,7 +2322,7 @@ impl World {
             }
             self.tick_mob_effects(id, &mut mob);
             if !mob.alive() {
-                self.mobs.insert(id, mob);
+                self.mobs.put(id, mob);
                 continue;
             }
             let from = mob.pos;
@@ -2483,7 +2481,7 @@ impl World {
             }
             self.burn_in_daylight(id, &mut mob);
             self.animal_chores(id, &mut mob);
-            self.mobs.insert(id, mob);
+            self.mobs.put(id, mob);
         }
         self.end_turn();
         super::foxes::defend_all(self);
@@ -3165,33 +3163,33 @@ impl World {
             })
             .collect();
         for id in ids {
-            let mut mob = self.mobs.remove(&id).expect("listed");
+            let mut mob = self.mobs.take(id).expect("listed");
             let chunk = mob.chunk();
-            let watching: HashSet<i32> = self
-                .players
-                .iter()
-                .filter(|(_, p)| p.loaded.contains(&chunk))
-                .map(|(&pid, _)| pid)
-                .collect();
-            for &pid in watching.difference(&mob.viewers) {
-                for packet in mob.spawn_packets(id) {
-                    self.send(pid, packet);
-                }
-                if let Some(packet) = super::jockeys::seated_packet(self, &mob) {
-                    self.send(pid, packet);
-                }
-                for packet in self.held_links(id) {
-                    self.send(pid, packet);
-                }
+            let sees = |(_, p): &(&i32, &Player)| p.loaded.contains(&chunk);
+            let seen = self.players.iter().filter(sees);
+            let same = seen.clone().count() == mob.viewers.len()
+                && seen.clone().all(|(pid, _)| mob.viewers.contains(pid));
+            if !same {
+                let watching = seen.map(|(&pid, _)| pid).collect();
+                self.seen_by(id, &mut mob, watching);
             }
-            for &pid in mob.viewers.difference(&watching) {
-                self.send(pid, items::remove_entity(id));
-            }
-            mob.viewers = watching;
 
             let delta = [0, 1, 2].map(|i| ((mob.pos[i] - mob.sent_pos[i]) * 4096.0).round());
             let angles = (angle(mob.yaw), angle(mob.head_yaw));
             let moved = delta.iter().any(|&d| d != 0.0);
+            if mob.viewers.is_empty() {
+                // Nobody is told, but what they would know by now counts later.
+                if delta.iter().any(|d| d.abs() > f64::from(i16::MAX)) {
+                    mob.sent_pos = mob.pos;
+                } else {
+                    for (sent, d) in mob.sent_pos.iter_mut().zip(delta) {
+                        *sent += d / 4096.0;
+                    }
+                }
+                mob.sent_angles = angles;
+                self.mobs.put(id, mob);
+                continue;
+            }
             if moved {
                 let packet = if delta.iter().all(|d| d.abs() <= f64::from(i16::MAX)) {
                     for (sent, d) in mob.sent_pos.iter_mut().zip(delta) {
@@ -3237,8 +3235,28 @@ impl World {
                 );
             }
             mob.sent_angles = angles;
-            self.mobs.insert(id, mob);
+            self.mobs.put(id, mob);
         }
+    }
+
+    /// Shows a mob to the players who see it now and did not, and takes it away from those
+    /// who did and do not any more.
+    fn seen_by(&mut self, id: i32, mob: &mut Mob, watching: HashSet<i32>) {
+        for &pid in watching.difference(&mob.viewers) {
+            for packet in mob.spawn_packets(id) {
+                self.send(pid, packet);
+            }
+            if let Some(packet) = super::jockeys::seated_packet(self, mob) {
+                self.send(pid, packet);
+            }
+            for packet in self.held_links(id) {
+                self.send(pid, packet);
+            }
+        }
+        for &pid in mob.viewers.difference(&watching) {
+            self.send(pid, items::remove_entity(id));
+        }
+        mob.viewers = watching;
     }
 
     /// Whether a mob belongs to an entity type tag (`minecraft:undead`, ...).
@@ -3458,7 +3476,7 @@ impl World {
     fn anger_piglins(&mut self, at: [f64; 3], attacker: i32) {
         let ids: Vec<i32> = self
             .mobs
-            .iter()
+            .of([MobKind::ZombifiedPiglin])
             .filter(|(_, m)| {
                 m.kind == MobKind::ZombifiedPiglin
                     && m.alive()
@@ -3945,7 +3963,7 @@ impl World {
     pub(super) fn mob_chunk_nbt(&self, cx: i32, cz: i32) -> Compound {
         let mut entities: Vec<Tag> = self
             .mobs
-            .iter()
+            .in_chunk((cx, cz))
             .filter(|(_, m)| {
                 m.dying.is_none() && m.chunk() == (cx, cz) && !super::jockeys::carried(self, m)
             })

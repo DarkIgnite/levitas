@@ -382,7 +382,7 @@ impl World {
             .mobs
             .get(&arrow.shooter)
             .and_then(super::jockeys::mount_of);
-        for (&id, m) in &self.mobs {
+        for (&id, m) in self.mobs.touching(at) {
             let (width, height) = m.size();
             if m.alive()
                 && !(skip_shooter && id == arrow.shooter)

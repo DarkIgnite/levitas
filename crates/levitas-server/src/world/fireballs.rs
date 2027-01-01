@@ -256,7 +256,7 @@ impl World {
                 f.pos = next;
                 return Some(Hit::Player(id));
             }
-            let mob = self.mobs.iter().find(|(&id, m)| {
+            let mob = self.mobs.touching(next).find(|(&id, m)| {
                 let (w, h) = m.size();
                 m.alive() && !(skip && id == f.shooter) && inside(m.pos, w, h)
             });

@@ -253,7 +253,7 @@ pub(super) fn tick_world(w: &mut World) {
     // At most one parrot gets on in a tick.
     let perch = w
         .mobs
-        .iter()
+        .of([MobKind::Parrot])
         .filter(|(_, m)| {
             m.kind == MobKind::Parrot
                 && m.alive()
@@ -399,7 +399,8 @@ pub(super) fn imitate(w: &mut World, mob: &Mob) -> bool {
     }
     let near = w
         .mobs
-        .values()
+        .near(mob.pos, IMITATE_RANGE)
+        .map(|(_, m)| m)
         .filter(|m| m.alive() && distance(m.pos, mob.pos) <= IMITATE_RANGE)
         .filter_map(|m| imitation(m.kind))
         .next();

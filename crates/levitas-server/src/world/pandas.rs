@@ -375,7 +375,8 @@ fn fresh(w: &mut World, mob: &mut Mob) {
     let parents: Vec<(Gene, Gene)> = if mob.age <= BABY_AGE + 20 {
         let mut near: Vec<(f64, (Gene, Gene))> = w
             .mobs
-            .values()
+            .of([MobKind::Panda])
+            .map(|(_, m)| m)
             .filter(|m| m.kind == MobKind::Panda && m.age >= JUST_BRED && m.alive())
             .filter_map(|m| {
                 let d = distance(m.pos, mob.pos);
@@ -604,7 +605,8 @@ fn sneeze(w: &mut World, mob: &Mob) {
             w.scatter_item(mob.pos, Stack::new(slime, 1));
         }
     }
-    for m in w.mobs.values_mut() {
+    for id in w.mobs.ids_of([MobKind::Panda]) {
+        let m = w.mobs.get_mut(&id).expect("listed");
         if m.kind == MobKind::Panda
             && m.age >= 0
             && m.alive()
@@ -667,7 +669,8 @@ fn scary_near(w: &World, mob: &Mob) -> Option<[f64; 3]> {
         .map(|pl| pl.pos);
     let monsters = w
         .mobs
-        .values()
+        .near(mob.pos, WORRY_RANGE)
+        .map(|(_, m)| m)
         .filter(|m| m.alive() && m.kind.is_monster() && !NOT_SCARY.contains(&m.kind.name()))
         .map(|m| m.pos);
     players
@@ -722,7 +725,8 @@ pub(super) fn hurt(w: &mut World, _id: i32, mob: &mut Mob, attacker: Option<i32>
     if mob.health <= 0.0 {
         return;
     }
-    for m in w.mobs.values_mut() {
+    for id in w.mobs.ids_of([MobKind::Panda]) {
+        let m = w.mobs.get_mut(&id).expect("listed");
         if m.kind != MobKind::Panda
             || m.age < 0
             || !m.alive()

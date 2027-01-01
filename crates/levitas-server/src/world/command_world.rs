@@ -438,7 +438,7 @@ impl World {
                 for y in cells(min.y, max.y) {
                     let at = [x * 4, y * 4, z * 4];
                     let old = self.biome_at(at[0], at[1], at[2])?;
-                    let fits = |w: &str| is_or_has("minecraft:worldgen/biome", &old, w);
+                    let fits = |w: &str| is_or_has("minecraft:worldgen/biome", old, w);
                     if only.is_some_and(|w| !fits(w)) {
                         continue;
                     }
@@ -528,7 +528,7 @@ impl World {
                 let biome = self
                     .biome_at(pos[0] as i32, pos[1] as i32, pos[2] as i32)
                     .unwrap_or_default();
-                villagers::summoned(pos, &biome, &mut self.rng)
+                villagers::summoned(pos, biome, &mut self.rng)
             } else {
                 mobs::Mob::new(mob, pos, &mut self.rng)
             };

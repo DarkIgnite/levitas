@@ -1,6 +1,38 @@
 //! Game registries (packets, blocks, data-driven registries, tags) generated at build time
 //! from the official data generator's output. See `tools/datagen.py`.
 
+pub mod hash;
+
+use std::sync::OnceLock;
+
+use hash::HashMap;
+
+/// A set of small numbers, such as the IDs of the blocks in a tag.
+struct Bits(Box<[u64]>);
+
+impl Bits {
+    fn of(members: &[i64]) -> Self {
+        let size = members.iter().max().map_or(0, |&m| m as usize / 64 + 1);
+        let mut bits = vec![0; size];
+        for &m in members {
+            bits[m as usize / 64] |= 1 << (m % 64);
+        }
+        Self(bits.into())
+    }
+
+    fn has(&self, n: usize) -> bool {
+        self.0.get(n / 64).is_some_and(|b| b >> (n % 64) & 1 != 0)
+    }
+}
+
+/// The tags of a registry by name, for the questions asked many times a tick.
+type Tags = HashMap<&'static str, Bits>;
+
+fn tags_of(registry: &str) -> Tags {
+    let tags = TagRegistry::get(registry).map_or(&[][..], |r| r.tags);
+    tags.iter().map(|(n, ids)| (*n, Bits::of(ids))).collect()
+}
+
 pub struct SyncedRegistry {
     pub name: &'static str,
     pub entries: &'static [&'static str],
@@ -89,8 +121,11 @@ pub fn block_has_tag(state: u16, tag: &str) -> bool {
     let Some(&block) = STATE_BLOCK.get(usize::from(state)) else {
         return false;
     };
-    TagRegistry::get("minecraft:block")
-        .is_some_and(|blocks| blocks.members(tag).binary_search(&i64::from(block)).is_ok())
+    static BLOCK_TAGS: OnceLock<Tags> = OnceLock::new();
+    BLOCK_TAGS
+        .get_or_init(|| tags_of("minecraft:block"))
+        .get(tag)
+        .is_some_and(|blocks| blocks.has(usize::from(block)))
 }
 
 /// Whether the item called `name` is in the item tag `tag`.
@@ -98,8 +133,11 @@ pub fn item_has_tag(name: &str, tag: &str) -> bool {
     let Some(item) = ItemInfo::id_of(name) else {
         return false;
     };
-    TagRegistry::get("minecraft:item")
-        .is_some_and(|items| items.members(tag).binary_search(&i64::from(item)).is_ok())
+    static ITEM_TAGS: OnceLock<Tags> = OnceLock::new();
+    ITEM_TAGS
+        .get_or_init(|| tags_of("minecraft:item"))
+        .get(tag)
+        .is_some_and(|items| items.has(item as usize))
 }
 
 pub struct BlockInfo {
@@ -152,10 +190,9 @@ impl BlockInfo {
 
     /// The block called `name` (e.g. `minecraft:oak_stairs`).
     pub fn by_name(name: &str) -> Option<&'static BlockInfo> {
-        let i = BLOCKS_BY_NAME
-            .binary_search_by_key(&name, |(n, _)| n)
-            .ok()?;
-        Some(BlockInfo::of(BLOCKS_BY_NAME[i].1))
+        static STATES: OnceLock<HashMap<&'static str, u16>> = OnceLock::new();
+        let states = STATES.get_or_init(|| BLOCKS_BY_NAME.iter().copied().collect());
+        states.get(name).map(|&state| BlockInfo::of(state))
     }
 
     /// The state of this block with the given property values. Properties not listed
@@ -261,7 +298,9 @@ impl ItemInfo {
     }
 
     pub fn id_of(name: &str) -> Option<i32> {
-        ITEMS.iter().position(|i| i.name == name).map(|i| i as i32)
+        static IDS: OnceLock<HashMap<&'static str, i32>> = OnceLock::new();
+        let ids = || ITEMS.iter().zip(0..).map(|(i, id)| (i.name, id));
+        IDS.get_or_init(|| ids().collect()).get(name).copied()
     }
 
     /// The item a world saved by an older version calls `name` (see [`current_name`]).
@@ -397,6 +436,42 @@ include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_have_their_members() {
+        for (kind, has) in [
+            (
+                "minecraft:block",
+                (|id, tag| {
+                    let state = STATE_BLOCK
+                        .iter()
+                        .position(|&b| i64::from(b) == id)
+                        .unwrap();
+                    block_has_tag(state as u16, tag)
+                }) as fn(i64, &str) -> bool,
+            ),
+            ("minecraft:item", |id, tag| {
+                item_has_tag(ITEMS[id as usize].name, tag)
+            }),
+        ] {
+            let registry = TagRegistry::get(kind).unwrap();
+            let count = if kind == "minecraft:item" {
+                ITEMS.len()
+            } else {
+                BLOCKS.len()
+            };
+            for tag in [
+                "minecraft:leaves",
+                "minecraft:logs",
+                "minecraft:no_such_tag",
+            ] {
+                let members = registry.members(tag);
+                for id in 0..count as i64 {
+                    assert_eq!(has(id, tag), members.contains(&id), "{id} in {tag}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn known_ids() {

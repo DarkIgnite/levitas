@@ -13,8 +13,9 @@
 
 use crate::hash::HashMap;
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 
-use levitas_registry::{block, BlockInfo};
+use levitas_registry::{block, BlockInfo, BLOCK_STATE_COUNT};
 
 use crate::chunk::{Chunk, MAX_Y, MIN_Y};
 use crate::light::{ChunkLight, LightLayer};
@@ -28,9 +29,30 @@ const DIRECTIONS: [(i32, i32, i32); 6] = [
     (0, 0, 1),
 ];
 
+/// What light asks about a block state, worked out once for all of them.
+struct Row {
+    emission: u8,
+    filter: u8,
+    faces: u8,
+}
+
+fn row(state: u16) -> &'static Row {
+    static TABLE: OnceLock<Vec<Row>> = OnceLock::new();
+    let row = |s| Row {
+        emission: emission_of(s),
+        filter: BlockInfo::of(s).light_filter,
+        faces: faces_of(s),
+    };
+    &TABLE.get_or_init(|| (0..BLOCK_STATE_COUNT as u16).map(row).collect())[usize::from(state)]
+}
+
 /// Light a block gives off in `state`. Blocks that switch on and off (furnaces,
 /// redstone lamps, candles) give off light only while lit.
 pub fn emission(state: u16) -> u8 {
+    row(state).emission
+}
+
+fn emission_of(state: u16) -> u8 {
     let info = BlockInfo::of(state);
     if info.name == "minecraft:respawn_anchor" {
         // 3 with the first charge, 4 more with each other one.
@@ -70,12 +92,16 @@ pub fn emission(state: u16) -> u8 {
 
 /// How much light a block in `state` takes away as light passes into it.
 pub fn filter(state: u16) -> u8 {
-    BlockInfo::of(state).light_filter
+    row(state).filter
 }
 
 /// Bit for each of [`DIRECTIONS`] whose face of a block in `state` is solid all over
 /// though the block lets light in elsewhere.
 pub fn full_faces(state: u16) -> u8 {
+    row(state).faces
+}
+
+fn faces_of(state: u16) -> u8 {
     const DOWN: u8 = 1;
     const UP: u8 = 2;
     let info = BlockInfo::of(state);
@@ -368,7 +394,15 @@ pub fn light_alone(chunk: Chunk, sky: bool) -> Chunk {
     };
     spread(&mut queue, &mut world);
     world.kind = Kind::Block;
+    let bright: Vec<bool> = world.chunks[&at]
+        .sections()
+        .iter()
+        .map(|s| s.blocks().may_contain_any(|b| emission(b) > 0))
+        .collect();
     for y in MIN_Y..=MAX_Y {
+        if !bright[((y - MIN_Y) / 16) as usize] {
+            continue;
+        }
         for x in 0..16 {
             for z in 0..16 {
                 let own = world.state([x, y, z]).map_or(0, emission);

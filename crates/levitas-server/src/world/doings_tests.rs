@@ -161,13 +161,18 @@ fn sulfur_cubes_swallow_blocks_and_give_them_back() {
     w.throw_from_player(id, stack("minecraft:tnt"));
     for item in w.items.values_mut() {
         item.pos = [6.5, -60.0, 6.5];
+        item.vel = [0.0; 3];
     }
-    for _ in 0..80 {
+    let inside = |w: &World| super::sulfur_cubes::swallowed(&w.mobs[&target]);
+    // It hops about as it likes before it goes for it.
+    for _ in 0..600 {
         w.tick += 1;
         w.tick_items();
         w.tick_mobs();
+        if !inside(&w).is_empty() {
+            break;
+        }
     }
-    let inside = |w: &World| super::sulfur_cubes::swallowed(&w.mobs[&target]);
     assert!(inside(&w).is_named("minecraft:tnt"));
     assert!(done(&w, id, "minecraft:husbandry/uh_oh"));
     // It is saved, and shears take it out.

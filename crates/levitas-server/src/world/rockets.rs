@@ -211,7 +211,7 @@ impl World {
                 && (r.pos[1] - pos[1]) < h
         };
         self.mobs
-            .iter()
+            .near(r.pos, 0.6)
             .find(|(_, m)| m.alive() && near(m.pos, m.size().1))
             .map(|(&id, _)| id)
             .or_else(|| {
@@ -267,7 +267,7 @@ impl World {
         }
         let mobs: Vec<(i32, f64)> = self
             .mobs
-            .iter()
+            .near(r.pos, BLAST_RANGE)
             .filter(|(_, m)| m.alive())
             .map(|(&mid, m)| (mid, dist(m.pos)))
             .filter(|&(_, d)| d <= BLAST_RANGE)

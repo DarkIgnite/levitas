@@ -222,7 +222,8 @@ fn hand_packet(id: i32, stack: Stack) -> Writer {
 /// (redstone too). Hearing the same note twice is harmless.
 pub(super) fn note_played(w: &mut World, pos: BlockPos) {
     let at = center(pos);
-    for mob in w.mobs.values_mut() {
+    for id in w.mobs.ids_of([MobKind::Allay]) {
+        let mob = w.mobs.get_mut(&id).expect("listed");
         if mob.kind != MobKind::Allay || !mob.alive() || distance(mob.pos, at) > NOTE_RANGE {
             continue;
         }
@@ -381,7 +382,8 @@ pub(super) fn tick_world(w: &mut World) {
     // them before they go.
     if w.tick.is_multiple_of(DEATH_CHECK) {
         let mut drops = Vec::new();
-        for mob in w.mobs.values_mut() {
+        for id in w.mobs.ids_of([MobKind::Allay]) {
+            let mob = w.mobs.get_mut(&id).expect("listed");
             if mob.kind != MobKind::Allay || mob.alive() {
                 continue;
             }

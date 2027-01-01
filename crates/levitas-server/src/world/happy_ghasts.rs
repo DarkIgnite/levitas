@@ -638,7 +638,7 @@ fn pick_friend(w: &World, id: i32, mob: &Mob) -> Option<Followed> {
         return player;
     }
     w.mobs
-        .iter()
+        .near(mob.pos, FOLLOW_RANGE)
         .filter(|&(&mid, m)| {
             mid != id
                 && m.alive()

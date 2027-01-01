@@ -131,6 +131,7 @@ mod machine_tests;
 mod maps;
 mod measuring;
 mod minecarts;
+mod mob_index;
 mod mobs;
 mod monsters;
 mod natural_spawning;
@@ -1060,7 +1061,7 @@ struct World {
     storage: RegionStorage,
     /// Mobs are saved apart from blocks, in `entities/` region files like vanilla.
     entity_storage: RegionStorage,
-    mobs: entities::Entities<mobs::Mob>,
+    mobs: mob_index::Mobs,
     /// The mob whose turn it is: `tick_mobs` takes it out of `mobs` meanwhile.
     acting: Option<mobs::Acting>,
     /// The projectile that hits right now, while its damage is dealt (`deeds.rs`).
@@ -1094,6 +1095,8 @@ struct World {
     /// Monuments and pillager outposts found near each chunk monsters tried to spawn in.
     structure_cache: HashMap<(i32, i32), Vec<StructureSite>>,
     chunks: chunks::Chunks,
+    /// What `sky_darken` last said, and for which time of day, rain and thunder.
+    darkened: std::cell::Cell<((i64, u32, u32), i32)>,
     /// Chunks changed since they were last saved.
     dirty: HashSet<(i32, i32)>,
     /// What saved chunks hold that Levitas does not handle, written back unchanged.
@@ -1195,6 +1198,20 @@ struct World {
     maps: HashMap<i32, maps::MapData>,
 }
 
+/// Which heightmaps of a chunk packet a block counts in, a bit for each: the surface, what
+/// stops motion, and that without leaves.
+fn in_heightmaps(state: u16) -> u8 {
+    static TABLE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let row = |s: u16| {
+        let blocking = !levitas_registry::collision_boxes(s).is_empty()
+            || crate::blocks::fluid::fluid_at(s).is_some();
+        let leaves = block_has_tag(s, "minecraft:leaves");
+        u8::from(!is_air(s)) | u8::from(blocking) << 1 | u8::from(blocking && !leaves) << 2
+    };
+    let states = 0..levitas_registry::BLOCK_STATE_COUNT as u16;
+    TABLE.get_or_init(|| states.map(row).collect())[usize::from(state)]
+}
+
 fn frame(packet: Writer) -> Frame {
     packet.into_frame().into()
 }
@@ -1282,7 +1299,7 @@ impl World {
             orders: Default::default(),
             storage,
             entity_storage,
-            mobs: entities::Entities::default(),
+            mobs: mob_index::Mobs::default(),
             scarers: Vec::new(),
             fox_defences: Vec::new(),
             acting: None,
@@ -1301,6 +1318,7 @@ impl World {
             structure_cache: HashMap::default(),
             dir,
             chunks: chunks::Chunks::default(),
+            darkened: std::cell::Cell::new(((i64::MIN, 0, 0), 0)),
             dirty: HashSet::default(),
             spawn: [
                 f64::from(level.spawn[0]) + 0.5,
@@ -2952,21 +2970,15 @@ impl World {
     }
 
     fn chunk_frame(&mut self, x: i32, z: i32) -> Frame {
-        let mut body = Vec::new();
+        let mut body = Vec::with_capacity(64 * 1024);
         // The client places rain, snow and their sounds by these heightmaps, and does
         // not compute them itself.
         let chunk = self.chunk(x, z);
-        let motion_blocking = |s: u16| {
-            !levitas_registry::collision_boxes(s).is_empty()
-                || crate::blocks::fluid::fluid_at(s).is_some()
-        };
+        let [surface, blocking, no_leaves] = chunk.heightmaps(in_heightmaps);
         let heightmaps = [
-            (HEIGHTMAP_WORLD_SURFACE, chunk.heightmap(|s| !is_air(s))),
-            (HEIGHTMAP_MOTION_BLOCKING, chunk.heightmap(motion_blocking)),
-            (
-                HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES,
-                chunk.heightmap(|s| motion_blocking(s) && !block_has_tag(s, "minecraft:leaves")),
-            ),
+            (HEIGHTMAP_WORLD_SURFACE, surface),
+            (HEIGHTMAP_MOTION_BLOCKING, blocking),
+            (HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES, no_leaves),
         ];
         varint::write(&mut body, heightmaps.len() as i32);
         for (kind, heights) in heightmaps {

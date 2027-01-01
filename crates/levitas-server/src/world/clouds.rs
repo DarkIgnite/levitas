@@ -325,7 +325,7 @@ impl World {
                 // Check alive mobs.
                 let candidate_mobs: Vec<(i32, bool)> = self
                     .mobs
-                    .iter()
+                    .near(cloud.pos, f64::from(cloud.radius))
                     .filter(|(&m_id, m)| {
                         if !m.alive() || cloud.reapplication_map.contains_key(&m_id) {
                             return false;

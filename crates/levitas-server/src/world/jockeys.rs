@@ -439,7 +439,7 @@ fn chicken_for(w: &mut World, id: i32, pos: [f64; 3], kind: MobKind) {
     if w.rng.f64() < NEARBY_CHICKEN {
         let near = w
             .mobs
-            .iter()
+            .near(pos, half)
             .filter(|(_, m)| {
                 m.kind == MobKind::Chicken
                     && m.alive()
@@ -686,7 +686,8 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
     };
     if let Some(attacker) = attacker.filter(|_| mob.kind != MobKind::ZombifiedPiglin) {
         let range = mob.follow_range();
-        for (&other, m) in w.mobs.iter_mut() {
+        for other in w.mobs.ids_of([mob.kind]) {
+            let m = w.mobs.get_mut(&other).expect("listed");
             if other != id
                 && m.kind == mob.kind
                 && m.alive()

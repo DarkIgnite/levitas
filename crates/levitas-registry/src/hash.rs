@@ -3,8 +3,8 @@
 //! The standard library's maps guard against keys an attacker chose, at several times the
 //! cost, and put things in another order in each run. A world looks up chunks and entities
 //! many times for every mob in every tick, and a tick has to come out the same however it is
-//! worked out, so its maps do without both. Keys here are positions, IDs and names that are
-//! few; nothing read straight from the network is a key.
+//! worked out, so its maps do without both. Keys are positions, IDs and names: of what the
+//! game has, and of players, who can be as many as the server lets in.
 
 use std::hash::{BuildHasherDefault, Hasher};
 

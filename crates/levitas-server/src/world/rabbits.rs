@@ -168,7 +168,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     if mob.variant == UNSETTLED {
         let at = feet(mob.pos);
         let biome = w.biome_at(at.x, at.y, at.z).unwrap_or_default();
-        mob.variant = coat_for(&biome, &mut w.rng);
+        mob.variant = coat_for(biome, &mut w.rng);
         w.send_to_viewers(mob, type_data(id, mob));
     }
     let s = state(mob);
@@ -198,7 +198,7 @@ fn hunt(w: &mut World, id: i32, mob: &mut Mob) -> bool {
         .flatten();
     let wolf = || {
         w.mobs
-            .iter()
+            .of([MobKind::Wolf])
             .filter(|(_, m)| {
                 m.alive() && m.kind == MobKind::Wolf && distance(m.pos, mob.pos) <= HUNT_RANGE
             })

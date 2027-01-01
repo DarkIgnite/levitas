@@ -555,7 +555,7 @@ fn strike(
         c.mobs.clear();
         c.mobs.extend(
             w.mobs
-                .iter()
+                .near(mob.pos, LOOK_RANGE)
                 .filter(|(_, m)| m.alive() && horizontal_distance(m.pos, mob.pos) <= LOOK_RANGE)
                 .map(|(&m, _)| m),
         );

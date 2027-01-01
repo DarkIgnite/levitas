@@ -463,7 +463,11 @@ impl World {
             let in_doorway = |p: [f64; 3]| {
                 (p[0] - c[0]).abs() < 0.9 && (p[2] - c[2]).abs() < 0.9 && (p[1] - c[1]).abs() < 2.0
             };
-            let blocked = self.mobs.values().any(|m| in_doorway(m.pos))
+            let blocked = self
+                .mobs
+                .near(c, 2.0)
+                .map(|(_, m)| m)
+                .any(|m| in_doorway(m.pos))
                 || self
                     .players
                     .values()

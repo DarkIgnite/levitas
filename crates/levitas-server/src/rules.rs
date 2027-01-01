@@ -7,8 +7,10 @@
 //! The difficulty comes from `server.properties` at start, as on a vanilla dedicated
 //! server, and `/difficulty` changes it until the next restart.
 
-#[cfg(not(test))]
-use std::sync::{OnceLock, RwLock};
+use std::sync::atomic::{AtomicI32, AtomicU8, Ordering::Relaxed};
+use std::sync::OnceLock;
+
+use levitas_world::hash::HashMap;
 
 use levitas_nbt::Compound;
 
@@ -19,6 +21,13 @@ pub enum Value {
 }
 
 impl Value {
+    fn number(self) -> i32 {
+        match self {
+            Value::Bool(b) => i32::from(b),
+            Value::Int(n) => n,
+        }
+    }
+
     fn text(self) -> String {
         match self {
             Value::Bool(b) => b.to_string(),
@@ -242,43 +251,38 @@ impl Difficulty {
     }
 }
 
-struct Rules {
-    values: Vec<Value>,
-    difficulty: Difficulty,
+/// The rules in force: read many times for every mob, by all threads, and hardly ever
+/// changed.
+pub struct Rules {
+    /// Numbers as they are, true as 1.
+    values: [AtomicI32; DEFAULTS.len()],
+    difficulty: AtomicU8,
 }
 
 impl Rules {
     fn new() -> Self {
         Rules {
-            values: DEFAULTS.iter().map(|&(_, v)| v).collect(),
-            difficulty: Difficulty::parse(&crate::config::get().difficulty)
-                .unwrap_or(Difficulty::Easy),
+            values: DEFAULTS.map(|(_, v)| AtomicI32::new(v.number())),
+            difficulty: AtomicU8::new(
+                Difficulty::parse(&crate::config::get().difficulty).unwrap_or(Difficulty::Easy)
+                    as u8,
+            ),
         }
     }
 }
 
-/// Reads the rules in force.
+/// Asks the rules in force.
 #[cfg(not(test))]
 fn read<T>(f: impl FnOnce(&Rules) -> T) -> T {
-    f(&global().read().expect("game rules"))
-}
-
-/// Changes the rules in force.
-#[cfg(not(test))]
-fn write<T>(f: impl FnOnce(&mut Rules) -> T) -> T {
-    f(&mut global().write().expect("game rules"))
-}
-
-#[cfg(not(test))]
-fn global() -> &'static RwLock<Rules> {
-    static RULES: OnceLock<RwLock<Rules>> = OnceLock::new();
-    RULES.get_or_init(|| RwLock::new(Rules::new()))
+    static RULES: OnceLock<Rules> = OnceLock::new();
+    f(RULES.get_or_init(Rules::new))
 }
 
 // Tests run side by side, so each test thread has rules of its own.
 #[cfg(test)]
 thread_local! {
-    static RULES: std::cell::RefCell<Rules> = std::cell::RefCell::new(Rules::new());
+    static RULES: std::cell::RefCell<std::sync::Arc<Rules>> =
+        std::cell::RefCell::new(std::sync::Arc::new(Rules::new()));
 }
 
 #[cfg(test)]
@@ -286,14 +290,11 @@ fn read<T>(f: impl FnOnce(&Rules) -> T) -> T {
     RULES.with(|r| f(&r.borrow()))
 }
 
-#[cfg(test)]
-fn write<T>(f: impl FnOnce(&mut Rules) -> T) -> T {
-    RULES.with(|r| f(&mut r.borrow_mut()))
-}
-
 fn index(name: &str) -> Option<usize> {
+    static INDEX: OnceLock<HashMap<&str, usize>> = OnceLock::new();
+    let index = INDEX.get_or_init(|| DEFAULTS.iter().zip(0..).map(|(r, i)| (r.0, i)).collect());
     let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    DEFAULTS.binary_search_by_key(&name, |&(n, _)| n).ok()
+    index.get(name).copied()
 }
 
 /// A rule's name without its namespace, as Levitas looks it up.
@@ -303,7 +304,11 @@ pub fn short_name(name: &str) -> Option<&'static str> {
 
 fn value(name: &str) -> Value {
     let i = index(name).unwrap_or_else(|| panic!("no game rule {name}"));
-    read(|r| r.values[i])
+    let n = read(|r| r.values[i].load(Relaxed));
+    match DEFAULTS[i].1 {
+        Bool(_) => Bool(n != 0),
+        Int(_) => Int(n),
+    }
 }
 
 /// A true-or-false rule, such as `keep_inventory`.
@@ -327,37 +332,34 @@ pub fn get_text(name: &str) -> Option<String> {
 /// Sets a rule from text. Errors say why the value or rule was refused.
 pub fn set(name: &str, text: &str) -> Result<(), String> {
     let i = index(name).ok_or_else(|| format!("Unknown game rule: {name}"))?;
-    write(|r| {
-        let new = r.values[i]
-            .parse(text)
-            .ok_or_else(|| format!("Invalid value for {name}: {text}"))?;
-        r.values[i] = new;
-        Ok(())
-    })
+    let new = DEFAULTS[i]
+        .1
+        .parse(text)
+        .ok_or_else(|| format!("Invalid value for {name}: {text}"))?;
+    read(|r| r.values[i].store(new.number(), Relaxed));
+    Ok(())
 }
 
 pub fn difficulty() -> Difficulty {
-    read(|r| r.difficulty)
+    Difficulty::ALL[usize::from(read(|r| r.difficulty.load(Relaxed)))]
 }
 
 pub fn set_difficulty(d: Difficulty) {
-    write(|r| r.difficulty = d);
+    read(|r| r.difficulty.store(d as u8, Relaxed));
 }
 
 /// The rules as 26.3 saves them in `data/minecraft/game_rules.dat`: namespaced names,
 /// true-or-false rules as bytes and number rules as ints.
 pub fn to_nbt() -> Compound {
-    read(|r| {
-        let mut nbt = Compound::new();
-        for (&(name, _), value) in DEFAULTS.iter().zip(&r.values) {
-            let name = format!("minecraft:{name}");
-            match *value {
-                Bool(b) => nbt.insert(&name, b),
-                Int(n) => nbt.insert(&name, n),
-            }
+    let mut nbt = Compound::new();
+    for (name, _) in DEFAULTS {
+        let id = format!("minecraft:{name}");
+        match value(name) {
+            Bool(b) => nbt.insert(&id, b),
+            Int(n) => nbt.insert(&id, n),
         }
-        nbt
-    })
+    }
+    nbt
 }
 
 /// Takes the rules a world saved; others keep their defaults. Reads 26.3's typed rules
@@ -368,7 +370,7 @@ pub fn load_nbt(nbt: &Compound) {
         if name == "doFireTick" {
             let off = tag.as_str() == Some("false") || tag.as_i64() == Some(0);
             if let (true, Some(i)) = (off, index("fire_spread_radius_around_player")) {
-                write(|r| r.values[i] = Int(0));
+                read(|r| r.values[i].store(0, Relaxed));
             }
             continue;
         }
@@ -391,7 +393,7 @@ pub fn load_nbt(nbt: &Compound) {
                 Bool(b) if flip => Bool(!b),
                 v => v,
             };
-            write(|r| r.values[i] = value);
+            read(|r| r.values[i].store(value.number(), Relaxed));
         }
     }
 }

@@ -86,7 +86,7 @@ impl World {
         let Some(biome) = self.biome_at(pos.x, pos.y, pos.z) else {
             return Precipitation::Rain;
         };
-        let (wet, base) = climate(&biome);
+        let (wet, base) = climate(biome);
         if !wet {
             Precipitation::None
         } else if temperature_at(base, pos.y) < SNOW_TEMPERATURE {
@@ -100,9 +100,8 @@ impl World {
     fn rain_height(&self, x: i32, z: i32) -> Option<i32> {
         let chunk = self.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
-        let top = (MIN_Y..MAX_Y)
-            .rev()
-            .find(|&y| blocks_motion(chunk.get(lx, y, lz)))
+        let top = chunk
+            .highest(lx, lz, MAX_Y - 1, blocks_motion)
             .unwrap_or(MIN_Y - 1);
         Some(top + 1)
     }
@@ -248,7 +247,8 @@ impl World {
             .map(|p| p.pos)
             .chain(
                 self.mobs
-                    .values()
+                    .near([f64::from(spot.x) + 0.5, 0.0, f64::from(spot.z) + 0.5], 3.5)
+                    .map(|(_, m)| m)
                     .filter(|m| m.alive() && near(m.pos))
                     .map(|m| m.pos),
             )
@@ -431,7 +431,7 @@ impl World {
         }
         let mobs: Vec<i32> = self
             .mobs
-            .iter()
+            .near(at, 3.0)
             .filter(|(_, m)| m.alive() && inside(m.pos))
             .map(|(&id, _)| id)
             .collect();

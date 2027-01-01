@@ -72,7 +72,7 @@ impl World {
         if !prey_valid {
             mob.prey = self
                 .mobs
-                .iter()
+                .near(mob.pos, RANGE)
                 .filter(|(_, m)| {
                     m.alive()
                         && m.kind.is_monster()
@@ -261,7 +261,7 @@ impl World {
         }
         let target = self
             .mobs
-            .iter()
+            .near(mob.pos, 10.0)
             .filter(|(_, m)| m.alive() && m.kind.is_monster() && distance(m.pos, mob.pos) <= 10.0)
             .min_by(|a, b| distance(a.1.pos, mob.pos).total_cmp(&distance(b.1.pos, mob.pos)))
             .map(|(_, m)| [m.pos[0], m.pos[1] + m.size().1 * 0.6, m.pos[2]]);
@@ -315,7 +315,8 @@ impl World {
         }
         let panicking_villagers: Vec<[f64; 3]> = self
             .mobs
-            .values()
+            .of([MobKind::Villager])
+            .map(|(_, m)| m)
             .filter(|m| m.alive() && m.kind == MobKind::Villager && m.panic_ticks > 0)
             .map(|m| m.pos)
             .collect();
@@ -325,7 +326,7 @@ impl World {
                 .filter(|&&other| (other[0] - pos[0]).hypot(other[2] - pos[2]) <= 32.0)
                 .count();
             if count >= 3 {
-                let has_golem = self.mobs.values().any(|m| {
+                let has_golem = self.mobs.of([MobKind::IronGolem]).map(|(_, m)| m).any(|m| {
                     m.alive()
                         && m.kind == MobKind::IronGolem
                         && (m.pos[0] - pos[0]).hypot(m.pos[2] - pos[2]) <= 32.0

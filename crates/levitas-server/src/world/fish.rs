@@ -231,7 +231,8 @@ fn settle(w: &mut World, mob: &mut Mob, school: bool) {
         let near = school
             .then(|| {
                 w.mobs
-                    .values()
+                    .of([MobKind::TropicalFish])
+                    .map(|(_, m)| m)
                     .filter(|m| m.kind == MobKind::TropicalFish && distance(m.pos, mob.pos) < 6.0)
                     .map(read_state)
                     .find(|s| s.settled)
@@ -295,7 +296,8 @@ fn puff(w: &mut World, id: i32, mob: &mut Mob) {
     let look = (w.tick + id as u64).is_multiple_of(LOOK_EVERY);
     let mob_near = if look {
         w.mobs
-            .values()
+            .near(mob.pos, reach)
+            .map(|(_, m)| m)
             .any(|m| distance(m.pos, mob.pos) <= reach && m.alive() && threatens(m.kind))
     } else {
         read_state(mob).mob_near
@@ -432,14 +434,19 @@ fn school(w: &mut World, id: i32, mob: &mut Mob, max: usize) {
         return;
     }
     // A fish others follow leads, and does not join another school.
-    let followers =
-        |w: &World, lead: i32| w.mobs.values().filter(|m| m.leader == Some(lead)).count();
+    let followers = |w: &World, lead: i32| {
+        w.mobs
+            .of([mob.kind])
+            .map(|(_, m)| m)
+            .filter(|m| m.leader == Some(lead))
+            .count()
+    };
     if followers(w, id) > 0 {
         return;
     }
     let candidate = w
         .mobs
-        .iter()
+        .near(mob.pos, SCHOOL_SEARCH)
         .filter(|(_, m)| {
             m.alive()
                 && m.kind == mob.kind

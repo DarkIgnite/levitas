@@ -369,12 +369,12 @@ fn spawn_pack(w: &mut World, c: Category, chunk: (i32, i32), counts: &mut Counts
         return;
     };
     if c == Category::WaterAmbient
-        && biome_in(&biome, "minecraft:reduce_water_ambient_spawns")
+        && biome_in(biome, "minecraft:reduce_water_ambient_spawns")
         && w.rng.below(RIVER_FISH_ONE_IN) != 0
     {
         return;
     }
-    let Some((kind, size)) = w.biome_spawns.pick_category(&biome, c, &mut w.rng) else {
+    let Some((kind, size)) = w.biome_spawns.pick_category(biome, c, &mut w.rng) else {
         return;
     };
     let (mut gx, mut gz) = (x, z);
@@ -388,10 +388,10 @@ fn spawn_pack(w: &mut World, c: Category, chunk: (i32, i32), counts: &mut Counts
                 pos.y += 1;
             }
         }
-        if !right_distance(w, kind, pos) || !may_spawn(w, kind, pos, &biome) {
+        if !right_distance(w, kind, pos) || !may_spawn(w, kind, pos, biome) {
             continue;
         }
-        let mob = new_animal(w, kind, middle(pos), &biome);
+        let mob = new_animal(w, kind, middle(pos), biome);
         counts.add(c, mob.pos);
         w.mobs.insert(next_entity_id(), mob);
     }

@@ -1295,7 +1295,8 @@ impl World {
             .then(|| {
                 let distance = |m: &Mob| (m.pos[0] - pos[0]).hypot(m.pos[2] - pos[2]);
                 self.mobs
-                    .values()
+                    .near(pos, 16.0)
+                    .map(|(_, m)| m)
                     .filter(|m| m.alive() && m.kind.is_monster() && distance(m) <= 16.0)
                     .min_by(|a, b| distance(a).total_cmp(&distance(b)))
             })
@@ -1334,7 +1335,12 @@ impl World {
         let wanted = v.profession;
         let claimed: HashSet<BlockPos> = self
             .mobs
-            .values()
+            .of([
+                MobKind::Villager,
+                MobKind::ZombieVillager,
+                MobKind::WanderingTrader,
+            ])
+            .map(|(_, m)| m)
             .filter_map(|m| m.villager.as_ref()?.job_site)
             .collect();
         let feet = BlockPos::new(
@@ -1707,7 +1713,8 @@ impl World {
         }
         let exists = self
             .mobs
-            .values()
+            .of([MobKind::WanderingTrader])
+            .map(|(_, m)| m)
             .any(|m| m.alive() && m.kind == MobKind::WanderingTrader);
         if exists {
             return;

@@ -218,7 +218,7 @@ impl World {
 
                         target_candidate = self
                             .mobs
-                            .iter()
+                            .near(center, 8.0)
                             .filter(|(_, m)| m.alive() && m.kind.is_monster())
                             .find_map(|(&id, m)| {
                                 let dx = m.pos[0] - center[0];

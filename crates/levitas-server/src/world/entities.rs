@@ -48,6 +48,12 @@ impl<T> Entities<T> {
         self.slots[self.place(*id).ok()?].1.as_deref()
     }
 
+    /// One with its ID, as [`Entities::iter`] gives them.
+    pub fn entry(&self, id: i32) -> Option<(&i32, &T)> {
+        let (id, entity) = &self.slots[self.place(id).ok()?];
+        Some((id, entity.as_deref()?))
+    }
+
     pub fn get_mut(&mut self, id: &i32) -> Option<&mut T> {
         let at = self.place(*id).ok()?;
         self.slots[at].1.as_deref_mut()
@@ -106,6 +112,12 @@ impl<T> Entities<T> {
 
     pub fn iter_mut(&mut self) -> IterMut<'_, T> {
         IterMut(self.slots.iter_mut())
+    }
+
+    /// Those with greater IDs: what came since.
+    pub fn after(&self, id: i32) -> Iter<'_, T> {
+        let from = self.slots.partition_point(|s| s.0 <= id);
+        Iter(self.slots[from..].iter())
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &i32> + Clone {

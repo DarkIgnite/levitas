@@ -103,9 +103,7 @@ impl PalettedContainer {
                     data.set(index, slot as u64);
                 } else {
                     let mut direct = PackedArray::new(kind.direct_bits, kind.entries);
-                    for i in 0..kind.entries {
-                        direct.set(i, u64::from(palette[data.get(i) as usize]));
-                    }
+                    data.for_each(|i, v| direct.set(i, u64::from(palette[v as usize])));
                     direct.set(index, u64::from(value));
                     self.storage = Storage::Direct(direct);
                 }
@@ -138,16 +136,22 @@ impl PalettedContainer {
     pub fn from_values(kind: Kind, values: &[u16]) -> Self {
         assert_eq!(values.len(), kind.entries);
         let mut palette: Vec<u16> = Vec::new();
-        let mut indices = Vec::with_capacity(values.len());
+        let mut indices: Vec<u16> = Vec::with_capacity(values.len());
+        // Most blocks are like the one before.
+        let mut last = None;
         for &v in values {
-            let slot = match palette.iter().position(|&p| p == v) {
-                Some(slot) => slot,
-                None => {
-                    palette.push(v);
-                    palette.len() - 1
-                }
+            let slot = match last {
+                Some((value, slot)) if value == v => slot,
+                _ => match palette.iter().position(|&p| p == v) {
+                    Some(slot) => slot as u16,
+                    None => {
+                        palette.push(v);
+                        palette.len() as u16 - 1
+                    }
+                },
             };
-            indices.push(slot as u64);
+            last = Some((v, slot));
+            indices.push(slot);
         }
         let storage = if palette.len() == 1 {
             Storage::Single(palette[0])
@@ -156,7 +160,7 @@ impl PalettedContainer {
             if bits <= kind.max_indirect_bits {
                 let mut data = PackedArray::new(bits, kind.entries);
                 for (i, &slot) in indices.iter().enumerate() {
-                    data.set(i, slot);
+                    data.set(i, u64::from(slot));
                 }
                 Storage::Indirect { palette, data }
             } else {
@@ -172,7 +176,43 @@ impl PalettedContainer {
 
     /// Every entry's value, in index order.
     pub fn values(&self) -> Vec<u16> {
-        (0..self.kind.entries).map(|i| self.get(i)).collect()
+        let mut values = vec![0; self.kind.entries];
+        self.read_into(&mut values);
+        values
+    }
+
+    /// Every entry's value, in index order, into `values`.
+    pub fn read_into(&self, values: &mut [u16]) {
+        match &self.storage {
+            Storage::Single(value) => values.fill(*value),
+            Storage::Indirect { palette, data } => {
+                data.for_each(|i, v| values[i] = palette[v as usize]);
+            }
+            Storage::Direct(data) => data.for_each(|i, v| values[i] = v as u16),
+        }
+    }
+
+    /// How many entries `wanted` picks; it is asked about each value once if there are few.
+    pub fn count(&self, wanted: impl Fn(u16) -> bool) -> usize {
+        match &self.storage {
+            Storage::Single(v) => self.kind.entries * usize::from(wanted(*v)),
+            Storage::Indirect { palette, data } => {
+                let mut picked = [0usize; 256];
+                for (slot, &v) in picked.iter_mut().zip(palette) {
+                    *slot = usize::from(wanted(v));
+                }
+                let mut count = 0;
+                if picked.contains(&1) {
+                    data.for_each(|_, v| count += picked[v as usize & 255]);
+                }
+                count
+            }
+            Storage::Direct(data) => {
+                let mut count = 0;
+                data.for_each(|_, v| count += usize::from(wanted(v as u16)));
+                count
+            }
+        }
     }
 
     /// Network form: bits per entry, palette, then the packed longs (no length prefix
@@ -204,51 +244,75 @@ impl PalettedContainer {
 #[derive(Debug, Clone)]
 struct PackedArray {
     bits: u8,
-    entries: usize,
-    longs: Vec<u64>,
+    /// Entries in each long, and 2^18 divided by that, rounded up: what dividing by it
+    /// comes down to for indices below 4096.
+    per_long: u8,
+    reciprocal: u32,
+    entries: u16,
+    longs: Box<[u64]>,
 }
 
 impl PackedArray {
     fn new(bits: u8, entries: usize) -> Self {
-        let per_long = 64 / bits as usize;
+        let per_long = 64 / bits;
         Self {
             bits,
-            entries,
-            longs: vec![0; entries.div_ceil(per_long)],
+            per_long,
+            reciprocal: (1u32 << 18).div_ceil(u32::from(per_long)),
+            entries: entries as u16,
+            longs: vec![0; entries.div_ceil(usize::from(per_long))].into(),
         }
-    }
-
-    fn per_long(&self) -> usize {
-        64 / self.bits as usize
     }
 
     fn mask(&self) -> u64 {
         (1 << self.bits) - 1
     }
 
+    /// Which long an entry is in, and how far up.
+    #[inline]
+    fn place(&self, index: usize) -> (usize, u32) {
+        debug_assert!(index < 4096);
+        let index = index as u32;
+        let long = (index * self.reciprocal) >> 18;
+        let within = index - long * u32::from(self.per_long);
+        (long as usize, within * u32::from(self.bits))
+    }
+
+    #[inline]
     fn get(&self, index: usize) -> u64 {
-        let per_long = self.per_long();
-        let shift = (index % per_long) * self.bits as usize;
-        (self.longs[index / per_long] >> shift) & self.mask()
+        let (long, shift) = self.place(index);
+        (self.longs[long] >> shift) & self.mask()
+    }
+
+    /// All entries in order.
+    fn for_each(&self, mut f: impl FnMut(usize, u64)) {
+        let (mask, per_long) = (self.mask(), usize::from(self.per_long));
+        let entries = usize::from(self.entries);
+        for (l, &long) in self.longs.iter().enumerate() {
+            let mut long = long;
+            let first = l * per_long;
+            for i in first..(first + per_long).min(entries) {
+                f(i, long & mask);
+                long >>= self.bits;
+            }
+        }
     }
 
     fn set(&mut self, index: usize, value: u64) {
-        let per_long = self.per_long();
-        let shift = (index % per_long) * self.bits as usize;
+        let (long, shift) = self.place(index);
         let mask = self.mask();
-        let long = &mut self.longs[index / per_long];
+        let long = &mut self.longs[long];
         *long = (*long & !(mask << shift)) | ((value & mask) << shift);
     }
 
     fn repack(&self, bits: u8) -> Self {
-        let mut packed = Self::new(bits, self.entries);
-        for i in 0..self.entries {
-            packed.set(i, self.get(i));
-        }
+        let mut packed = Self::new(bits, usize::from(self.entries));
+        self.for_each(|i, v| packed.set(i, v));
         packed
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
+        out.reserve(self.longs.len() * 8);
         for long in &self.longs {
             out.extend_from_slice(&long.to_be_bytes());
         }
@@ -281,6 +345,18 @@ mod tests {
         assert!(matches!(c.storage, Storage::Direct(_)));
         for i in 0..300u16 {
             assert_eq!(c.get(usize::from(i) * 13), i + 1);
+        }
+    }
+
+    #[test]
+    fn places_are_right_at_every_width() {
+        for (bits, entries) in (1..=3).map(|b| (b, 64)).chain((4..=16).map(|b| (b, 4096))) {
+            let data = PackedArray::new(bits, entries);
+            let per_long = 64 / usize::from(bits);
+            for i in 0..entries {
+                let shift = (i % per_long) * usize::from(bits);
+                assert_eq!(data.place(i), (i / per_long, shift as u32), "{bits} bits");
+            }
         }
     }
 

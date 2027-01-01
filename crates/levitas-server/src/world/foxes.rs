@@ -498,7 +498,8 @@ fn defend(w: &mut World, victim: i32, attacker: i32) {
         return;
     }
     let mut angry = Vec::new();
-    for (&id, mob) in &mut w.mobs {
+    for id in w.mobs.ids_of([MobKind::Fox]) {
+        let mob = w.mobs.get_mut(&id).expect("listed");
         if mob.kind != MobKind::Fox
             || id == attacker
             || !mob.alive()
@@ -560,7 +561,8 @@ fn flee(w: &mut World, id: i32, mob: &mut Mob, f: &mut Fox) -> bool {
     let trusting = !f.trusted.is_empty();
     let from = w
         .mobs
-        .values()
+        .near(mob.pos, FLEE_RANGE)
+        .map(|(_, m)| m)
         .filter(|m| {
             m.alive()
                 && (m.kind == MobKind::PolarBear
@@ -623,7 +625,7 @@ fn hunt(w: &mut World, mob: &mut Mob, f: &mut Fox) -> bool {
     let wants_fish = mob.variant == 1;
     let prey = w
         .mobs
-        .iter()
+        .near(mob.pos, HUNT_RANGE)
         .filter(|(_, m)| m.alive() && distance(m.pos, mob.pos) <= HUNT_RANGE)
         .filter_map(|(&mid, m)| prey_kind(w, m).map(|land| (mid, m.pos, land)))
         .min_by(|a, b| {

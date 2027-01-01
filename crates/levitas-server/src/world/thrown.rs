@@ -429,7 +429,7 @@ impl World {
                 t.pos = next;
                 return Some(Hit::Player(id));
             }
-            let mob = self.mobs.iter().find(|(_, m)| {
+            let mob = self.mobs.touching(next).find(|(_, m)| {
                 let (w, h) = m.size();
                 m.alive() && inside(m.pos, w, h)
             });

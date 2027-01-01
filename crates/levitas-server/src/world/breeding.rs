@@ -153,7 +153,7 @@ impl World {
         }
         let partner = self
             .mobs
-            .iter()
+            .near(mob.pos, PARTNER_RANGE)
             .filter(|(_, m)| {
                 let pairs = m.kind == mob.kind
                     || World::foal_kind(m.kind, mob.kind).is_some_and(|_| mob.horse.is_some());
@@ -211,7 +211,7 @@ impl World {
                 )
                 .unwrap_or_default();
             baby.villager = Some(Box::new(super::villagers::Villager::new(
-                super::villagers::kind_for_biome(&biome),
+                super::villagers::kind_for_biome(biome),
             )));
         }
         if matches!(mob.kind, MobKind::Wolf | MobKind::Cat) {
@@ -286,7 +286,7 @@ impl World {
     pub(super) fn tempting_player(&self, mob: &Mob) -> Option<[f64; 3]> {
         self.players
             .values()
-            .filter(|p| p.takes_part())
+            .filter(|p| distance(p.pos, mob.pos) <= TEMPT_RANGE && p.takes_part())
             .filter(|p| {
                 [p.hand_slot(0), p.hand_slot(1)].iter().any(|&slot| {
                     p.inventory.slots[slot]
@@ -295,7 +295,6 @@ impl World {
                 })
             })
             .map(|p| p.pos)
-            .filter(|&pos| distance(pos, mob.pos) <= TEMPT_RANGE)
             .min_by(|a, b| distance(*a, mob.pos).total_cmp(&distance(*b, mob.pos)))
     }
 

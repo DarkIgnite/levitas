@@ -132,7 +132,11 @@ pub(super) fn play(w: &mut World, id: i32, mob: &mut Mob, scan: bool) {
     if scan {
         let (mut free, mut nearest) = (None, None);
         let closer = |best: Option<(i32, f64)>, d: f64| best.is_none_or(|(_, b)| d < b);
-        for (&hid, h) in w.mobs.iter().filter(|(_, m)| bears_piglins(m)) {
+        for (&hid, h) in w
+            .mobs
+            .of([MobKind::Hoglin])
+            .filter(|(_, m)| bears_piglins(m))
+        {
             let d = horizontal_distance(h.pos, own);
             if d > SIGHT || (h.pos[1] - own[1]).abs() > SIGHT / 2.0 {
                 continue;

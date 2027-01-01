@@ -82,8 +82,6 @@ pub struct Section {
     block_count: i16,
     /// Blocks holding a fluid, which the client is told too.
     fluid_count: i16,
-    /// Whether a block of it may react to random ticks, once somebody asked.
-    ticking: Option<bool>,
     blocks: PalettedContainer,
     biomes: PalettedContainer,
 }
@@ -93,7 +91,6 @@ impl Section {
         Self {
             block_count: 0,
             fluid_count: 0,
-            ticking: None,
             blocks: PalettedContainer::single(Kind::blocks(), block::AIR),
             biomes: PalettedContainer::single(biome_kind, biome),
         }
@@ -101,12 +98,11 @@ impl Section {
 
     /// A section from its block and biome containers.
     pub fn from_parts(blocks: PalettedContainer, biomes: PalettedContainer) -> Self {
-        let block_count = blocks.values().iter().filter(|&&s| !is_air(s)).count() as i16;
-        let fluid_count = blocks.values().iter().filter(|&&s| holds_fluid(s)).count() as i16;
+        let block_count = blocks.count(|s| !is_air(s)) as i16;
+        let fluid_count = blocks.count(holds_fluid) as i16;
         Self {
             block_count,
             fluid_count,
-            ticking: None,
             blocks,
             biomes,
         }
@@ -137,9 +133,6 @@ impl Section {
         let old = self.blocks.set(Self::index(x, y, z), state);
         self.block_count += i16::from(!is_air(state)) - i16::from(!is_air(old));
         self.fluid_count += i16::from(holds_fluid(state)) - i16::from(holds_fluid(old));
-        if self.ticking == Some(false) {
-            self.ticking = None; // the new block may be one that ticks
-        }
         old
     }
 
@@ -174,14 +167,20 @@ impl Generated {
 
 #[derive(Debug, Clone)]
 pub struct Chunk {
-    sections: Vec<Section>,
+    sections: Box<[Section]>,
+    /// Bit by bit: the sections somebody asked whether a block of them may react to random
+    /// ticks, and those of them where one may.
+    asked: u32,
+    ticking: u32,
     pub light: ChunkLight,
 }
 
 impl Chunk {
     pub fn empty(biome: u16, biome_kind: Kind) -> Self {
         Self {
-            sections: vec![Section::empty(biome, biome_kind); SECTIONS],
+            sections: vec![Section::empty(biome, biome_kind); SECTIONS].into(),
+            asked: 0,
+            ticking: 0,
             light: ChunkLight::full_sky(),
         }
     }
@@ -191,7 +190,9 @@ impl Chunk {
     pub fn from_sections(sections: Vec<Section>) -> Self {
         assert_eq!(sections.len(), SECTIONS);
         Self {
-            sections,
+            sections: sections.into(),
+            asked: 0,
+            ticking: 0,
             light: ChunkLight::full_sky(),
         }
     }
@@ -207,16 +208,46 @@ impl Chunk {
         &mut self,
         ticks: fn(u16) -> bool,
     ) -> impl Iterator<Item = (usize, &Section)> {
-        self.sections
-            .iter_mut()
-            .enumerate()
-            .filter_map(move |(i, s)| {
-                let blocks = &s.blocks;
-                let may = s
-                    .ticking
-                    .get_or_insert_with(|| blocks.may_contain_any(ticks));
-                may.then_some((i, &*s))
-            })
+        const ALL: u32 = (1 << SECTIONS) - 1;
+        let mut ask = ALL & !self.asked;
+        while ask != 0 {
+            let i = ask.trailing_zeros();
+            ask &= ask - 1;
+            let may = self.sections[i as usize].blocks.may_contain_any(ticks);
+            self.ticking = self.ticking & !(1 << i) | u32::from(may) << i;
+        }
+        self.asked = ALL;
+        let mut left = self.ticking;
+        let sections = &self.sections;
+        std::iter::from_fn(move || {
+            let i = (left != 0).then(|| left.trailing_zeros() as usize)?;
+            left &= left - 1;
+            Some((i, &sections[i]))
+        })
+    }
+
+    /// The y of the highest block that `counts` picks in a column, looking down from
+    /// `from`. It is not asked about air, which must not count.
+    pub fn highest(
+        &self,
+        x: usize,
+        z: usize,
+        from: i32,
+        counts: impl Fn(u16) -> bool,
+    ) -> Option<i32> {
+        let (first, top) = section_of(from.min(MAX_Y))?;
+        (0..=first).rev().find_map(|s| {
+            let section = &self.sections[s];
+            if section.is_empty() {
+                return None;
+            }
+            let top = if s == first { top } else { 15 };
+            let y = (0..=top).rev().find(|&y| {
+                let state = section.get(x, y, z);
+                !is_air(state) && counts(state)
+            })?;
+            Some(MIN_Y + (s * 16 + y) as i32)
+        })
     }
 
     /// Local x/z in 0..16, world y in MIN_Y..=MAX_Y.
@@ -238,14 +269,19 @@ impl Chunk {
     /// Sets a block and returns the previous state; out-of-range y is ignored.
     pub fn set(&mut self, x: usize, y: i32, z: usize, state: u16) -> u16 {
         match section_of(y) {
-            Some((s, ly)) => self.sections[s].set(x, ly, z, state),
+            Some((s, ly)) => {
+                if self.ticking & 1 << s == 0 {
+                    self.asked &= !(1 << s); // the new block may be one that ticks
+                }
+                self.sections[s].set(x, ly, z, state)
+            }
             None => block::AIR,
         }
     }
 
     /// The section data of a chunk packet: a length-prefixed byte array of all sections.
     pub fn encode_sections(&self, out: &mut Vec<u8>, span: Span) {
-        let mut data = Vec::new();
+        let mut data = Vec::with_capacity(32 * 1024);
         for section in &self.sections[span.first..span.first + span.count] {
             section.encode(&mut data);
         }
@@ -257,26 +293,44 @@ impl Chunk {
 impl Chunk {
     /// A heightmap: for each column (index `z * 16 + x`), how many blocks above the
     /// bottom of the world the first block from the top accepted by `counts` ends, or
-    /// 0 if the column has none.
+    /// 0 if the column has none. Air must not count.
     pub fn heightmap(&self, counts: impl Fn(u16) -> bool) -> [u16; 256] {
-        let mut heights = [0u16; 256];
-        let mut missing = 256;
+        let [heights] = self.heightmaps(|s| u8::from(counts(s)));
+        heights
+    }
+
+    /// Several heightmaps at once: for each, blocks whose bit in `counts` is set count.
+    pub fn heightmaps<const N: usize>(&self, counts: impl Fn(u16) -> u8) -> [[u16; 256]; N] {
+        let mut heights = [[0u16; 256]; N];
+        // The heightmaps each column is missing in.
+        let mut missing = [((1u16 << N) - 1) as u8; 256];
+        let mut left = 256;
+        let mut blocks = [0u16; 4096];
         for (s, section) in self.sections.iter().enumerate().rev() {
             if section.block_count == 0 {
                 continue;
             }
-            for (i, height) in heights.iter_mut().enumerate() {
-                if *height != 0 {
-                    continue;
+            section.blocks.read_into(&mut blocks);
+            for (y, layer) in blocks.as_chunks::<256>().0.iter().enumerate().rev() {
+                for (i, (&state, missing)) in layer.iter().zip(&mut missing).enumerate() {
+                    if *missing == 0 || state == block::AIR {
+                        continue;
+                    }
+                    let found = *missing & counts(state);
+                    if found == 0 {
+                        continue;
+                    }
+                    for (n, heights) in heights.iter_mut().enumerate() {
+                        if found & 1 << n != 0 {
+                            heights[i] = (s * 16 + y + 1) as u16;
+                        }
+                    }
+                    *missing &= !found;
+                    left -= usize::from(*missing == 0);
                 }
-                let (x, z) = (i % 16, i / 16);
-                if let Some(y) = (0..16).rev().find(|&y| counts(section.get(x, y, z))) {
-                    *height = (s * 16 + y + 1) as u16;
-                    missing -= 1;
+                if left == 0 {
+                    return heights;
                 }
-            }
-            if missing == 0 {
-                break;
             }
         }
         heights

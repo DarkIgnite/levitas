@@ -383,7 +383,7 @@ pub(super) fn block_broken(w: &mut World, player: i32, pos: BlockPos, state: u16
     }
     let bound: Vec<i32> = w
         .mobs
-        .iter()
+        .of([MobKind::Creaking])
         .filter(|(_, m)| m.kind == MobKind::Creaking && m.home == Some(pos) && m.alive())
         .map(|(&id, _)| id)
         .collect();
@@ -840,7 +840,7 @@ impl World {
     /// The living creaking bound to the heart at `pos`, if any.
     fn heart_creaking(&self, pos: BlockPos) -> Option<i32> {
         self.mobs
-            .iter()
+            .of([MobKind::Creaking])
             .find(|(_, m)| m.kind == MobKind::Creaking && m.home == Some(pos) && m.alive())
             .map(|(&id, _)| id)
     }
@@ -849,7 +849,7 @@ impl World {
     /// heart at `pos`.
     fn other_bound_creaking(&mut self, pos: BlockPos) -> bool {
         let leaving = std::mem::take(&mut hearts_mut(self).vanishing);
-        let found = self.mobs.iter().any(|(id, m)| {
+        let found = self.mobs.of([MobKind::Creaking]).any(|(id, m)| {
             m.kind == MobKind::Creaking && m.home == Some(pos) && m.alive() && !leaving.contains(id)
         });
         hearts_mut(self).vanishing = leaving;
@@ -898,7 +898,8 @@ impl World {
         let size = MobKind::Creaking.size();
         let mob_in_way = self
             .mobs
-            .values()
+            .touching(spot)
+            .map(|(_, m)| m)
             .any(|m| m.alive() && boxes_overlap(m.pos, m.size(), spot, size));
         let player_in_way = self
             .players

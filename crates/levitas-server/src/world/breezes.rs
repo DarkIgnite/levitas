@@ -761,7 +761,7 @@ impl World {
             .fold(None, pick)
             .or_else(|| {
                 self.mobs
-                    .iter()
+                    .of([MobKind::IronGolem])
                     .filter(|(_, m)| m.kind == MobKind::IronGolem && m.alive())
                     .map(|(&mid, m)| (Foe::Mob(mid), mob_body(m)))
                     .fold(None, pick)
@@ -1001,7 +1001,7 @@ impl World {
             .map(|(&pid, _)| Foe::Player(pid));
         player.or_else(|| {
             self.mobs
-                .iter()
+                .touching(p)
                 .find(|(&mid, m)| mid != shooter && m.alive() && inside(m.pos, m.size()))
                 .map(|(&mid, _)| Foe::Mob(mid))
         })

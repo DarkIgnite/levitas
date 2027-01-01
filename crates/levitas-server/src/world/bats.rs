@@ -364,7 +364,7 @@ impl World {
     /// only allocates on a tick when one does.
     fn despawn_bats(&mut self) {
         let mut gone = Vec::new();
-        for (&id, m) in &self.mobs {
+        for (&id, m) in self.mobs.of([MobKind::Bat]) {
             if m.kind != MobKind::Bat
                 || !m.alive()
                 || m.persistent
@@ -394,7 +394,8 @@ impl World {
     /// How many bats are within the cap's range of `pos`.
     fn bats_near(&self, pos: [f64; 3]) -> usize {
         self.mobs
-            .values()
+            .near(pos, CAP_RANGE)
+            .map(|(_, m)| m)
             .filter(|m| m.kind == MobKind::Bat && m.alive() && distance(m.pos, pos) <= CAP_RANGE)
             .count()
     }
@@ -433,7 +434,7 @@ impl World {
             return;
         }
         let y = bottom + self.rng.below((top - bottom) as u32) as i32;
-        let Some(size) = self.biome_at(x, y, z).and_then(|b| bats_live_in(&b)) else {
+        let Some(size) = self.biome_at(x, y, z).and_then(bats_live_in) else {
             return;
         };
         let (mut gx, mut gz) = (x, z);
@@ -477,7 +478,7 @@ impl World {
         }
         let biome_ok = self
             .biome_at(pos.x, pos.y, pos.z)
-            .is_some_and(|b| bats_live_in(&b).is_some());
+            .is_some_and(|b| bats_live_in(b).is_some());
         biome_ok && self.mob_fits(MobKind::Bat, centre)
     }
 

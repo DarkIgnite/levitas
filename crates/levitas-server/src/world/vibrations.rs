@@ -600,9 +600,13 @@ impl World {
             });
         let heard = sensor
             || (warden
-                && self.mobs.values().any(|m| {
-                    m.kind == mobs::MobKind::Warden && distance(m.pos, at) <= CALIBRATED_RANGE
-                }));
+                && self
+                    .mobs
+                    .of([mobs::MobKind::Warden])
+                    .map(|(_, m)| m)
+                    .any(|m| {
+                        m.kind == mobs::MobKind::Warden && distance(m.pos, at) <= CALIBRATED_RANGE
+                    }));
         if heard {
             self.vibration_avoided(id);
         }
@@ -1105,7 +1109,7 @@ impl World {
                         events.push((Event::ElytraGlide, p.pos, Cause::player(id)));
                     }
                 }
-                for (&id, m) in &self.mobs {
+                for (&id, m) in self.mobs.of([mobs::MobKind::Bat]) {
                     if m.kind == mobs::MobKind::Bat && m.alive() && !m.on_ground_now() {
                         events.push((Event::Flap, m.pos, Cause::mob(id)));
                     }

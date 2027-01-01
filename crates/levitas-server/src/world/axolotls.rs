@@ -136,7 +136,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     }
     let prey = w
         .mobs
-        .iter()
+        .near(mob.pos, HUNT_RANGE)
         .filter(|(_, m)| {
             m.alive()
                 && (hostile(m.kind) || (may_hunt && hunted(m.kind)))
@@ -194,7 +194,8 @@ pub(super) fn about_to_be_hurt(w: &mut World, id: i32, mob: &mut Mob, damage: f3
 pub(super) fn helped(w: &mut World, player: i32, target: i32) {
     let helpers = w
         .mobs
-        .values()
+        .of([MobKind::Axolotl])
+        .map(|(_, m)| m)
         .filter(|m| m.kind == MobKind::Axolotl && m.alive() && m.prey == Some(target))
         .count() as i32;
     if helpers == 0 {
@@ -247,7 +248,7 @@ pub(super) fn hunted_by(w: &mut World, id: i32, mob: &mut Mob) -> bool {
     if found.is_none() && (w.tick + u64::from(id.unsigned_abs())).is_multiple_of(NOTICE_EVERY) {
         found = w
             .mobs
-            .iter()
+            .of([MobKind::Axolotl])
             .filter_map(|(&mid, m)| fair(mid, m))
             .min_by(|a, b| a.2.total_cmp(&b.2));
     }

@@ -2,12 +2,13 @@
 
 pub mod anvil;
 pub mod chunk;
-pub mod hash;
 pub mod light;
 pub mod lighting;
 pub mod lz4;
 pub mod paletted;
 pub mod region;
+
+pub use levitas_registry::hash;
 
 pub use chunk::{is_air, Chunk, Generated, Span, MAX_Y, MIN_Y};
 pub use light::{ChunkLight, LightLayer};

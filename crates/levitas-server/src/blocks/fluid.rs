@@ -6,6 +6,8 @@
 //! down a column level 8. Water spreads 7 blocks from a source and looks 4 blocks ahead
 //! for a way down; lava in the Overworld spreads 3 blocks and looks 2 ahead.
 
+use std::sync::OnceLock;
+
 use levitas_registry::{block, collision_boxes, BlockInfo};
 
 use super::{name, prop};
@@ -121,6 +123,12 @@ impl FluidState {
 /// The fluid in a block, if any: water and lava blocks, waterlogged blocks, and the
 /// underwater plants that are always waterlogged.
 pub fn fluid_at(state: u16) -> Option<FluidState> {
+    static TABLE: OnceLock<Vec<Option<FluidState>>> = OnceLock::new();
+    let states = 0..levitas_registry::BLOCK_STATE_COUNT as u16;
+    TABLE.get_or_init(|| states.map(fluid_of).collect())[usize::from(state)]
+}
+
+fn fluid_of(state: u16) -> Option<FluidState> {
     let block = name(state);
     if let Some(fluid) = Fluid::from_name(block) {
         let level: u8 = prop(state, "level")

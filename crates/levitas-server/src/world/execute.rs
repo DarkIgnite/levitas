@@ -814,7 +814,7 @@ async fn fulfilled(a: &Args<'_>) -> Parsed<i32> {
                 .ok_or_else(not_loaded)?;
             yes(super::command_world::is_or_has(
                 "minecraft:worldgen/biome",
-                &biome,
+                biome,
                 a.text("biome"),
             ))
         }

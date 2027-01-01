@@ -420,7 +420,7 @@ pub(super) fn hurt(w: &mut World, id: i32, mob: &mut Mob, attacker: Option<i32>)
     let at = mob.pos;
     let pack: Vec<i32> = w
         .mobs
-        .iter()
+        .of([MobKind::Wolf])
         .filter(|(_, m)| {
             m.kind == MobKind::Wolf
                 && m.owner == Some(owner)
@@ -754,7 +754,8 @@ impl World {
         if spared || foe == wolf {
             return;
         }
-        for (&id, m) in &mut self.mobs {
+        for id in self.mobs.ids_of([MobKind::Wolf]) {
+            let m = self.mobs.get_mut(&id).expect("listed");
             if m.kind == MobKind::Wolf
                 && id != foe
                 && m.owner == owner
@@ -773,7 +774,8 @@ impl World {
         if !(self.tick + u64::from(id.unsigned_abs())).is_multiple_of(SCATTER_EVERY) {
             return;
         }
-        for m in self.mobs.values_mut() {
+        for id in self.mobs.ids_of([MobKind::Rabbit, MobKind::Fox]) {
+            let m = self.mobs.get_mut(&id).expect("listed");
             let runs = m.kind == MobKind::Rabbit
                 || (m.kind == MobKind::Fox && (m.owner.is_none() || mob.owner.is_none()));
             if runs && m.alive() && m.panic == 0 && distance(m.pos, mob.pos) <= SCATTER_RANGE {
@@ -810,7 +812,7 @@ impl World {
         {
             mob.prey = self
                 .mobs
-                .iter()
+                .near(mob.pos, PREY_RANGE)
                 .filter(|(&i, m)| i != id && Some(i) != given_up && m.alive() && hunts(mob, m))
                 .map(|(&i, m)| {
                     let dy = (m.pos[1] - mob.pos[1]).abs();
@@ -945,7 +947,7 @@ impl World {
         };
         let ids: Vec<i32> = self
             .mobs
-            .iter()
+            .of([MobKind::Wolf])
             .filter(|(_, m)| {
                 m.kind == MobKind::Wolf
                     && m.owner.is_none()
@@ -981,7 +983,8 @@ impl World {
         {
             return;
         }
-        for (&id, wolf) in &mut self.mobs {
+        for id in self.mobs.ids_of([MobKind::Wolf]) {
+            let wolf = self.mobs.get_mut(&id).expect("listed");
             if id != enemy
                 && wolf.kind == MobKind::Wolf
                 && wolf.owner == Some(uuid)
@@ -1012,7 +1015,8 @@ impl World {
         for at in players {
             let villagers: Vec<[f64; 3]> = self
                 .mobs
-                .values()
+                .near(at, RANGE)
+                .map(|(_, m)| m)
                 .filter(|m| {
                     m.alive() && m.kind == MobKind::Villager && distance(m.pos, at) <= RANGE
                 })
@@ -1023,7 +1027,8 @@ impl World {
             }
             let cats = self
                 .mobs
-                .values()
+                .near(at, RANGE)
+                .map(|(_, m)| m)
                 .filter(|m| m.kind == MobKind::Cat && distance(m.pos, at) <= RANGE)
                 .count();
             if cats >= MAX_CATS {

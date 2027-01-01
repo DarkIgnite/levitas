@@ -952,7 +952,7 @@ impl World {
         p.iter().all(|(key, value)| match key {
             "biomes" => self
                 .biome_at(pos.x, pos.y, pos.z)
-                .is_some_and(|b| set_contains("minecraft:worldgen/biome", value, &b)),
+                .is_some_and(|b| set_contains("minecraft:worldgen/biome", value, b)),
             "dimension" => value
                 .as_str()
                 .is_some_and(|d| full_id(d) == self.dimension.name()),

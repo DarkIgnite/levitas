@@ -139,7 +139,7 @@ impl World {
         }
         let hit_mobs: Vec<(i32, f64, [f64; 3])> = self
             .mobs
-            .iter()
+            .near(centre, reach)
             .filter(|(_, m)| m.alive())
             .filter_map(|(&id, m)| impact(m.pos).map(|(s, push)| (id, s, push)))
             .collect();

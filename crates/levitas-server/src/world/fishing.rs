@@ -369,7 +369,7 @@ impl World {
                     && next[1] >= pos[1] - 0.125
                     && next[1] <= pos[1] + height + 0.125
             };
-            let mob = self.mobs.iter().find(|(_, m)| {
+            let mob = self.mobs.touching(next).find(|(_, m)| {
                 let (w, h) = m.size();
                 m.alive() && near(m.pos, w, h)
             });

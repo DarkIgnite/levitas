@@ -161,7 +161,7 @@ impl World {
             .kin_state
             .get(STATE_KEY)
             .and_then(|s| s.downcast_ref::<Out>());
-        self.mobs.iter().find_map(|(&id, m)| {
+        self.mobs.touching(at).find_map(|(&id, m)| {
             let (w, h) = m.size();
             let reach = (width + w) / 2.0 + PICK_UP;
             let near = (m.pos[0] - at[0]).abs() < reach

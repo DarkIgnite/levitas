@@ -275,7 +275,7 @@ fn reaches(pos: BlockPos, at: [f64; 3], (width, height): (f64, f64)) -> bool {
 fn mobs_in(w: &World, pos: BlockPos) -> Vec<i32> {
     let mut found: Vec<i32> = w
         .mobs
-        .iter()
+        .touching([f64::from(pos.x) + 0.5, 0.0, f64::from(pos.z) + 0.5])
         .filter(|(_, m)| m.alive() && reaches(pos, m.pos, m.size()))
         .map(|(&id, _)| id)
         .collect();
@@ -548,9 +548,9 @@ fn hatch(w: &mut World, front: BlockPos, name: &str, stack: Stack) -> Outcome {
     let at = middle(front);
     let biome = w.biome_at(front.x, front.y, front.z).unwrap_or_default();
     let mut mob = if kind == MobKind::Villager {
-        super::villagers::summoned(at, &biome, &mut w.rng)
+        super::villagers::summoned(at, biome, &mut w.rng)
     } else {
-        super::natural_spawning::new_animal(w, kind, at, &biome)
+        super::natural_spawning::new_animal(w, kind, at, biome)
     };
     super::equipment::finalize_spawn(w, &mut mob);
     if stack.name.is_some() {

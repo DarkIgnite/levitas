@@ -396,7 +396,8 @@ impl World {
             .unwrap_or(0);
         let nearest_villager = self
             .mobs
-            .values()
+            .of([MobKind::Villager])
+            .map(|(_, m)| m)
             .filter(|m| m.alive() && m.kind == MobKind::Villager)
             .map(|m| (m.pos, horizontal_distance(pos, m.pos)))
             .filter(|&(_, d)| d <= VILLAGE_SEARCH_RANGE)
@@ -429,7 +430,7 @@ impl World {
         let mut to_raid_omen = Vec::new();
         for (&pid, p) in self.players.iter().filter(|(_, p)| p.alive && p.survival()) {
             if let Some(bo) = p.effect(mob_effect::BAD_OMEN) {
-                let near_villager = self.mobs.values().any(|m| {
+                let near_villager = self.mobs.of([MobKind::Villager]).map(|(_, m)| m).any(|m| {
                     m.alive()
                         && m.kind == MobKind::Villager
                         && horizontal_distance(p.pos, m.pos) <= VILLAGE_SEARCH_RANGE
@@ -540,7 +541,7 @@ impl World {
                         .retain(|id| self.mobs.get(id).is_some_and(|m| m.alive()));
                 }
 
-                let villagers_alive = self.mobs.values().any(|m| {
+                let villagers_alive = self.mobs.of([MobKind::Villager]).map(|(_, m)| m).any(|m| {
                     m.alive()
                         && m.kind == MobKind::Villager
                         && horizontal_distance(m.pos, center) <= VILLAGE_SEARCH_RANGE
@@ -630,7 +631,8 @@ impl World {
                             1.0,
                             None,
                         );
-                        for mob in self.mobs.values_mut() {
+                        for id in self.mobs.ids_of([MobKind::Villager]) {
+                            let mob = self.mobs.get_mut(&id).expect("listed");
                             if mob.alive()
                                 && mob.kind == MobKind::Villager
                                 && horizontal_distance(mob.pos, center) <= VILLAGE_SEARCH_RANGE
@@ -772,7 +774,7 @@ impl World {
             }
 
             let mut hurt_mobs = Vec::new();
-            for (&mid, mob) in self.mobs.iter() {
+            for (&mid, mob) in self.mobs.near(pos, 1.5) {
                 if mob.alive() && !mob.kind.is_raider() && Some(mid) != caster {
                     let d = horizontal_distance(mob.pos, pos);
                     let dy = (mob.pos[1] - pos[1]).abs();

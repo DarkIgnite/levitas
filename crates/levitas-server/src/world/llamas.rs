@@ -414,7 +414,7 @@ impl World {
         let trader = mob.kind == MobKind::TraderLlama;
         llama.foe = self
             .mobs
-            .iter()
+            .near(mob.pos, NOTICE_RANGE)
             .filter(|(_, m)| {
                 m.alive()
                     && ((m.kind == MobKind::Wolf && m.owner.is_none())
@@ -517,7 +517,7 @@ impl World {
     /// The nearest living mob going after `id`, which is what hurt it if a player did not.
     fn hunter_of(&self, id: i32, at: [f64; 3]) -> Option<i32> {
         self.mobs
-            .iter()
+            .near(at, FORGET_RANGE)
             .filter(|(&mid, m)| mid != id && m.alive() && m.hunting == Some(id))
             .map(|(&mid, m)| (mid, distance(m.pos, at)))
             .filter(|&(_, d)| d <= FORGET_RANGE)

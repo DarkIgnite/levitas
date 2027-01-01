@@ -199,7 +199,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) -> bool {
             mob.pos[2].floor() as i32,
         );
         let biome = w.biome_at(at.x, at.y, at.z).unwrap_or_default();
-        settle(mob, &biome);
+        settle(mob, biome);
         for packet in spawn_extras(id, mob) {
             w.send_to_viewers(mob, packet);
         }

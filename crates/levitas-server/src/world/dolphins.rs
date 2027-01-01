@@ -404,7 +404,8 @@ pub(super) fn hurt(w: &mut World, _id: i32, mob: &mut Mob, attacker: Option<i32>
         mob.hunting = Some(attacker);
     }
     let at = mob.pos;
-    for m in w.mobs.values_mut() {
+    for id in w.mobs.ids_of([MobKind::Dolphin]) {
+        let m = w.mobs.get_mut(&id).expect("listed");
         if m.kind == MobKind::Dolphin && m.alive() && m.age >= 0 && distance(m.pos, at) <= POD_RANGE
         {
             m.hunting = Some(attacker);

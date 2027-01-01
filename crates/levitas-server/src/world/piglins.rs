@@ -388,7 +388,7 @@ pub(super) fn killed(w: &mut World, id: i32, mob: &mut Mob, by_player: bool) {
 fn celebrate(w: &mut World, id: i32) {
     let hunters: Vec<i32> = w
         .mobs
-        .iter()
+        .of([MobKind::Piglin])
         .filter(|(_, m)| m.kind == MobKind::Piglin && m.prey == Some(id))
         .map(|(&pid, _)| pid)
         .collect();
@@ -824,7 +824,7 @@ impl World {
         if scan {
             feared = self
                 .mobs
-                .iter()
+                .near(mob.pos, AVOID_RANGE)
                 .filter(|(&mid, m)| {
                     m.alive()
                         && mid != under
@@ -948,7 +948,12 @@ impl World {
     /// than its own around it.
     fn outnumbered(&self, mob: &Mob) -> bool {
         let (mut own, mut others) = (1, 0);
-        for m in self.mobs.values().filter(|m| m.alive() && m.age >= 0) {
+        for m in self
+            .mobs
+            .near(mob.pos, HUNT_RANGE)
+            .map(|(_, m)| m)
+            .filter(|m| m.alive() && m.age >= 0)
+        {
             if horizontal_distance(m.pos, mob.pos) > HUNT_RANGE {
                 continue;
             }
@@ -965,7 +970,7 @@ impl World {
     fn piglin_sees(&self, mob: &Mob, wanted: impl Fn(&Mob) -> bool) -> Option<(i32, [f64; 3])> {
         let eye = [mob.pos[0], mob.pos[1] + 1.7, mob.pos[2]];
         self.mobs
-            .iter()
+            .near(mob.pos, HUNT_RANGE)
             .filter(|(_, m)| m.alive() && wanted(m))
             .map(|(&mid, m)| (mid, m.pos, horizontal_distance(m.pos, mob.pos)))
             .filter(|&(_, p, d)| {
@@ -1014,7 +1019,8 @@ impl World {
         let cooldown = HUNT_COOLDOWN_MIN + self.rng.below(HUNT_COOLDOWN_SPREAD);
         state(mob).hunt_cooldown = cooldown;
         let pos = mob.pos;
-        for (&mid, m) in self.mobs.iter_mut() {
+        for mid in self.mobs.ids_of([MobKind::Piglin, MobKind::Hoglin]) {
+            let m = self.mobs.get_mut(&mid).expect("listed");
             if !m.alive() || m.age < 0 || m.prey.is_some() {
                 continue;
             }
@@ -1167,7 +1173,7 @@ impl World {
     pub(super) fn piglins_angered_at(&mut self, at: [f64; 3], attacker: i32) {
         let ids: Vec<i32> = self
             .mobs
-            .iter()
+            .of([MobKind::Piglin, MobKind::PiglinBrute])
             .filter(|(_, m)| {
                 is_piglin(m.kind)
                     && m.alive()
@@ -1197,7 +1203,7 @@ impl World {
             f64::from(pos.y),
             f64::from(pos.z) + 0.5,
         ];
-        let near = self.mobs.values().any(|m| {
+        let near = self.mobs.of([MobKind::Piglin]).map(|(_, m)| m).any(|m| {
             m.kind == MobKind::Piglin
                 && m.alive()
                 && (0..3)

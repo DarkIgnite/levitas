@@ -81,7 +81,8 @@ fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// Whether some llama follows `id`.
 fn followed(w: &World, id: i32) -> bool {
     w.mobs
-        .values()
+        .of([mobs::MobKind::Llama, mobs::MobKind::TraderLlama])
+        .map(|(_, m)| m)
         .any(|m| is_llama(m.kind) && ahead(m) == Some(id))
 }
 
@@ -117,7 +118,7 @@ pub(super) fn tick(w: &mut World, id: i32, mob: &mut Mob) {
     let pos = mob.pos;
     let mut near: Vec<(f64, i32)> = w
         .mobs
-        .iter()
+        .of([mobs::MobKind::Llama, mobs::MobKind::TraderLlama])
         .filter(|(_, m)| {
             is_llama(m.kind)
                 && m.alive()

@@ -1097,7 +1097,7 @@ impl World {
         }
         let mob = self
             .mobs
-            .iter()
+            .near(at, reach.0)
             .filter(|(_, m)| m.alive() && m.kind != MobKind::Warden && within(m.pos))
             .map(|(&mid, m)| (Who::Mob(mid), distance(m.pos, at)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -1193,7 +1193,7 @@ impl World {
                 touched.push((Who::Player(pid), p.profile.uuid));
             }
         }
-        for (&mid, m) in &self.mobs {
+        for (&mid, m) in self.mobs.touching(mob.pos) {
             if m.alive() && m.kind != MobKind::Warden && touching(m.pos, m.size()) {
                 touched.push((Who::Mob(mid), m.uuid));
             }
@@ -1395,7 +1395,7 @@ impl World {
     /// when another warden is close by already, and none comes).
     fn summon_warden(&mut self, shrieker: BlockPos) -> bool {
         let at = centre(shrieker);
-        if self.mobs.values().any(|m| {
+        if self.mobs.of([MobKind::Warden]).map(|(_, m)| m).any(|m| {
             m.kind == MobKind::Warden && m.alive() && distance(m.pos, at) <= OTHER_WARDEN_RANGE
         }) {
             return true;
@@ -1466,7 +1466,8 @@ impl World {
             .all(|p| !p.alive || clear(p.pos, PLAYER_SIZE))
             && self
                 .mobs
-                .values()
+                .touching(spot)
+                .map(|(_, m)| m)
                 .all(|m| !m.alive() || clear(m.pos, m.size()))
     }
 }
