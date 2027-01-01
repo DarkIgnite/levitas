@@ -1,17 +1,18 @@
 //! The commands servers of the Paper family have beside vanilla's, for those who are used
 //! to them: `/tps`, `/mspt`, `/ram`, `/tpsbar`, `/rambar`, `/ping`, `/uptime`, `/plugins`,
-//! `/paper` and so on.
+//! and, under `/levitas`, what other servers have under their own names.
 //!
 //! What they say was written down from outside, from the chat and the boss bars of a
 //! running Leaf 26.3. Where Levitas works differently, so do the numbers:
-//! - Each dimension ticks on its own. `/tps` and `/mspt` tell of the slowest one, `/leaf
-//!   mspt` of each, and `/tpsbar` of the one the player is in.
+//! - Each dimension ticks on its own. `/tps` and `/mspt` tell of the slowest one,
+//!   `/levitas mspt` of each, and `/tpsbar` of the one the player is in.
 //! - There is no Java heap with a limit. `/ram` tells what the whole process holds, of
 //!   what the machine has.
 //! - Chunks near players are either loaded and ticking or not there.
 //!
 //! Left out are those about things Levitas does not have: the Java heap, Bukkit
-//! listeners, plugins to dump, configuration files to reload, a restart script and spark.
+//! listeners, plugins to dump, configuration files to reload, and a restart
+//! script. What spark tells there is in `monitors.rs`.
 
 use std::collections::BTreeMap;
 
@@ -42,12 +43,12 @@ const YELLOW: u8 = 4;
 const NOTCHED_20: u8 = 4;
 const GAME_EVENT_WIN: u8 = 4;
 const GAME_EVENT_DEMO: u8 = 5;
-/// `/paper entity list` with one kind tells of this many chunks.
+/// `/levitas entity list` with one kind tells of this many chunks.
 const MOST_CHUNKS: usize = 10;
 
 /// How well something does.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Grade {
+pub(super) enum Grade {
     Good,
     Medium,
     Low,
@@ -55,7 +56,7 @@ enum Grade {
 
 impl Grade {
     /// Good up to one value, medium up to another. For more-is-better, negate all three.
-    fn of(v: f64, good: f64, medium: f64) -> Grade {
+    pub(super) fn of(v: f64, good: f64, medium: f64) -> Grade {
         if v < good {
             Grade::Good
         } else if v < medium {
@@ -65,15 +66,15 @@ impl Grade {
         }
     }
 
-    fn of_tps(v: f64) -> Grade {
+    pub(super) fn of_tps(v: f64) -> Grade {
         Grade::of(-v, -18.0, -16.0)
     }
 
-    fn of_mspt(v: f64) -> Grade {
+    pub(super) fn of_mspt(v: f64) -> Grade {
         Grade::of(v, 40.0, 50.0)
     }
 
-    fn color(self) -> &'static str {
+    pub(super) fn color(self) -> &'static str {
         match self {
             Grade::Good => "green",
             Grade::Medium => "yellow",
@@ -110,7 +111,7 @@ impl Grade {
     }
 }
 
-fn colored(text: impl Into<Text>, color: &str) -> Text {
+pub(super) fn colored(text: impl Into<Text>, color: &str) -> Text {
     text.into().with("color", color)
 }
 
@@ -120,10 +121,11 @@ pub(super) enum Meter {
     Tps,
     Ram,
     Compass,
+    Cpu,
 }
 
 impl Meter {
-    const ALL: [Meter; 3] = [Meter::Tps, Meter::Ram, Meter::Compass];
+    const ALL: [Meter; 4] = [Meter::Tps, Meter::Ram, Meter::Compass, Meter::Cpu];
 
     fn ticks(self) -> u64 {
         match self {
@@ -143,7 +145,7 @@ impl Meter {
 /// how long their answers take.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Watching {
-    shown: [Option<u8>; 3],
+    shown: [Option<u8>; Meter::ALL.len()],
     ping: Option<i32>,
 }
 
@@ -189,7 +191,7 @@ impl Speed {
 }
 
 /// `268.7M` or `4.0G`.
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     let mb = bytes as f64 / (1 << 20) as f64;
     if mb < 1024.0 {
         format!("{mb:.1}M")
@@ -214,19 +216,13 @@ fn memory_grade(m: Memory) -> Grade {
 }
 
 /// `1.2/0.4/51.3`, each in its colour.
-fn times(three: [f64; 3]) -> Text {
-    let mut parts = Vec::new();
-    for ms in three {
-        if !parts.is_empty() {
-            parts.push(colored("/", "gray"));
-        }
-        parts.push(colored(format!("{ms:.1}"), Grade::of_mspt(ms).color()));
-    }
-    Text::joined(parts)
+pub(super) fn times<const N: usize>(each: [f64; N]) -> Text {
+    let each = each.map(|ms| colored(format!("{ms:.1}"), Grade::of_mspt(ms).color()));
+    super::monitors::slashed(each.into())
 }
 
 /// Pairs of a label and a number: `Total: 882 Inactive: 0`.
-fn labelled(pairs: &[(&str, usize)]) -> Text {
+pub(super) fn labelled(pairs: &[(&str, usize)]) -> Text {
     let mut parts = Vec::new();
     for (i, (label, n)) in pairs.iter().enumerate() {
         let gap = if i == 0 { "" } else { " " };
@@ -237,7 +233,7 @@ fn labelled(pairs: &[(&str, usize)]) -> Text {
 }
 
 /// `01 day, 02 hours, 03 minutes, and 04 seconds`, without those in front that are zero.
-fn long_time(seconds: u64) -> String {
+pub(super) fn long_time(seconds: u64) -> String {
     let parts = [
         (seconds / 86_400, "day", ", "),
         (seconds / 3_600 % 24, "hour", ", "),
@@ -282,7 +278,7 @@ fn compass(yaw: f32) -> String {
 }
 
 /// How the lines of `/version` begin.
-fn version() -> Text {
+pub(super) fn version() -> Text {
     let line = format!(
         "This server is running Levitas version {} (MC: {})",
         env!("CARGO_PKG_VERSION"),
@@ -300,12 +296,12 @@ fn version() -> Text {
         .with("click_event", click)
 }
 
-fn sorry(english: &str) -> Fail {
+pub(super) fn sorry(english: &str) -> Fail {
     Fail::new("commands.levitas.failed", english, vec![])
 }
 
 impl Args<'_> {
-    async fn told(&self, text: Text) {
+    pub(super) async fn told(&self, text: Text) {
         self.cx.whisper(self.src, text).await;
     }
 
@@ -322,7 +318,7 @@ impl Args<'_> {
     }
 
     /// Asks every dimension that runs, or the one named.
-    async fn dimensions<T: Send + 'static>(
+    pub(super) async fn dimensions<T: Send + 'static>(
         &self,
         f: impl Fn(&mut World) -> T + Clone + Send + 'static,
     ) -> Parsed<Vec<(Dimension, T)>> {
@@ -379,21 +375,10 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
             a.told(colored(line, "green")).await;
             Ok(up.min(i32::MAX as u64) as i32)
         }
-        "ping" => {
-            let mut last = 0;
-            for who in a.players_or_self().await? {
-                let ping = a.cx.on(&who, |w, id| w.players.get(&id)?.watching.ping);
-                last = ping.await.flatten().unwrap_or(0);
-                let line = Text::joined(vec![
-                    who.name.clone().into(),
-                    format!("'s ping is {last}ms").into(),
-                ]);
-                a.told(line.with("color", "green")).await;
-            }
-            Ok(last)
-        }
+        "ping" => pings_of(a).await,
         "tpsbar" => toggle(a, Meter::Tps, "Tpsbar").await,
         "rambar" => toggle(a, Meter::Ram, "Rambar").await,
+        "cpubar" => toggle(a, Meter::Cpu, "Cpubar").await,
         "compass" => toggle(a, Meter::Compass, "Compass").await,
         "credits" => show_screen(a, GAME_EVENT_WIN, 1.0, "the end credits").await,
         "demo" => show_screen(a, GAME_EVENT_DEMO, 0.0, "the demo screen").await,
@@ -411,13 +396,27 @@ pub(super) async fn run(a: Args<'_>, first: &str) -> Parsed<i32> {
             a.told(version()).await;
             super::admin::version(a).await
         }
-        _ => branded(a, first).await,
+        _ => super::monitors::run(a).await,
     }
 }
 
-/// `/paper`, `/leaf` and `/purpur`.
-async fn branded(a: Args<'_>, first: &str) -> Parsed<i32> {
-    let what = a.after(first).split(' ').next().unwrap_or_default();
+/// How long the client of each of some players takes to answer.
+pub(super) async fn pings_of(a: Args<'_>) -> Parsed<i32> {
+    let mut last = 0;
+    for who in a.players_or_self().await? {
+        let ping = a.cx.on(&who, |w, id| w.players.get(&id)?.ping());
+        last = ping.await.flatten().unwrap_or(0);
+        let line = Text::joined(vec![
+            who.name.clone().into(),
+            format!("'s ping is {last}ms").into(),
+        ]);
+        a.told(line.with("color", "green")).await;
+    }
+    Ok(last)
+}
+
+/// The tools among what `/levitas` has.
+pub(super) async fn tool(a: Args<'_>, what: &str) -> Parsed<i32> {
     match what {
         "version" => {
             a.told(version()).await;
@@ -491,18 +490,7 @@ async fn branded(a: Args<'_>, first: &str) -> Parsed<i32> {
             Ok(1)
         }
         "fixlight" => fix_light(a).await,
-        _ => {
-            let what = match first {
-                "paper" => {
-                    "chunkinfo | dumpitem | entity | fixlight | mobcaps | playermobcaps | version"
-                }
-                "leaf" => "mspt | version",
-                _ => "version",
-            };
-            a.told(colored(format!("Usage: /{first} [{what}]"), "red"))
-                .await;
-            Ok(0)
-        }
+        _ => Err(sorry("There is no such tool")),
     }
 }
 
@@ -634,7 +622,7 @@ struct Herd {
 
 async fn entity_list(a: Args<'_>) -> Parsed<i32> {
     if !a.path().contains(" list") {
-        let usage = "Use /paper entity list [filter] [world] to get entity info that matches the optional filter.";
+        let usage = "Use /levitas entity list [filter] [world] to get entity info that matches the optional filter.";
         a.told(colored(usage, "red")).await;
         return Ok(0);
     }
@@ -719,9 +707,16 @@ async fn fix_light(a: Args<'_>) -> Parsed<i32> {
     Ok(done as i32)
 }
 
+impl super::Player {
+    /// How long their client takes to answer, in milliseconds.
+    pub(super) fn ping(&self) -> Option<i32> {
+        self.watching.ping
+    }
+}
+
 impl World {
     /// All loaded chunks, and those that tick: near a player or kept loaded.
-    fn chunk_counts(&mut self) -> [usize; 2] {
+    pub(super) fn chunk_counts(&mut self) -> [usize; 2] {
         let ticking = self.chunks.keys().filter(|&c| self.is_ticking(c)).count();
         [self.chunks.len(), ticking]
     }
@@ -829,6 +824,21 @@ impl World {
                     color: memory_grade(m).bar(),
                 }
             }
+            Meter::Cpu => {
+                let usage = crate::load::cpu(5)?;
+                let grade = |share: f64| Grade::of(share, 0.65, 0.85);
+                let shown = |share: f64| grade(share).shaded(&format!("{:.0}%", share * 100.0));
+                let mut title = Vec::new();
+                title.extend(label("Cpu"));
+                title.push(shown(usage.process));
+                title.extend(label(" Computer"));
+                title.push(shown(usage.system));
+                Face {
+                    title: Text::joined(title),
+                    full: usage.system as f32,
+                    color: grade(usage.system).bar(),
+                }
+            }
             Meter::Compass => Face {
                 title: compass(p.yaw).into(),
                 full: 1.0,
@@ -873,6 +883,9 @@ impl World {
         if now.is_multiple_of(PING_TICKS) && self.dimension == Dimension::Overworld {
             let packet = self.tab.pings();
             self.announce(packet);
+        }
+        if now.is_multiple_of(BAR_TICKS) {
+            crate::load::note();
         }
         if !now.is_multiple_of(COMPASS_TICKS) {
             return;
@@ -968,17 +981,13 @@ mod tests {
                     "mspt",
                     "Server tick times (avg/min/max) from last 5s, 10s, 1m:\n◴ ",
                 ),
-                ("leaf mspt", "minecraft:overworld: "),
                 ("ram", "Ram Usage: "),
                 ("uptime", "Server uptime is 0 seconds"),
                 ("ping", "Anna's ping is 0ms"),
                 ("pl", "Server Plugins (0):"),
                 ("ver", "This server is running Levitas version"),
                 ("version", "protocol = 777"),
-                ("paper version", "Levitas"),
-                ("paper", "Usage: /paper [chunkinfo"),
                 ("minecraft:seed", "0"),
-                ("paper dumpitem", "minecraft:air"),
             ],
         );
         w.ponged(a, 100);
@@ -1002,7 +1011,7 @@ mod tests {
             assert!(!said.contains("Unknown"), "/{line} said: {said}");
             assert!(!said.contains("protocol ="), "/{line} said: {said}");
         }
-        for line in ["ping Ben", "tps", "tpsbar", "paper chunkinfo", "credits"] {
+        for line in ["ping Ben", "tps", "tpsbar", "levitas chunkinfo", "credits"] {
             let said = run(&mut w, a, line);
             assert!(
                 said.contains("nknown") || said.contains("ncorrect"),
@@ -1056,15 +1065,18 @@ mod tests {
             &[
                 ("summon cow 0 -60 0", "Summoned"),
                 ("summon cow 20 -60 0", "Summoned"),
-                ("paper entity", "Use /paper entity list"),
-                ("paper entity list", "2 (0) : minecraft:cow"),
-                ("paper entity list *", "1 (0) : minecraft:player"),
-                ("paper entity list cow", "1: 1, 0"),
-                ("paper entity list creeper", "No entities found."),
-                ("paper chunkinfo", "Total: 25 Inactive: 0"),
-                ("paper chunkinfo minecraft:overworld", "Entity Ticking: 25"),
-                ("paper mobcaps", "(289 spawnable chunks)"),
-                ("paper playermobcaps", "creature: 2/10"),
+                ("levitas entity", "Use /levitas entity list"),
+                ("levitas entity list", "2 (0) : minecraft:cow"),
+                ("levitas entity list *", "1 (0) : minecraft:player"),
+                ("levitas entity list cow", "1: 1, 0"),
+                ("levitas entity list creeper", "No entities found."),
+                ("levitas chunkinfo", "Total: 25 Inactive: 0"),
+                (
+                    "levitas chunkinfo minecraft:overworld",
+                    "Entity Ticking: 25",
+                ),
+                ("levitas mobcaps", "(289 spawnable chunks)"),
+                ("levitas playermobcaps", "creature: 2/10"),
             ],
         );
         // Light that is wrong, as a broken world may have it, is made right.
@@ -1076,7 +1088,7 @@ mod tests {
         let light = &mut w.chunks.get_mut(&(0, 0)).unwrap().light;
         light.sky.fill(levitas_world::LightLayer::Uniform(0));
         assert_eq!(sky(&w), 0);
-        script(&mut w, a, &[("paper fixlight 1", "Relit 9 chunks.")]);
+        script(&mut w, a, &[("levitas fixlight 1", "Relit 9 chunks.")]);
         assert_eq!(sky(&w), 15);
     }
 }

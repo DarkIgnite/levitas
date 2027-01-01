@@ -491,9 +491,10 @@ pub(super) async fn carry_out(a: Args<'_>) -> Parsed<i32> {
         }
         "data" | "item" | "loot" => super::command_data::run(a, first).await,
         "advancement" => super::command_players::advancement(a).await,
-        "tps" | "mspt" | "ram" | "uptime" | "ping" | "tpsbar" | "rambar" | "compass"
-        | "credits" | "demo" | "plugins" | "pl" | "about" | "ver" | "version" | "paper"
-        | "leaf" | "purpur" => super::server_info::run(a, first).await,
+        "tps" | "mspt" | "ram" | "uptime" | "ping" | "tpsbar" | "rambar" | "cpubar" | "compass"
+        | "credits" | "demo" | "plugins" | "pl" | "about" | "ver" | "version" | "levitas" => {
+            super::server_info::run(a, first).await
+        }
         "recipe" => super::command_players::recipe(a).await,
         "dialog" | "posteffect" | "waypoint" | "fetchprofile" => {
             super::command_screen::run(a, first).await
@@ -602,7 +603,7 @@ impl World {
                     _ => players(),
                 },
                 "resource_location" => match (first, name) {
-                    ("paper", _) => levitas_registry::entity_type::NAMES
+                    ("levitas", _) => levitas_registry::entity_type::NAMES
                         .iter()
                         .map(|n| (*n).to_owned())
                         .collect(),

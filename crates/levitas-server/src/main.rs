@@ -18,6 +18,7 @@ mod inventory;
 mod item_extras;
 mod item_syntax;
 mod item_text;
+mod load;
 mod loot;
 mod memory;
 mod names;

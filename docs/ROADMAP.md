@@ -953,11 +953,13 @@ Known gaps, all small:
       tick, blocks that tick randomly are found without looking at the rest, structures
       for advancements are looked for beside the ticks, and a world whose ticks take too
       long still does all that players ask
-- [x] The commands Paper, Purpur and Leaf add: `/tps`, `/mspt`, `/ram`, `/uptime`, `/ping`,
-      `/tpsbar`, `/rambar`, `/compass`, `/credits`, `/demo`, `/plugins`, `/version`, `/paper`
+- [x] The commands servers of the Paper family add: `/tps`, `/mspt`, `/ram`, `/uptime`,
+      `/ping`, `/tpsbar`, `/rambar`, `/compass`, `/credits`, `/demo`, `/plugins`, `/version`
+      (`world/server_info.rs`). What they have under their own names is under `/levitas`
       (`chunkinfo`, `dumpitem`, `entity list`, `fixlight`, `mobcaps`, `playermobcaps`,
-      `version`), `/leaf` (`mspt`, `version`), `/purpur version` (`world/server_info.rs`).
-      Left out, as there is nothing here they would be about: heap dumps, listeners and
-      plugin dumps, `syncloadinfo`, `holderinfo`, `debug`, the reloads, `/restart`, spark
+      `mspt`, `version`), with monitors of its own in place of spark (`tps`, `health`,
+      `timings`, `worlds`, `ping`, and `/cpubar`; `world/monitors.rs`, `load.rs`). Left out,
+      as there is nothing here they would be about: heap dumps, listeners and plugin dumps,
+      `syncloadinfo`, `holderinfo`, `debug`, the reloads, `/restart`
 - [x] Worlds of Leaf and Paper 26.3 open with their blocks, light, seed and game rules, and
       worlds of Levitas open in vanilla 26.3: block states in the form 26.3 writes them

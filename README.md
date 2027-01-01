@@ -89,8 +89,11 @@ what is missing in each one.
 - **Commands:** vanilla's own, completed as you type, in game and at the console: selectors
   such as `@e[type=cow,distance=..10]`, `/execute`, `/data`, `/item`, `/loot` and the rest,
   reaching players and entities in every dimension. Only debugging ones are left out.
-- **Paper and Leaf's commands**, looking as they do there: `/tps`, `/mspt`, `/ram`,
-  `/tpsbar`, `/rambar`, `/ping`, `/version`, `/plugins`, `/paper entity list` and more.
+- **Watching the server:** `/levitas tps` shows TPS, tick times, CPU and memory,
+  `/levitas health` disk and uptime too, `/levitas timings` which part of a tick takes how
+  long, `/levitas worlds` what each dimension has to do; live bars with `/tpsbar`,
+  `/rambar` and `/cpubar`; and what admins of Paper servers are used to: `/tps`, `/mspt`,
+  `/ram`, `/ping`, `/version`, `/plugins`. All of it stays on the server.
 - **Scoreboards and data packs:** objectives, teams, boss bars and titles; functions,
   predicates, loot tables, item modifiers, advancements and dialogs of data packs.
 - **Advancements, statistics and the recipe book**, saved as vanilla saves them.

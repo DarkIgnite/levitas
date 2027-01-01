@@ -133,6 +133,7 @@ mod measuring;
 mod minecarts;
 mod mob_index;
 mod mobs;
+mod monitors;
 mod monsters;
 mod natural_spawning;
 mod nature;
@@ -259,6 +260,7 @@ pub use functions::is_macro;
 use items::ItemEntity;
 use levitas_pumpkin::PumpkinTerrain;
 pub use maps::MAX_SCALE as MAX_MAP_SCALE;
+use pace::Lap;
 use regions::Work;
 pub use storage::uuid_string;
 pub use storage::WorldKind;
@@ -2559,10 +2561,15 @@ impl World {
     }
 
     fn paced_tick_since(&mut self, started: std::time::Instant) {
+        self.runner.begins(started);
         self.hurry_generation();
+        self.runner.lap(Lap::Messages);
         match self.runner.next(&self.pace) {
             pace::Next::Tick => self.tick(),
-            pace::Next::Still => self.still_tick(),
+            pace::Next::Still => {
+                self.still_tick();
+                self.runner.lap(Lap::Players);
+            }
         }
         self.runner.note(started.elapsed());
         self.tick_meters();
@@ -2605,7 +2612,9 @@ impl World {
         self.tick_board();
         self.tick_waypoints();
         self.tell_news();
+        self.runner.lap(Lap::Players);
         self.keep_house();
+        self.runner.lap(Lap::Upkeep);
     }
 
     /// Ticks since the world began, those included in which the game stood still: what
@@ -2650,6 +2659,7 @@ impl World {
             w.tick_redstone();
             w.tick_block_events();
         });
+        self.runner.lap(Lap::Blocks);
         if self.dimension.has_sky() {
             self.tick_time();
         } else {
@@ -2663,6 +2673,7 @@ impl World {
             w.tick_mobs();
             player_spears::tick(w);
         });
+        self.runner.lap(Lap::Mobs);
         self.tick_leads();
         anger::tick(self);
         self.tick_arrows();
@@ -2682,9 +2693,11 @@ impl World {
         self.tick_crystals();
         self.tick_eyes();
         self.tick_orbs();
+        self.runner.lap(Lap::Things);
         self.tick_monster_spawning();
         natural_spawning::tick(self);
         self.tick_phantoms();
+        self.runner.lap(Lap::Spawning);
         self.tick_brewing();
         self.tick_survival();
         self.tick_hazards();
@@ -2706,6 +2719,7 @@ impl World {
         self.tick_village_cats();
         self.tick_wandering_trader_spawning();
         self.tick_effects();
+        self.runner.lap(Lap::Players);
         self.in_regions(Work::Things, |w| {
             w.tick_items();
             w.tick_redstone();
@@ -2716,6 +2730,7 @@ impl World {
             w.tick_crafters();
             w.track_ground_entities();
         });
+        self.runner.lap(Lap::BlockEntities);
         self.tick_brushing();
         self.tick_brushables();
         self.tick_jukeboxes();
@@ -2734,7 +2749,9 @@ impl World {
         self.tick_board();
         self.tick_waypoints();
         self.tell_news();
+        self.runner.lap(Lap::Players);
         self.keep_house();
+        self.runner.lap(Lap::Upkeep);
     }
 
     /// Shows everyone where the players went.

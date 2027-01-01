@@ -462,6 +462,11 @@ impl World {
         self.come_together(parts);
     }
 
+    /// How many parts of the world mobs are ticked in, side by side.
+    pub(super) fn region_count(&mut self) -> usize {
+        self.regions(Work::Mobs).map_or(1, |r| r.parts)
+    }
+
     /// Works out the regions: `None` if it is all one, or not worth the trouble.
     fn regions(&mut self, kind: Work) -> Option<Route> {
         if !spread_out(&self.players) {

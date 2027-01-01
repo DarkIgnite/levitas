@@ -8,6 +8,10 @@
 pub struct Memory {
     pub used: u64,
     pub total: u64,
+    /// The most the process has held so far.
+    pub peak: u64,
+    /// What everything on the machine together leaves free.
+    pub free: u64,
 }
 
 impl Memory {
@@ -47,7 +51,8 @@ mod system {
         size: u32,
         load: u32,
         total: u64,
-        others: [u64; 6],
+        free: u64,
+        others: [u64; 5],
     }
 
     #[link(name = "kernel32")]
@@ -76,6 +81,8 @@ mod system {
         done.then_some(Memory {
             used: counters.working_set as u64,
             total: status.total,
+            peak: counters.peak_working_set as u64,
+            free: status.free,
         })
     }
 }
@@ -88,6 +95,8 @@ mod system {
         Some(Memory {
             used: field("/proc/self/status", "VmRSS:")?,
             total: field("/proc/meminfo", "MemTotal:")?,
+            peak: field("/proc/self/status", "VmHWM:")?,
+            free: field("/proc/meminfo", "MemAvailable:")?,
         })
     }
 
@@ -122,6 +131,7 @@ mod tests {
             "{before:?} {after:?}"
         );
         assert_eq!(after.total, before.total);
+        assert!(after.peak >= after.used && after.free < after.total);
         drop(block);
     }
 }

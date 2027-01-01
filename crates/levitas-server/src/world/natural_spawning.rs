@@ -224,7 +224,7 @@ impl Counts {
         Some(counts)
     }
 
-    /// The categories with how many there are and may be, for `/paper mobcaps`.
+    /// The categories with how many there are and may be, for `/levitas mobcaps`.
     fn all(n: &[usize; 6], cap: impl Fn(Category) -> usize) -> Vec<(&'static str, usize, usize)> {
         Category::ALL
             .iter()

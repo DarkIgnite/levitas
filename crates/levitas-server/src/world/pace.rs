@@ -15,6 +15,8 @@ pub(super) const NORMAL: f32 = 20.0;
 const SAMPLE: usize = 100;
 /// How many tick times are kept: a minute of them.
 const KEPT: usize = 1200;
+/// Of how many ticks the time of each part is kept: ten seconds.
+const LAPS: usize = 200;
 /// Every so many ticks the time is noted, and a quarter of an hour of that is kept.
 const MARK_TICKS: u64 = 20;
 const MARKS: usize = 901;
@@ -147,6 +149,38 @@ impl Pace {
     }
 }
 
+/// The parts of a tick that are timed on their own, for `/levitas timings`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Lap {
+    Messages,
+    Blocks,
+    Mobs,
+    Things,
+    Spawning,
+    Players,
+    BlockEntities,
+    Upkeep,
+}
+
+impl Lap {
+    pub const ALL: [(Lap, &'static str); 8] = [
+        (Lap::Messages, "Network messages and new chunks"),
+        (Lap::Blocks, "Block ticks, fluids and redstone"),
+        (Lap::Mobs, "Mobs, falling blocks and TNT"),
+        (Lap::Things, "Projectiles, vehicles and other entities"),
+        (Lap::Spawning, "Mob spawning"),
+        (
+            Lap::Players,
+            "Players, commands, portals, raids and the rest",
+        ),
+        (
+            Lap::BlockEntities,
+            "Items, hoppers and other block entities",
+        ),
+        (Lap::Upkeep, "Saving and unloading"),
+    ];
+}
+
 /// What one world did of the orders, and how long its ticks took.
 #[derive(Default)]
 pub(super) struct Runner {
@@ -159,6 +193,10 @@ pub(super) struct Runner {
     marks: VecDeque<Instant>,
     count: u64,
     began: Option<Instant>,
+    /// Milliseconds of each part of the last ticks, and of this one.
+    laps: VecDeque<[f32; Lap::ALL.len()]>,
+    lap: [f32; Lap::ALL.len()],
+    lap_began: Option<Instant>,
 }
 
 /// What a world does next.
@@ -243,6 +281,10 @@ impl Runner {
             self.took.pop_front();
         }
         self.took.push_back(took.as_secs_f32() * 1000.0);
+        if self.laps.len() == LAPS {
+            self.laps.pop_front();
+        }
+        self.laps.push_back(std::mem::take(&mut self.lap));
         self.began.get_or_insert(now);
         if self.count.is_multiple_of(MARK_TICKS) {
             if self.marks.len() == MARKS {
@@ -251,6 +293,41 @@ impl Runner {
             self.marks.push_back(now);
         }
         self.count += 1;
+    }
+
+    /// A tick began, maybe a little while ago.
+    pub fn begins(&mut self, at: Instant) {
+        self.lap_began = Some(at);
+    }
+
+    /// What was done since the last of these, or since the tick began, was this.
+    pub fn lap(&mut self, what: Lap) {
+        let now = Instant::now();
+        if let Some(from) = self.lap_began.replace(now) {
+            self.lap[what as usize] += (now - from).as_secs_f32() * 1000.0;
+        }
+    }
+
+    /// The average and most milliseconds each part took in the last ticks.
+    pub fn laps(&self) -> [[f64; 2]; Lap::ALL.len()] {
+        let n = self.laps.len().max(1) as f64;
+        std::array::from_fn(|i| {
+            let each = || self.laps.iter().map(|l| f64::from(l[i]));
+            [each().sum::<f64>() / n, each().fold(0.0, f64::max)]
+        })
+    }
+
+    /// The least, the 50th and 95th percentile, and the most milliseconds of the last so
+    /// many ticks.
+    pub fn spread(&self, ticks: usize) -> [f64; 4] {
+        let latest = self.took.iter().rev().take(ticks);
+        let mut all: Vec<f64> = latest.map(|&ms| f64::from(ms)).collect();
+        if all.is_empty() {
+            return [0.0; 4];
+        }
+        all.sort_by(f64::total_cmp);
+        let at = |p: usize| all[(all.len() * p / 100).min(all.len() - 1)];
+        [at(0), at(50), at(95), at(100)]
     }
 
     /// Ticks run so far, those of a frozen game too.
@@ -394,6 +471,8 @@ mod tests {
         assert!((18.0..19.5).contains(&tps(60)), "{}", tps(60));
         assert!(tps(300) > tps(60) && tps(300) < 20.0);
         assert_eq!(tps(300), tps(900)); // there is no more to go by
+        assert_eq!(r.spread(200).map(f64::round), [10.0, 100.0, 100.0, 100.0]);
+        assert_eq!(r.spread(1000).map(f64::round), [10.0, 10.0, 100.0, 100.0]);
         let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
         assert!(near(r.mspt(100), [100.0; 3]));
         assert!(near(r.mspt(200), [55.0, 10.0, 100.0]));
