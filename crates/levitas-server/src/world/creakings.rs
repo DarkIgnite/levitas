@@ -41,6 +41,7 @@ use levitas_nbt::Compound;
 use levitas_registry::collision_boxes;
 
 use super::mobs::{yaw_towards, Mob, MobKind};
+use super::regions::{share_list, share_map, share_set, Route, Shares};
 use super::*;
 use crate::blocks::fluid::fluid_at;
 use crate::blocks::{offset, sturdy, Dir};
@@ -104,7 +105,7 @@ const PLAYER_SIZE: (f64, f64) = (0.6, 1.8);
 
 /// What the module keeps for all creakings, in `World::kin_state`.
 #[derive(Debug, Default)]
-struct Hearts {
+pub(super) struct Hearts {
     /// Hearts found so far (placed, random-ticked, or a creaking's home).
     known: HashSet<BlockPos>,
     /// Creakings to take out of the world at the end of this tick.
@@ -980,6 +981,34 @@ impl World {
                 }
             }
         }
+    }
+}
+
+/// Whom it is after.
+pub(super) fn knows(mob: &Mob, tell: &mut dyn FnMut(i32)) {
+    if let Some(prey) = creaking_of(mob).and_then(|c| c.prey) {
+        tell(prey);
+    }
+}
+
+impl Shares for Hearts {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let known = share_set(&mut self.known, route, |&pos| route.block(pos));
+        let vanishing = share_list(&mut self.vanishing, route, |&id| route.entity(id));
+        let resin = share_map(&mut self.resin_ready, route, |&pos, _| route.block(pos));
+        let all = known.into_iter().zip(vanishing).zip(resin);
+        all.map(|((known, vanishing), resin_ready)| Self {
+            known,
+            vanishing,
+            resin_ready,
+        })
+        .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.known.extend(part.known);
+        self.vanishing.extend(part.vanishing);
+        self.resin_ready.extend(part.resin_ready);
     }
 }
 

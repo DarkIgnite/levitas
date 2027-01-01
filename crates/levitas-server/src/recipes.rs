@@ -140,6 +140,12 @@ pub struct Recipes {
 }
 
 impl Recipes {
+    /// One for all dimensions, as it never changes.
+    pub fn shared() -> std::sync::Arc<Self> {
+        static ALL: std::sync::OnceLock<std::sync::Arc<Recipes>> = std::sync::OnceLock::new();
+        std::sync::Arc::clone(ALL.get_or_init(|| std::sync::Arc::new(Self::load())))
+    }
+
     pub fn load() -> Self {
         let all: serde_json::Map<String, Value> =
             serde_json::from_str(RECIPES_JSON).expect("recipes are valid JSON");

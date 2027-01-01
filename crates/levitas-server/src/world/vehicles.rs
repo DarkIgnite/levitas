@@ -42,7 +42,7 @@ pub(super) enum Craft {
 }
 
 /// The mobs that got out lately, with the tick they may get in again.
-type Out = HashMap<i32, u64>;
+pub(super) type Out = HashMap<i32, u64>;
 
 /// Whether a mob gets in boats (Boat, "Mobs").
 pub(super) fn rides_boats(mob: &Mob) -> bool {

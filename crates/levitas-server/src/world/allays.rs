@@ -29,6 +29,7 @@
 use levitas_nbt::{Compound, Tag};
 
 use super::mobs::{yaw_towards, Mob, MobKind};
+use super::regions::{Route, Shares};
 use super::*;
 
 const DATA_DANCING: u8 = 16;
@@ -113,7 +114,7 @@ impl Allay {
 
 /// Items an allay threw, which allays leave lying. Lives in `World::kin_state`.
 #[derive(Default)]
-struct Thrown {
+pub(super) struct Thrown {
     ids: HashSet<i32>,
 }
 
@@ -850,6 +851,20 @@ fn speed_for(away: f64) -> f64 {
         CATCH_UP_SPEED
     } else {
         SPEED
+    }
+}
+
+impl Shares for Thrown {
+    /// Everyone gets to know them all: an item can be anywhere.
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let all = || Self {
+            ids: self.ids.clone(),
+        };
+        (0..route.parts).map(|_| all()).collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.ids.extend(part.ids);
     }
 }
 

@@ -2035,6 +2035,13 @@ pub struct StructureSpawns {
 }
 
 impl StructureSpawns {
+    /// One for all dimensions, as it never changes.
+    pub fn shared() -> std::sync::Arc<Self> {
+        static ALL: std::sync::OnceLock<std::sync::Arc<StructureSpawns>> =
+            std::sync::OnceLock::new();
+        std::sync::Arc::clone(ALL.get_or_init(|| std::sync::Arc::new(Self::load())))
+    }
+
     pub fn load() -> Self {
         let all: serde_json::Map<String, Value> =
             serde_json::from_str(levitas_registry::STRUCTURES_JSON)
@@ -2078,6 +2085,12 @@ fn pick(list: &[Spawner], rng: &mut Rng) -> Option<(MobKind, u32)> {
 }
 
 impl BiomeSpawns {
+    /// One for all dimensions, as it never changes.
+    pub fn shared() -> std::sync::Arc<Self> {
+        static ALL: std::sync::OnceLock<std::sync::Arc<BiomeSpawns>> = std::sync::OnceLock::new();
+        std::sync::Arc::clone(ALL.get_or_init(|| std::sync::Arc::new(Self::load())))
+    }
+
     pub fn load() -> Self {
         let biomes: serde_json::Map<String, Value> =
             serde_json::from_str(BIOMES_JSON).expect("biomes are valid JSON");

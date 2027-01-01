@@ -173,6 +173,7 @@ impl<'a> Reader<'a> {
 }
 
 /// Builds one outgoing packet.
+#[derive(Clone)]
 pub struct Writer {
     buf: Vec<u8>,
 }

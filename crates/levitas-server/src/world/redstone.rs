@@ -18,6 +18,7 @@ use std::collections::VecDeque;
 
 use levitas_nbt::Compound;
 
+use super::regions::{share_list, share_map, Route, Shares};
 use super::*;
 use crate::blocks::redstone::{
     as_cross, attached_to, diode_output, is_comparator, is_conductor, is_diode, is_measurable,
@@ -937,6 +938,42 @@ impl World {
         if !input {
             self.schedule_with(pos, on, repeater_delay(on), -2);
         }
+    }
+}
+
+impl Shares for Circuits {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let changes = share_list(&mut self.changes, route, |&(pos, ..)| route.block(pos));
+        let work = share_list(&mut self.work, route, |work| match *work {
+            Work::Changed(pos, ..) | Work::Update(pos) | Work::Refilled(pos) => route.block(pos),
+        });
+        let comparators = share_map(&mut self.comparators, route, |&pos, _| route.block(pos));
+        let torches = share_map(&mut self.torches, route, |&pos, _| route.block(pos));
+        let lists = changes.into_iter().zip(work);
+        lists
+            .zip(comparators.into_iter().zip(torches))
+            .map(|((changes, work), (comparators, torches))| Self {
+                changes,
+                work,
+                spent: self.spent,
+                spent_at: self.spent_at,
+                laying_dust: false,
+                comparators,
+                torches,
+            })
+            .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.changes.extend(part.changes);
+        self.work.extend(part.work);
+        if part.spent_at == self.spent_at {
+            self.spent = self.spent.max(part.spent);
+        } else if part.spent_at > self.spent_at {
+            (self.spent, self.spent_at) = (part.spent, part.spent_at);
+        }
+        self.comparators.extend(part.comparators);
+        self.torches.extend(part.torches);
     }
 }
 

@@ -33,6 +33,7 @@ use levitas_nbt::{Compound, Tag};
 use levitas_registry::{block_entity_type, collision_boxes};
 
 use super::block_index::{cell_of, centre, Watch};
+use super::regions::{share_list, Route, Shares};
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
 use crate::blocks::{self, facing, offset, prop, with, Dir};
@@ -1375,5 +1376,28 @@ pub(super) fn chunk_loaded(w: &mut World, chunk: (i32, i32)) {
                 w.vibrations.busy.push(*pos);
             }
         }
+    }
+}
+
+impl Shares for Vibrations {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let busy = share_list(&mut self.busy, route, |&pos| route.block(pos));
+        let heard = share_list(&mut self.heard, route, |h| route.point(h.at));
+        let lists = busy.into_iter().zip(heard);
+        lists
+            .map(|(busy, heard)| Self {
+                busy,
+                heard,
+                warden_seen: self.warden_seen,
+                ..Self::default()
+            })
+            .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.busy.extend(part.busy);
+        self.heard.extend(part.heard);
+        self.warden_seen = self.warden_seen.max(part.warden_seen);
+        self.raised += part.raised;
     }
 }

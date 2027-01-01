@@ -11,6 +11,7 @@ use levitas_world::hash::HashMap;
 
 use super::entities::{Entities, IterMut};
 use super::mobs::{Mob, MobKind};
+use super::regions::{Route, Shares};
 
 /// The chunk and kind a mob was listed with.
 type Listed = ((i32, i32), MobKind);
@@ -27,6 +28,8 @@ pub struct Mobs {
     /// A mob somebody may have changed since it was listed, or whether any may have been.
     loose: Option<i32>,
     all_loose: bool,
+    /// So many more may be listed while parts of the world are away.
+    lent: usize,
 }
 
 fn enlist(ids: &mut Vec<i32>, id: i32) {
@@ -78,9 +81,9 @@ impl Mobs {
     }
 
     /// Brings the lists up to date, before anything else changes.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         // Mobs that are gone stay listed for a while, as most of those taken out come back.
-        if self.all_loose || self.listed.len() > 2 * self.all.len() + 64 {
+        if self.all_loose || self.listed.len() > 2 * self.all.len() + 64 + self.lent {
             self.listed.clear();
             self.chunks.clear();
             self.kinds.clear();
@@ -258,6 +261,32 @@ impl Extend<(i32, Mob)> for Mobs {
     fn extend<I: IntoIterator<Item = (i32, Mob)>>(&mut self, mobs: I) {
         for (id, mob) in mobs {
             self.insert(id, mob);
+        }
+    }
+}
+
+impl Shares for Mobs {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        self.settle();
+        let parts = self.all.share(route).into_iter();
+        // Those that leave stay listed here, as most of them come back where they were.
+        self.lent = parts.len().min(1) * self.listed.len();
+        parts
+            .map(|all| Self {
+                all,
+                all_loose: true,
+                ..Self::default()
+            })
+            .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.lent = 0;
+        let back: Vec<i32> = part.all.keys().copied().collect();
+        self.all.rejoin(part.all);
+        self.settle();
+        for id in back {
+            self.list(id);
         }
     }
 }

@@ -32,6 +32,7 @@ use levitas_nbt::Compound;
 use levitas_registry::sound_id;
 
 use super::mobs::{yaw_towards, Mob, MobKind};
+use super::regions::{share_map, Route, Shares};
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
 use crate::blocks::{self, offset, prop, with_bool, Dir};
@@ -209,7 +210,7 @@ impl Charge {
 
 /// The wind charges in flight, by entity ID.
 #[derive(Default)]
-struct Charges(HashMap<i32, Charge>);
+pub(super) struct Charges(HashMap<i32, Charge>);
 
 fn breeze_of(mob: &Mob) -> Option<&Breeze> {
     mob.kin.as_ref().and_then(|k| k.downcast_ref::<Breeze>())
@@ -1228,6 +1229,17 @@ impl World {
                 self.play_sound(&open_sound(state, opening), pos, None);
             }
         }
+    }
+}
+
+impl Shares for Charges {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let parts = share_map(&mut self.0, route, |_, c| route.point(c.pos));
+        parts.into_iter().map(Self).collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.0.extend(part.0);
     }
 }
 

@@ -193,7 +193,7 @@ fn the_dragon_dies_leaves_its_treasures_and_comes_back_for_four_crystals() {
     let mut chunks = std::mem::take(&mut w.chunks);
     drop(w);
     let mut w = end_in(&dir);
-    let load: Vec<(i32, i32)> = chunks.keys().copied().collect();
+    let load: Vec<(i32, i32)> = chunks.keys().collect();
     for at in &load {
         w.chunks.insert(*at, chunks.remove(at).unwrap());
     }

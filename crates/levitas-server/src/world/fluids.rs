@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use levitas_nbt::{Compound, Tag};
 
+use super::regions::{share_list, Route, Shares};
 use super::*;
 use crate::blocks::fluid::{can_hold_fluid, can_waterlog, fluid_at, Fluid, FluidState};
 use crate::blocks::{self, offset, prop, with_bool, Dir};
@@ -754,5 +755,32 @@ impl World {
             });
         }
         ticks.due.retain(|_, list| !list.is_empty());
+    }
+}
+
+impl Shares for FluidTicks {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let mut parts: Vec<Self> = (0..route.parts).map(|_| Self::default()).collect();
+        for (&due, ticks) in &mut self.due {
+            for (pos, fluid) in ticks.extract_if(.., |(pos, _)| route.block(*pos) > 0) {
+                let part = &mut parts[route.block(pos) - 1];
+                self.pending.remove(&(pos, fluid));
+                part.pending.insert((pos, fluid));
+                part.due.entry(due).or_default().push((pos, fluid));
+            }
+        }
+        let checks = share_list(&mut self.lava_checks, route, |&pos| route.block(pos));
+        for (part, checks) in parts.iter_mut().zip(checks) {
+            part.lava_checks = checks;
+        }
+        parts
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        for (due, ticks) in part.due {
+            self.due.entry(due).or_default().extend(ticks);
+        }
+        self.pending.extend(part.pending);
+        self.lava_checks.extend(part.lava_checks);
     }
 }

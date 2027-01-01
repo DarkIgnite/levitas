@@ -966,6 +966,11 @@ fn harvest(w: &mut World, id: i32, mob: &Mob, f: &mut Fox, bush: BlockPos) {
     );
 }
 
+/// Whom it bites for hurting a player it trusts.
+pub(super) fn foe(mob: &Mob) -> Option<i32> {
+    mob.kin.as_ref()?.downcast_ref::<Fox>()?.foe
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

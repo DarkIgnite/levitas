@@ -1029,7 +1029,10 @@ impl World {
     }
 
     /// The recipes and loot a completed advancement gives.
-    fn reward(&mut self, id: i32, adv: &'static Advancement) {
+    pub(super) fn reward(&mut self, id: i32, adv: &'static Advancement) {
+        if self.rewarded_later(id, adv) {
+            return; // it may run functions, which reach anywhere
+        }
         if !adv.recipes.is_empty() {
             self.unlock_recipes(id, adv.recipes.iter().map(String::as_str));
         }

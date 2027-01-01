@@ -20,6 +20,7 @@ use levitas_registry::{stat_type, TagRegistry};
 
 use super::mobs::{Mob, MobKind};
 use super::predicates::Asking;
+use super::regions::{share_map, Route, Shares};
 use super::*;
 use crate::components::{entry_id, entry_name, full_id, set_contains};
 use crate::predicates::{self, in_range, range};
@@ -68,6 +69,10 @@ pub struct StructureSpots {
     patient: bool,
     /// Whether that happened.
     missed: bool,
+    /// Whether these are those of a part of a world, whose questions wait until the finder
+    /// is at hand.
+    away: bool,
+    asked_away: Vec<Spot>,
 }
 
 /// A structure by name, and the chunk it is wanted near.
@@ -121,6 +126,9 @@ impl StructureSpots {
     /// Has a structure looked for that somebody can wait for.
     fn ask(&mut self, spot: Spot, terrain: &Arc<dyn Terrain>) {
         self.missed = true;
+        if self.away {
+            return self.asked_away.push(spot);
+        }
         if self.asked.len() >= MOST_ASKED || self.asked.contains(&spot) {
             return;
         }
@@ -1049,6 +1057,11 @@ impl World {
         {
             let mut spots = self.structure_spots.borrow_mut();
             spots.take_in();
+            for spot in std::mem::take(&mut spots.asked_away) {
+                if !spots.away {
+                    spots.ask(spot, &self.terrain);
+                }
+            }
             spots.patient = self.generation.is_some();
             spots.missed = false;
         }
@@ -1233,4 +1246,22 @@ fn structure_tag(tag: &str) -> Vec<&'static str> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+impl Shares for StructureSpots {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        share_map(&mut self.known, route, |&chunk, _| route.chunk(chunk))
+            .into_iter()
+            .map(|known| Self {
+                known,
+                away: true,
+                ..Self::default()
+            })
+            .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.known.extend(part.known);
+        self.asked_away.extend(part.asked_away);
+    }
 }

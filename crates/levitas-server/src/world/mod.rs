@@ -34,7 +34,6 @@ mod caravans;
 mod cats;
 mod cauldron;
 mod chorus;
-mod chunks;
 mod clouds;
 mod combat;
 mod command_attributes;
@@ -170,6 +169,7 @@ pub mod recipe_book;
 mod redstone;
 #[cfg(test)]
 mod redstone_machines;
+mod regions;
 mod respawning;
 mod riding_input;
 mod rockets;
@@ -240,7 +240,7 @@ use levitas_registry::{block, block_has_tag, entity_type, BlockInfo, ItemInfo, S
 use levitas_world::chunk::pack_heightmap;
 
 use self::dimension::Dimension;
-use levitas_world::{is_air, Chunk, LightEngine, RegionStorage, MAX_Y, MIN_Y};
+use levitas_world::{is_air, Chunk, Chunks, LightEngine, RegionStorage, Tiles, MAX_Y, MIN_Y};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 
@@ -257,6 +257,7 @@ pub use functions::is_macro;
 use items::ItemEntity;
 use levitas_pumpkin::PumpkinTerrain;
 pub use maps::MAX_SCALE as MAX_MAP_SCALE;
+use regions::Work;
 pub use storage::uuid_string;
 pub use storage::WorldKind;
 use storage::{LevelData, AUTOSAVE_TICKS, UNLOAD_TICKS};
@@ -324,12 +325,12 @@ pub fn online() -> i32 {
 }
 
 pub fn next_entity_id() -> i32 {
-    NEXT_ENTITY_ID.fetch_add(1, Ordering::Relaxed)
+    next_entity_ids(1)
 }
 
 /// `n` entity IDs in a row (the ender dragon's parts follow its own); returns the first.
 pub fn next_entity_ids(n: i32) -> i32 {
-    NEXT_ENTITY_ID.fetch_add(n, Ordering::Relaxed)
+    regions::ids_set_aside(n).unwrap_or_else(|| NEXT_ENTITY_ID.fetch_add(n, Ordering::Relaxed))
 }
 
 /// Something a player did, sent from their connection task to the world.
@@ -1090,17 +1091,17 @@ struct World {
     /// which are never written over.
     kept_entities: HashMap<(i32, i32), Vec<levitas_nbt::Compound>>,
     unreadable_entities: HashSet<(i32, i32)>,
-    biome_spawns: mobs::BiomeSpawns,
-    structure_spawns: mobs::StructureSpawns,
+    biome_spawns: Arc<mobs::BiomeSpawns>,
+    structure_spawns: Arc<mobs::StructureSpawns>,
     /// Monuments and pillager outposts found near each chunk monsters tried to spawn in.
     structure_cache: HashMap<(i32, i32), Vec<StructureSite>>,
-    chunks: chunks::Chunks,
+    chunks: Chunks,
     /// What `sky_darken` last said, and for which time of day, rain and thunder.
     darkened: std::cell::Cell<((i64, u32, u32), i32)>,
     /// Chunks changed since they were last saved.
     dirty: HashSet<(i32, i32)>,
     /// What saved chunks hold that Levitas does not handle, written back unchanged.
-    kept: HashMap<(i32, i32), storage::KeptChunkData>,
+    kept: Tiles<storage::KeptChunkData>,
     /// Chunks on disk that could not be read: they are served regenerated for now but
     /// never saved, so the original stays as it was.
     unreadable: HashSet<(i32, i32)>,
@@ -1120,7 +1121,7 @@ struct World {
     broken: Option<shulker_boxes::Broken>,
     /// Module-wide state of the mob modules behind `kin.rs`, by module name.
     #[allow(dead_code)]
-    kin_state: HashMap<&'static str, Box<dyn std::any::Any + Send>>,
+    kin_state: kin::States,
     /// Where the blocks that feel or hear what goes on around them are.
     block_index: block_index::BlockIndex,
     vibrations: vibrations::Vibrations,
@@ -1188,14 +1189,20 @@ struct World {
     weather: time::Weather,
     seed: i64,
     kind: WorldKind,
-    loot: LootTables,
-    recipes: Recipes,
+    loot: Arc<LootTables>,
+    recipes: Arc<Recipes>,
     rng: Rng,
     tick: u64,
     /// Ticks spent while the game stood still (`/tick freeze`).
     still: u64,
     /// Maps used here, loaded as needed (see `maps.rs`).
     maps: HashMap<i32, maps::MapData>,
+    /// Set while this is only a part of a world (`regions.rs`).
+    part: Option<regions::Part>,
+    /// Entity IDs that were set aside for parts, and not needed.
+    spare_ids: std::collections::VecDeque<(i32, i32)>,
+    /// Whether parts tick one after the other: with so few cores that threads gain nothing.
+    one_by_one: bool,
 }
 
 /// Which heightmaps of a chunk packet a block counts in, a bit for each: the surface, what
@@ -1313,11 +1320,11 @@ impl World {
             mob_chunks: HashSet::default(),
             kept_entities: HashMap::default(),
             unreadable_entities: HashSet::default(),
-            biome_spawns: mobs::BiomeSpawns::load(),
-            structure_spawns: mobs::StructureSpawns::load(),
+            biome_spawns: mobs::BiomeSpawns::shared(),
+            structure_spawns: mobs::StructureSpawns::shared(),
             structure_cache: HashMap::default(),
             dir,
-            chunks: chunks::Chunks::default(),
+            chunks: Chunks::default(),
             darkened: std::cell::Cell::new(((i64::MIN, 0, 0), 0)),
             dirty: HashSet::default(),
             spawn: [
@@ -1360,7 +1367,7 @@ impl World {
             circuits: redstone::Circuits::default(),
             pistons: piston::Pistons::default(),
             block_entities: block_entities::BlockEntities::default(),
-            kept: HashMap::default(),
+            kept: Tiles::default(),
             unreadable: HashSet::default(),
             scheduled: block_ticks::BlockTicks::default(),
             terrain,
@@ -1381,12 +1388,15 @@ impl World {
             weather: level.weather.clone(),
             seed: level.seed,
             kind: level.kind,
-            loot: LootTables::load(),
-            recipes: Recipes::load(),
+            loot: LootTables::shared(),
+            recipes: Recipes::shared(),
             rng: Rng::from_time(),
             tick: level.time.max(0) as u64,
             still: 0,
             maps: HashMap::default(),
+            part: None,
+            spare_ids: Default::default(),
+            one_by_one: std::thread::available_parallelism().map_or(1, usize::from) < 3,
         };
         let mut world = world;
         world.load_raids();
@@ -2616,24 +2626,28 @@ impl World {
         self.show_moves();
         // In the order of the wiki (Tick, "Game process"): scheduled block ticks, fluids,
         // random ticks and block events, then entities, then block entities. Redstone
-        // settles after each.
-        self.tick_scheduled();
-        self.tick_fluids();
-        self.tick_redstone();
-        self.tick_random();
-        self.tick_redstone();
-        self.tick_block_events();
+        // settles after each. What costs the most runs region by region (`regions.rs`).
+        self.in_regions(Work::Blocks, |w| {
+            w.tick_scheduled();
+            w.tick_fluids();
+            w.tick_redstone();
+            w.tick_random();
+            w.tick_redstone();
+            w.tick_block_events();
+        });
         if self.dimension.has_sky() {
             self.tick_time();
         } else {
             self.tick_clocks();
         }
         self.tick_weather_effects();
-        self.tick_touched_blocks();
-        self.tick_falling_blocks();
-        self.tick_tnt();
-        self.tick_mobs();
-        player_spears::tick(self);
+        self.in_regions(Work::Mobs, |w| {
+            w.tick_touched_blocks();
+            w.tick_falling_blocks();
+            w.tick_tnt();
+            w.tick_mobs();
+            player_spears::tick(w);
+        });
         self.tick_leads();
         anger::tick(self);
         self.tick_arrows();
@@ -2677,14 +2691,16 @@ impl World {
         self.tick_village_cats();
         self.tick_wandering_trader_spawning();
         self.tick_effects();
-        self.tick_items();
-        self.tick_redstone();
-        self.tick_moving_blocks();
-        self.tick_furnaces();
-        self.tick_campfires();
-        self.tick_hoppers();
-        self.tick_crafters();
-        self.track_ground_entities();
+        self.in_regions(Work::Things, |w| {
+            w.tick_items();
+            w.tick_redstone();
+            w.tick_moving_blocks();
+            w.tick_furnaces();
+            w.tick_campfires();
+            w.tick_hoppers();
+            w.tick_crafters();
+            w.track_ground_entities();
+        });
         self.tick_brushing();
         self.tick_brushables();
         self.tick_jukeboxes();
@@ -2768,6 +2784,9 @@ impl World {
     /// Recenters a player's chunk view, unloading chunks that left the view distance and
     /// sending the ones that entered it.
     fn update_view(&mut self, id: i32) {
+        if self.viewed_later(id) {
+            return; // it may load chunks anywhere
+        }
         let Some(p) = self.players.get(&id) else {
             return;
         };
@@ -2821,14 +2840,14 @@ impl World {
             match self.load_chunk(x, z) {
                 Some(chunk) => {
                     self.chunks.insert((x, z), chunk);
-                    self.light.chunk_loaded(self.chunks.lit(), (x, z));
+                    self.light.chunk_loaded(&mut self.chunks, (x, z));
                     self.load_mobs(x, z);
                     kin::chunk_loaded(self, (x, z));
                 }
                 None if self.terrain.is_cheap() => {
                     // Cheap terrain is only saved once changed, but its mobs always are.
                     self.chunks.insert((x, z), self.terrain.generate(x, z));
-                    self.light.chunk_loaded(self.chunks.lit(), (x, z));
+                    self.light.chunk_loaded(&mut self.chunks, (x, z));
                     self.load_mobs(x, z);
                     kin::chunk_loaded(self, (x, z));
                 }
@@ -2922,7 +2941,7 @@ impl World {
         }
         // Light runs across the borders with chunks loaded before.
         for &pos in &new {
-            self.light.chunk_loaded(self.chunks.lit(), pos);
+            self.light.chunk_loaded(&mut self.chunks, pos);
             kin::chunk_loaded(self, pos);
         }
         self.spawn_structure_mobs(&structure_mobs);
@@ -3045,7 +3064,7 @@ impl World {
             self.block_index.changed(pos, old, state);
         }
         self.light
-            .block_changed(self.chunks.lit(), [pos.x, pos.y, pos.z], old, state);
+            .block_changed(&mut self.chunks, [pos.x, pos.y, pos.z], old, state);
         self.fluids_changed_around(pos);
     }
 
@@ -3084,8 +3103,10 @@ impl World {
     }
 
     fn send(&mut self, id: i32, packet: Writer) {
-        if let Some(p) = self.players.get_mut(&id) {
-            p.deliver(&frame(packet));
+        let f = frame(packet);
+        match self.players.get_mut(&id) {
+            Some(p) => p.deliver(&f),
+            None => self.send_later(id, &f),
         }
     }
 
@@ -3159,6 +3180,7 @@ impl World {
                 p.deliver(&f);
             }
         }
+        self.tell_others(&f, except);
     }
 }
 

@@ -36,6 +36,9 @@ mod chosen {
     }
 }
 
+#[cfg(test)]
+pub(super) use chosen::{get as default_here, go_by};
+
 /// The game mode of new players: what `/defaultgamemode` said, or `server.properties`.
 pub(super) fn default() -> u8 {
     chosen::get().unwrap_or(crate::config::get().gamemode)
@@ -415,5 +418,10 @@ mod chosen {
 
     pub fn set(mode: u8) {
         MODE.set(Some(mode));
+    }
+
+    /// For other threads that work for the same test.
+    pub fn go_by(mode: Option<u8>) {
+        MODE.set(mode);
     }
 }

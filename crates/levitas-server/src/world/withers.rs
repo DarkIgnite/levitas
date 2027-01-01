@@ -35,6 +35,7 @@ use levitas_nbt::Compound;
 
 use super::advancements::Trigger;
 use super::mobs::{yaw_towards, Mob, MobKind};
+use super::regions::{share_map, Route, Shares};
 use super::survival::Damage;
 use super::*;
 use crate::blocks::{
@@ -180,7 +181,7 @@ struct Bar {
 
 /// Module-wide state, in `World::kin_state`.
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     skulls: HashMap<i32, Skull>,
     bars: HashMap<i32, Bar>,
 }
@@ -1166,6 +1167,26 @@ fn killed(w: &mut World, shooter: i32, mob_at: Option<[f64; 3]>) {
         w.set_block_updating(feet, block::WITHER_ROSE);
     } else if let Some(rose) = ItemInfo::id_of("minecraft:wither_rose") {
         w.scatter_item(at, Stack::new(rose, 1));
+    }
+}
+
+/// Whom its heads are after.
+pub(super) fn knows(mob: &Mob, tell: &mut dyn FnMut(i32)) {
+    let heads = wither_of(mob).into_iter().flat_map(|wi| wi.heads);
+    heads.filter(|&id| id != 0).for_each(tell);
+}
+
+impl Shares for State {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let skulls = share_map(&mut self.skulls, route, |_, s| route.point(s.pos));
+        let bars = share_map(&mut self.bars, route, |&id, _| route.entity(id));
+        let all = skulls.into_iter().zip(bars);
+        all.map(|(skulls, bars)| Self { skulls, bars }).collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.skulls.extend(part.skulls);
+        self.bars.extend(part.bars);
     }
 }
 

@@ -1525,8 +1525,9 @@ fn comparators_read_shelves_and_command_blocks() {
         if let Some((_, entity)) = BlockEntity::from_nbt(&saved) {
             w.block_entities.insert(pos, entity);
         } else {
-            w.kept.entry(pos.chunk()).or_default().block_entities =
-                vec![(pos, BlockInfo::of(state(block)).name, nbt)];
+            let mut kept = storage::KeptChunkData::default();
+            kept.block_entities = vec![(pos, BlockInfo::of(state(block)).name, nbt)];
+            w.kept.insert(pos.chunk(), kept);
         }
         w.redstone_changed(pos);
         run(&mut w, 4);

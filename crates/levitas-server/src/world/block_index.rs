@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 use levitas_registry::STATE_BLOCK;
 
+use super::regions::{share_list, Route, Shares};
 use super::*;
 use crate::blocks::{self, Dir};
 
@@ -39,6 +40,11 @@ pub(super) enum Watch {
 }
 
 const KINDS: usize = 10;
+
+/// The order in which hoppers have their turns.
+fn in_turn(p: &BlockPos) -> (i32, i32, i32) {
+    (p.x, p.z, p.y)
+}
 
 type Places = HashMap<(i32, i32), HashSet<BlockPos>>;
 
@@ -189,7 +195,7 @@ impl BlockIndex {
         }
         self.hoppers.take().unwrap_or_else(|| {
             let mut all = self.all(Watch::Hopper);
-            all.sort_unstable_by_key(|p| (p.x, p.z, p.y));
+            all.sort_unstable_by_key(in_turn);
             all
         })
     }
@@ -308,4 +314,41 @@ pub(super) fn cell_of(at: [f64; 3]) -> BlockPos {
 pub(super) fn step_by(pos: BlockPos, dir: Dir, steps: i32) -> BlockPos {
     let [x, y, z] = dir.step();
     BlockPos::new(pos.x + x * steps, pos.y + y * steps, pos.z + z * steps)
+}
+
+impl Shares for BlockIndex {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let mut parts: Vec<Self> = (0..route.parts).map(|_| Self::default()).collect();
+        for (kind, places) in self.places.iter_mut().enumerate() {
+            for (chunk, there) in places.extract_if(|&chunk, _| route.chunk(chunk) > 0) {
+                parts[route.chunk(chunk) - 1].places[kind].insert(chunk, there);
+            }
+        }
+        if let Some(hoppers) = &mut self.hoppers {
+            let hoppers = share_list(hoppers, route, |&pos| route.block(pos));
+            for (part, hoppers) in parts.iter_mut().zip(hoppers) {
+                part.hoppers = Some(hoppers);
+            }
+        }
+        let wires = share_list(&mut self.wires, route, |&(pos, ..)| route.block(pos));
+        for (part, wires) in parts.iter_mut().zip(wires) {
+            part.wires = wires;
+        }
+        parts
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        for (mine, back) in self.places.iter_mut().zip(part.places) {
+            mine.extend(back);
+        }
+        self.hoppers = match (self.hoppers.take(), part.hoppers) {
+            (Some(mut all), Some(back)) => {
+                all.extend(back);
+                all.sort_by_key(in_turn);
+                Some(all)
+            }
+            _ => None,
+        };
+        self.wires.extend(part.wires);
+    }
 }

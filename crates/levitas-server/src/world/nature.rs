@@ -22,7 +22,7 @@ impl World {
     pub(super) fn tick_random(&mut self) {
         let mut picks = Vec::new();
         let speed = crate::rules::int("random_tick_speed").clamp(0, 4096);
-        for (cx, cz) in self.chunks.in_order().to_vec() {
+        for (cx, cz) in self.chunks.in_order() {
             let chunk = self.chunks.get_mut(&(cx, cz)).expect("listed");
             for (s, section) in chunk.ticking_sections(ticks_randomly) {
                 for _ in 0..speed {

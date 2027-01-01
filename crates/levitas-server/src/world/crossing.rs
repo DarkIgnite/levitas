@@ -23,6 +23,7 @@ use tokio::sync::oneshot;
 use super::block_index::{cell_of, Watch};
 use super::dimension::Dimension;
 use super::portal::{box_at, turned, turns, Entry};
+use super::regions::{share_map, Route, Shares};
 use super::saved_entities::{doubles, triple_of};
 use super::travel::{Arrival, Via};
 use super::*;
@@ -990,4 +991,29 @@ fn move_saved(nbt: &mut Compound, pos: [f64; 3], turn: bool) {
         })
         .collect();
     nbt.insert("Passengers", moved);
+}
+
+impl Shares for Crossings {
+    /// What belongs to entities goes with them; the traffic stays.
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let rests = share_map(&mut self.rests, route, |&id, _| route.entity(id));
+        let tags = share_map(&mut self.tags, route, |&id, _| route.entity(id));
+        let icons = share_map(&mut self.icons, route, |&id, _| route.entity(id));
+        let maps = rests.into_iter().zip(tags).zip(icons);
+        maps.map(|((rests, tags), icons)| Self {
+            rests,
+            tags,
+            icons,
+            ..Self::default()
+        })
+        .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.rests.extend(part.rests);
+        self.tags.extend(part.tags);
+        self.icons.extend(part.icons);
+        self.kept.extend(part.kept);
+        self.waiting.extend(part.waiting);
+    }
 }

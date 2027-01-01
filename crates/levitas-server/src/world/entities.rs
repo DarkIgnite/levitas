@@ -8,6 +8,8 @@
 
 use std::ops::Index;
 
+use super::regions::{Placed, Route, Shares};
+
 /// So many holes are left before closing them costs less than stepping over them.
 const FEW_HOLES: usize = 32;
 
@@ -220,6 +222,41 @@ impl<T> Index<&i32> for Entities<T> {
 
     fn index(&self, id: &i32) -> &T {
         self.get(id).expect("an entity of that ID")
+    }
+}
+
+impl<T: Placed> Shares for Entities<T> {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let mut parts: Vec<Self> = (0..route.parts).map(|_| Self::default()).collect();
+        for (id, slot) in &mut self.slots {
+            let to = slot.as_deref().map_or(0, |e| route.point(e.place()));
+            if to > 0 {
+                let part = &mut parts[to - 1];
+                part.slots.push((*id, slot.take()));
+                part.len += 1;
+                self.len -= 1;
+            }
+        }
+        parts
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        let mut new = Vec::new();
+        for (id, entity) in part.slots {
+            if entity.is_none() {
+                continue;
+            }
+            self.len += 1;
+            // Most left their place here.
+            match self.place(id) {
+                Ok(at) => self.slots[at].1 = entity,
+                Err(_) => new.push((id, entity)),
+            }
+        }
+        if !new.is_empty() {
+            self.slots.extend(new);
+            self.slots.sort_by_key(|s| s.0);
+        }
     }
 }
 

@@ -78,7 +78,8 @@ struct Watched {
     sent: Quick,
 }
 
-fn watched(dir: PathBuf) -> Watched {
+/// Twelve players `apart` blocks from each other, each with a world around them.
+fn watched(dir: PathBuf, apart: f64) -> Watched {
     let new = NewWorld {
         kind: WorldKind::Noise,
         seed: Some(5),
@@ -98,9 +99,9 @@ fn watched(dir: PathBuf) -> Watched {
             properties: Vec::new(),
         };
         let at = [
-            f64::from(i % 4 - 2) * 320.0 + 8.5,
+            f64::from(i % 4 - 2) * apart + 8.5,
             130.0,
-            f64::from(i / 4 - 1) * 320.0 + 8.5,
+            f64::from(i / 4 - 1) * apart + 8.5,
         ];
         let mut p = Player::new(profile, out, at);
         p.level = 4;
@@ -127,7 +128,8 @@ fn watched(dir: PathBuf) -> Watched {
     ] {
         run(&mut w, first, line);
     }
-    for &(id, _) in &players[1..3] {
+    // Company for two next to each other, and for one in the next row.
+    for &(id, _) in &players[1..if apart > 400.0 { 6 } else { 3 }] {
         for (i, kind) in COMPANY.iter().enumerate() {
             let (dx, dz) = (i as i32 % 8 * 4 - 16, i as i32 / 8 * 4 - 16);
             run(&mut w, id, &format!("execute at @s positioned ~{dx} 200 ~{dz} positioned over motion_blocking run summon {kind} ~ ~ ~"));
@@ -186,7 +188,8 @@ impl Watched {
             h.finish()
         };
         let w = &mut self.w;
-        let chunks = w.chunks.in_order().to_vec();
+        let mut chunks = w.chunks.in_order();
+        chunks.sort_unstable();
         let w = &*w;
         let blocks = hash(&|h| {
             for &(x, z) in &chunks {
@@ -226,12 +229,17 @@ impl Watched {
 }
 
 /// `LEVITAS_WORLD` is a copy of a world to run in, `LEVITAS_NOTES` the file to write.
+/// `LEVITAS_APART` sets the players further apart than they can see, so that the world
+/// falls into regions, and with `LEVITAS_ONE_BY_ONE` these do not run side by side.
+/// `LEVITAS_SAVE` saves it all at the end.
 #[test]
 #[ignore = "for comparing by hand, with a world of its own"]
 fn the_world_goes_on_as_it_did() {
     let var = |name| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
     let ticks: u64 = std::env::var("LEVITAS_TICKS").map_or(400, |t| t.parse().unwrap());
-    let mut s = watched(var("LEVITAS_WORLD").into());
+    let apart = std::env::var("LEVITAS_APART").map_or(320.0, |t| t.parse().unwrap());
+    let mut s = watched(var("LEVITAS_WORLD").into(), apart);
+    s.w.one_by_one = std::env::var_os("LEVITAS_ONE_BY_ONE").is_some();
     let mut notes = String::new();
     let started = std::time::Instant::now();
     for i in 0..ticks {
@@ -253,4 +261,7 @@ fn the_world_goes_on_as_it_did() {
         std::fs::write(var("LEVITAS_NOTES"), &notes).unwrap();
     }
     println!("{ticks} ticks in {:.1?}", started.elapsed());
+    if std::env::var_os("LEVITAS_SAVE").is_some() {
+        s.w.shutdown(); // to start from where all terrain is there
+    }
 }

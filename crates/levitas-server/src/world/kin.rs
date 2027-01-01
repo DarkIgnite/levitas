@@ -22,6 +22,7 @@
 use levitas_nbt::Compound;
 
 use super::mobs::{Mob, MobKind};
+use super::regions::{share_map, Route, Shares};
 use super::*;
 
 pub(super) fn spawned(w: &mut World, mob: &mut Mob, biome: &str) {
@@ -534,4 +535,123 @@ pub(super) fn block_broken(w: &mut World, player: i32, pos: BlockPos, state: u16
     super::vibrations::block_broken(w, player, pos, state);
     super::withers::block_broken(w, player, pos, state);
     super::breezes::block_broken(w, player, pos, state);
+}
+
+/// Someone or something a mob has to do with, however far off it is.
+pub(super) enum Known {
+    Id(i32),
+    Uuid(u128),
+    Place(BlockPos),
+}
+
+/// Tells of all those a mob has to do with, so that it has its turns along with them
+/// (`regions.rs`). Those it only heeds close by need not be told of.
+pub(super) fn acquaintances(mob: &Mob, tell: &mut dyn FnMut(Known)) {
+    let ids = [
+        mob.hunting,
+        mob.prey,
+        mob.leader,
+        mob.vehicle,
+        mob.grudge,
+        mob.helped_by,
+        mob.hit_by.map(|(id, _)| id),
+        mob.leash.and_then(super::leads::Leash::holder),
+    ];
+    for id in ids.into_iter().flatten() {
+        tell(Known::Id(id));
+    }
+    if let Some(owner) = mob.owner.filter(|_| !mob.sitting) {
+        tell(Known::Uuid(owner));
+    }
+    let villager = mob.villager.iter();
+    let village = villager.flat_map(|v| [v.job_site, v.home, v.meeting]);
+    let bee = mob.bee.iter().flat_map(|b| [b.hive, b.flower]);
+    let places = village.chain(bee).chain([mob.home]);
+    places.flatten().for_each(|pos| tell(Known::Place(pos)));
+    match mob.kind {
+        MobKind::Warden => super::wardens::knows(mob, &mut |who| {
+            tell(who.map_or_else(Known::Uuid, Known::Id));
+        }),
+        MobKind::Wither => super::withers::knows(mob, &mut |id| tell(Known::Id(id))),
+        MobKind::Creaking => super::creakings::knows(mob, &mut |id| tell(Known::Id(id))),
+        MobKind::Fox => super::foxes::foe(mob)
+            .into_iter()
+            .for_each(|id| tell(Known::Id(id))),
+        MobKind::Llama | MobKind::TraderLlama => {
+            super::llamas::knows(mob, &mut |id| tell(Known::Id(id)));
+        }
+        _ => {}
+    }
+}
+
+/// What the modules keep outside their mobs, in [`World::kin_state`].
+pub(super) type States = HashMap<&'static str, Box<dyn std::any::Any + Send>>;
+
+/// What goes by the ID of a mob.
+impl<T> Shares for HashMap<i32, T> {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        share_map(self, route, |&id, _| route.entity(id))
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.extend(part);
+    }
+}
+
+/// Calls a macro with the types of all there are.
+macro_rules! each_state {
+    ($call:ident) => {
+        $call!(
+            super::allays::Thrown,
+            super::anger::Grudges,
+            super::breezes::Charges,
+            super::copper_golems::Shared,
+            super::creakings::Hearts,
+            super::leads::Leads,
+            super::vehicles::Out,
+            super::wardens::Wardens,
+            super::withers::State,
+        )
+    };
+}
+
+impl Shares for States {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let mut parts: Vec<Self> = (0..route.parts).map(|_| Self::default()).collect();
+        for (&key, state) in self.iter_mut() {
+            macro_rules! share {
+                ($($kind:ty),* $(,)?) => {
+                    $(if let Some(state) = state.downcast_mut::<$kind>() {
+                        for (part, share) in parts.iter_mut().zip(state.share(route)) {
+                            part.insert(key, Box::new(share));
+                        }
+                        continue;
+                    })*
+                };
+            }
+            each_state!(share);
+            debug_assert!(false, "{key} cannot be shared");
+        }
+        parts
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        for (key, mut back) in part {
+            let Some(state) = self.get_mut(key) else {
+                self.insert(key, back);
+                continue;
+            };
+            macro_rules! rejoin {
+                ($($kind:ty),* $(,)?) => {
+                    $(if let (Some(state), Some(back)) =
+                        (state.downcast_mut::<$kind>(), back.downcast_mut::<$kind>())
+                    {
+                        state.rejoin(std::mem::take(back));
+                        continue;
+                    })*
+                };
+            }
+            each_state!(rejoin);
+        }
+    }
 }

@@ -19,14 +19,14 @@ const STATE_KEY: &str = "anger";
 const MOST: i64 = 24_000;
 
 /// A mob whose target is not in its sight.
-struct Grudge {
+pub(super) struct Grudge {
     /// The mob's UUID.
     mob: u128,
     /// The player's.
     at: u128,
 }
 
-type Grudges = HashMap<i32, Grudge>;
+pub(super) type Grudges = HashMap<i32, Grudge>;
 
 fn grudges(w: &World) -> Option<&Grudges> {
     w.kin_state.get(STATE_KEY).and_then(|s| s.downcast_ref())

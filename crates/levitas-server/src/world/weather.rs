@@ -121,7 +121,7 @@ impl World {
         let thundering = self.weather.is_thundering();
         let mut columns = Vec::new();
         let mut strikes = Vec::new();
-        for &(cx, cz) in self.chunks.in_order() {
+        for (cx, cz) in self.chunks.in_order() {
             if self.rng.below(PRECIPITATION_CHANCE) == 0 {
                 let r = self.rng.below(256) as i32;
                 columns.push((cx * 16 + (r & 15), cz * 16 + (r >> 4)));

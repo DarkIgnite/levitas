@@ -51,6 +51,7 @@ use levitas_world::hash::HashMap;
 use levitas_nbt::{Compound, Tag};
 
 use super::mobs::{yaw_towards, Mob, MobKind};
+use super::regions::{share_list, Route, Shares};
 use super::vibrations::{Event, Who};
 use super::*;
 use crate::blocks::fluid::fluid_at;
@@ -299,7 +300,7 @@ struct Shriek {
 
 /// What the module keeps outside its wardens.
 #[derive(Debug, Default)]
-struct Wardens {
+pub(super) struct Wardens {
     /// Warning levels, by player UUID.
     warnings: HashMap<u128, Warning>,
     shrieks: Vec<Shriek>,
@@ -1497,6 +1498,39 @@ fn darkness() -> levitas_registry::Effect {
         id: levitas_registry::mob_effect::DARKNESS,
         duration: DARKNESS_TICKS,
         amplifier: 0,
+    }
+}
+
+/// Whom it is angry at: entity IDs, or UUIDs of those it has not found yet.
+pub(super) fn knows(mob: &Mob, tell: &mut dyn FnMut(Result<i32, u128>)) {
+    let suspects = warden_of(mob).into_iter().flat_map(|wd| &wd.suspects);
+    for s in suspects {
+        tell(match s.who {
+            Some(Who::Player(id) | Who::Mob(id)) => Ok(id),
+            None => Err(s.uuid),
+        });
+    }
+}
+
+impl Shares for Wardens {
+    /// What is known of the players stays: only the world as a whole looks at it.
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let shrieks = share_list(&mut self.shrieks, route, |s| route.block(s.pos));
+        let gone = share_list(&mut self.gone, route, |&id| route.entity(id));
+        let all = shrieks.into_iter().zip(gone);
+        all.map(|(shrieks, gone)| Self {
+            shrieks,
+            gone,
+            ..Self::default()
+        })
+        .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.warnings.extend(part.warnings);
+        self.shrieks.extend(part.shrieks);
+        self.players.extend(part.players);
+        self.gone.extend(part.gone);
     }
 }
 

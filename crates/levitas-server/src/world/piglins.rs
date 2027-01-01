@@ -662,6 +662,7 @@ impl World {
             .values()
             .filter(|p| p.takes_part())
             .map(|p| p.pos)
+            .chain(self.players_elsewhere().iter().filter(|p| p.1).map(|p| p.0))
             .min_by(|a, b| {
                 let d = |q: &[f64; 3]| (q[0] - mob.pos[0]).hypot(q[2] - mob.pos[2]);
                 d(a).total_cmp(&d(b))
@@ -1160,6 +1161,7 @@ impl World {
             .values()
             .filter(|p| p.takes_part())
             .map(|p| p.pos)
+            .chain(self.players_elsewhere().iter().filter(|p| p.1).map(|p| p.0))
             .min_by(|a, b| {
                 horizontal_distance(*a, mob.pos).total_cmp(&horizontal_distance(*b, mob.pos))
             })

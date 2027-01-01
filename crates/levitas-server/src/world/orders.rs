@@ -185,6 +185,9 @@ impl World {
 
     /// Sends something to the player of this name, whichever dimension they are in.
     pub(super) fn send_anywhere(&mut self, name: &str, packet: Writer) {
+        if self.sent_anywhere_later(name, &packet) {
+            return;
+        }
         let f = frame(packet);
         let mut here = false;
         for p in self.players.values_mut().filter(|p| p.profile.name == name) {
@@ -392,4 +395,11 @@ pub(super) fn centred(pos: [f64; 3], words: &[&str]) -> [f64; 3] {
             pos[i]
         }
     })
+}
+
+impl Orders {
+    /// Takes in those held in a part of the world.
+    pub(super) fn take_in(&mut self, part: Self) {
+        self.held.extend(part.held);
+    }
 }

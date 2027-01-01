@@ -649,8 +649,8 @@ impl World {
         };
         let mut best: Option<(i64, BlockPos, &str)> = None;
         let mut chunks: Vec<_> = self.chunks.iter().collect();
-        chunks.sort_unstable_by_key(|(at, _)| **at);
-        for (&(x, z), chunk) in chunks {
+        chunks.sort_unstable_by_key(|(at, _)| *at);
+        for ((x, z), chunk) in chunks {
             let off = |c: i32, v: i32| (c * 16 - v).max(v - c * 16 - 15).max(0);
             if off(x, at.x) > POI_REACH || off(z, at.z) > POI_REACH {
                 continue;

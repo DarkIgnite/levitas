@@ -39,6 +39,18 @@ pub(super) struct Portals {
     changed: bool,
 }
 
+/// For a part of a world, where nobody looks for one.
+impl Default for Portals {
+    fn default() -> Self {
+        Portals {
+            away: HashMap::default(),
+            poi: None,
+            looked: HashSet::default(),
+            changed: false,
+        }
+    }
+}
+
 impl Portals {
     /// Reads what is known of the dimension in `folder`.
     pub(super) fn load(folder: &Path) -> Portals {

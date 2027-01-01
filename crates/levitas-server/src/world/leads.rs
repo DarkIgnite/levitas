@@ -57,6 +57,7 @@ use levitas_nbt::{Compound, Tag};
 use levitas_registry::{block_has_tag, entity_type};
 
 use super::mobs::{Mob, MobKind};
+use super::regions::{share_map, share_set, Route, Shares};
 use super::saved_entities::{doubles, triple_of, uuid_ints, uuid_of};
 use super::*;
 
@@ -169,7 +170,7 @@ impl Knot {
 /// The knots in the world, and the leashed mobs with where each was seen last (the
 /// index the tick walks, and how it tells that one vanished).
 #[derive(Default)]
-struct Leads {
+pub(super) struct Leads {
     knots: HashMap<i32, Knot>,
     leashed: HashMap<i32, [f64; 3]>,
     /// The goal each mob pulled by its lead last had its path worked out for.
@@ -1413,6 +1414,35 @@ impl World {
             self.add_knot(knot);
         }
         true
+    }
+}
+
+impl Shares for Leads {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let knots = share_map(&mut self.knots, route, |_, knot| route.block(knot.pos));
+        let leashed = share_map(&mut self.leashed, route, |&id, _| route.entity(id));
+        let goals = share_map(&mut self.goals, route, |&id, _| route.entity(id));
+        let holders = share_set(&mut self.ghast_holders, route, |&id| route.entity(id));
+        knots
+            .into_iter()
+            .zip(leashed)
+            .zip(goals.into_iter().zip(holders))
+            .map(|((knots, leashed), (goals, ghast_holders))| Self {
+                knots,
+                leashed,
+                goals,
+                ghast_holders,
+                away: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.knots.extend(part.knots);
+        self.leashed.extend(part.leashed);
+        self.goals.extend(part.goals);
+        self.ghast_holders.extend(part.ghast_holders);
+        self.away.extend(part.away);
     }
 }
 

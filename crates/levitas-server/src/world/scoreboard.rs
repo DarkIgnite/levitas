@@ -749,6 +749,9 @@ impl super::World {
 
     /// Something a criterion counts happened to `holder` so many times.
     pub(super) fn count_for(&mut self, holder: &str, criterion: &str, n: i32) {
+        if self.counted_later(holder, criterion, n) {
+            return;
+        }
         self.board.look(&mut self.glance);
         if !self.counting(criterion) {
             return;

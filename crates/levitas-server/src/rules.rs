@@ -285,6 +285,17 @@ thread_local! {
         std::cell::RefCell::new(std::sync::Arc::new(Rules::new()));
 }
 
+/// The rules of this thread, for others that work for the same test.
+#[cfg(test)]
+pub fn here() -> std::sync::Arc<Rules> {
+    RULES.with(|r| r.borrow().clone())
+}
+
+#[cfg(test)]
+pub fn go_by(rules: std::sync::Arc<Rules>) {
+    RULES.set(rules);
+}
+
 #[cfg(test)]
 fn read<T>(f: impl FnOnce(&Rules) -> T) -> T {
     RULES.with(|r| f(&r.borrow()))

@@ -108,6 +108,7 @@ impl Terrain for PumpkinTerrain {
 pub use levitas_world::Generated;
 
 /// Worker threads that generate areas on request.
+#[derive(Clone)]
 pub struct GenerationPool {
     jobs: mpsc::Sender<(i32, i32)>,
 }

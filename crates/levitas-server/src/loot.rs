@@ -70,6 +70,12 @@ pub struct EntityProps<'a> {
 pub type Judge<'a> = &'a dyn Fn(&levitas_nbt::Tag) -> bool;
 
 impl LootTables {
+    /// One for all dimensions, as it never changes.
+    pub fn shared() -> std::sync::Arc<Self> {
+        static ALL: std::sync::OnceLock<std::sync::Arc<LootTables>> = std::sync::OnceLock::new();
+        std::sync::Arc::clone(ALL.get_or_init(|| std::sync::Arc::new(Self::load())))
+    }
+
     pub fn load() -> Self {
         let blocks: serde_json::Map<String, Value> =
             serde_json::from_str(BLOCK_LOOT_JSON).expect("block loot tables are valid JSON");

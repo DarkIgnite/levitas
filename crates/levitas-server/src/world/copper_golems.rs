@@ -47,6 +47,7 @@ use super::block_entities::Kind;
 use super::containers::View;
 use super::copper::oxidizes_now;
 use super::mobs::{yaw_towards, Mob, MobKind};
+use super::regions::{share_list, share_map, share_set, Route, Shares};
 use super::*;
 use crate::blocks::{self, offset, Dir};
 
@@ -160,7 +161,7 @@ struct Lid {
 
 /// What the module keeps for all golems, in `World::kin_state`.
 #[derive(Default)]
-struct Shared {
+pub(super) struct Shared {
     /// Chests being examined: by which golem, and until when.
     busy: HashMap<BlockPos, (i32, u64)>,
     /// Golems that turned into statues this tick, to be taken out of the world.
@@ -1438,6 +1439,38 @@ impl World {
         self.mobs.insert(next_entity_id(), mob);
         self.play_sound_at("minecraft:item.axe.scrape", at, 1.0, 1.0, None);
         self.play_sound_at("minecraft:entity.copper_golem.spawn", at, 1.0, 1.0, None);
+    }
+}
+
+impl Shares for Shared {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let busy = share_map(&mut self.busy, route, |&pos, _| route.block(pos));
+        let statues = share_list(&mut self.statues, route, |&id| route.entity(id));
+        let lids = share_map(&mut self.lids, route, |&pos, _| route.block(pos));
+        let chests = share_map(&mut self.chests, route, |&chunk, _| route.chunk(chunk));
+        let carriers = share_set(&mut self.carriers, route, |&id| route.entity(id));
+        let blocks = busy.into_iter().zip(lids).zip(chests);
+        blocks
+            .zip(statues.into_iter().zip(carriers))
+            .map(|(((busy, lids), chests), (statues, carriers))| Self {
+                busy,
+                statues,
+                lids,
+                chests,
+                index_at: self.index_at,
+                carriers,
+            })
+            .collect()
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.busy.extend(part.busy);
+        self.statues.extend(part.statues);
+        self.lids.extend(part.lids);
+        self.chests.extend(part.chests);
+        // Whoever looked up its chests did so for its own region only.
+        self.index_at = self.index_at.min(part.index_at);
+        self.carriers.extend(part.carriers);
     }
 }
 

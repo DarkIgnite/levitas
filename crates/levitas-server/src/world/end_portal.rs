@@ -28,7 +28,7 @@ const ROLL_CREDITS: f32 = 1.0;
 const SEEN_CREDITS: &str = "seenCredits";
 
 pub struct EyeOfEnder {
-    pos: [f64; 3],
+    pub(super) pos: [f64; 3],
     /// The stronghold it is drawn to.
     target: [f64; 3],
     age: u32,

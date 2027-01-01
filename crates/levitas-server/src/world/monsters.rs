@@ -1000,6 +1000,11 @@ impl World {
                 d.sqrt()
             })
             .fold(f64::INFINITY, f64::min);
+        // Players in other regions are far away, but they are there.
+        let nearest = match self.players_elsewhere() {
+            [] => nearest,
+            _ => nearest.min(f64::MAX),
+        };
         // Nobody in the dimension: nothing goes.
         (nearest > limit.unwrap_or(128.0) && nearest.is_finite())
             || (nearest > 32.0

@@ -34,7 +34,7 @@ pub struct ItemEntity {
     age: i32,
     pickup_delay: u32,
     /// The player who threw it, to blame for the noise it makes.
-    thrower: Option<i32>,
+    pub(super) thrower: Option<i32>,
     /// The mob that threw it: an allay bringing it.
     pub(super) brought_by: Option<i32>,
     /// Players who have it shown: those with its chunk loaded.

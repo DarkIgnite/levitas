@@ -11,6 +11,7 @@
 //! back and bottom of stairs. Light does not pass through such a full face, in either
 //! direction, so a bottom slab shades the block beneath it but not the ones beside it.
 
+use crate::chunks::Chunks;
 use crate::hash::HashMap;
 use std::collections::VecDeque;
 use std::sync::OnceLock;
@@ -182,13 +183,7 @@ impl LightEngine {
 
     /// Updates the light around `pos` after its block changed from `old` to `new`.
     /// Chunks that are not loaded are left alone.
-    pub fn block_changed(
-        &mut self,
-        chunks: &mut HashMap<(i32, i32), Chunk>,
-        pos: [i32; 3],
-        old: u16,
-        new: u16,
-    ) {
+    pub fn block_changed(&mut self, chunks: &mut Chunks, pos: [i32; 3], old: u16, new: u16) {
         if emission(old) == emission(new)
             && filter(old) == filter(new)
             && full_faces(old) == full_faces(new)
@@ -202,7 +197,7 @@ impl LightEngine {
 
     /// Light runs across the borders of a chunk that just loaded, both ways: wherever a
     /// block on one side is at least two levels brighter than the one across from it.
-    pub fn chunk_loaded(&mut self, chunks: &mut HashMap<(i32, i32), Chunk>, at: (i32, i32)) {
+    pub fn chunk_loaded(&mut self, chunks: &mut Chunks, at: (i32, i32)) {
         if !chunks.contains_key(&at) {
             return;
         }
@@ -259,6 +254,15 @@ impl LightEngine {
     }
 
     /// Sections changed since the last call: `(chunk, sky mask, block mask)`.
+    /// Takes in what another engine changed.
+    pub fn take_in(&mut self, other: Self) {
+        for (chunk, (sky, block)) in other.changed {
+            let all = self.changed.entry(chunk).or_default();
+            all.0 |= sky;
+            all.1 |= block;
+        }
+    }
+
     pub fn take_changes(&mut self) -> Vec<((i32, i32), u64, u64)> {
         self.changed
             .drain()
@@ -266,13 +270,7 @@ impl LightEngine {
             .collect()
     }
 
-    fn relight(
-        &mut self,
-        chunks: &mut HashMap<(i32, i32), Chunk>,
-        pos: [i32; 3],
-        kind: Kind,
-        state: u16,
-    ) {
+    fn relight(&mut self, chunks: &mut Chunks, pos: [i32; 3], kind: Kind, state: u16) {
         let mut world = Access {
             chunks,
             changed: &mut self.changed,
@@ -328,7 +326,8 @@ impl LightEngine {
 /// around it; [`LightEngine::chunk_loaded`] then lets light across its borders.
 pub fn light_alone(chunk: Chunk, sky: bool) -> Chunk {
     let at = (0, 0);
-    let mut chunks = HashMap::from_iter([(at, chunk)]);
+    let mut chunks = Chunks::default();
+    chunks.insert(at, chunk);
     let mut changed = HashMap::default();
     let mut queue = VecDeque::new();
     let chunk = chunks.get_mut(&at).expect("just put in");
@@ -453,7 +452,7 @@ fn spread(queue: &mut VecDeque<([i32; 3], u8)>, world: &mut Access) {
 
 /// One kind of light across loaded chunks.
 struct Access<'a> {
-    chunks: &'a mut HashMap<(i32, i32), Chunk>,
+    chunks: &'a mut Chunks,
     changed: &'a mut HashMap<(i32, i32), (u64, u64)>,
     kind: Kind,
 }
@@ -515,8 +514,8 @@ mod tests {
 
     /// A 3x3 chunk world of stone up to y = 63 with daylight above it, lit as the
     /// generator would.
-    fn stone_world() -> HashMap<(i32, i32), Chunk> {
-        let mut chunks = HashMap::default();
+    fn stone_world() -> Chunks {
+        let mut chunks = Chunks::default();
         for cx in -1..=1 {
             for cz in -1..=1 {
                 let mut chunk = Chunk::empty(0, Palette::biomes(64));
@@ -539,12 +538,7 @@ mod tests {
         chunks
     }
 
-    fn set(
-        engine: &mut LightEngine,
-        chunks: &mut HashMap<(i32, i32), Chunk>,
-        pos: [i32; 3],
-        state: u16,
-    ) {
+    fn set(engine: &mut LightEngine, chunks: &mut Chunks, pos: [i32; 3], state: u16) {
         let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
         let old = chunks.get_mut(&(cx, cz)).unwrap().set(
             (pos[0] & 15) as usize,
@@ -555,7 +549,7 @@ mod tests {
         engine.block_changed(chunks, pos, old, state);
     }
 
-    fn light(chunks: &HashMap<(i32, i32), Chunk>, kind: Kind, pos: [i32; 3]) -> u8 {
+    fn light(chunks: &Chunks, kind: Kind, pos: [i32; 3]) -> u8 {
         let mut changed = HashMap::default();
         let mut chunks = chunks.clone();
         Access {
@@ -700,8 +694,9 @@ mod tests {
                 ([0, 319, 0], block::GLOWSTONE),
             ])
             .collect();
-        let mut chunks = stone_world();
-        chunks.retain(|&at, _| at == (0, 0));
+        let chunk = stone_world().remove(&(0, 0)).unwrap();
+        let mut chunks = Chunks::default();
+        chunks.insert((0, 0), chunk);
         let mut engine = LightEngine::new();
         for (pos, new) in changes {
             set(&mut engine, &mut chunks, pos, new);

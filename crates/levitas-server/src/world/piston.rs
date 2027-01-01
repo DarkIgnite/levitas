@@ -24,6 +24,7 @@ use levitas_registry::{block_entity_type, STATE_BLOCK};
 use levitas_world::anvil::{state_from_nbt, state_nbt};
 
 use super::redstone::OBSERVER_TICKS;
+use super::regions::{Route, Shares};
 use super::vibrations::{Cause, Event};
 use super::*;
 use crate::blocks::piston::{
@@ -106,18 +107,24 @@ pub struct Pistons {
     to: HashMap<BlockPos, u64>,
     from: HashMap<BlockPos, u64>,
     next: u64,
+    /// In a part of a world: what the next one was when it became one.
+    came_with: u64,
     /// The part of a piston a creative player just broke: the rest drops nothing.
     pub no_drop: Option<BlockPos>,
 }
 
 impl Pistons {
     fn add(&mut self, mover: Mover) {
-        self.to.insert(mover.pos, self.next);
-        if !mover.stands() {
-            self.from.insert(mover.left(), self.next);
-        }
-        self.movers.insert(self.next, mover);
+        self.put(self.next, mover);
         self.next += 1;
+    }
+
+    fn put(&mut self, id: u64, mover: Mover) {
+        self.to.insert(mover.pos, id);
+        if !mover.stands() {
+            self.from.insert(mover.left(), id);
+        }
+        self.movers.insert(id, mover);
     }
 
     fn remove(&mut self, id: u64) -> Option<Mover> {
@@ -130,6 +137,11 @@ impl Pistons {
             self.from.remove(&left);
         }
         Some(mover)
+    }
+
+    /// Where blocks move.
+    pub(super) fn places(&self) -> impl Iterator<Item = BlockPos> + '_ {
+        self.movers.values().map(|m| m.pos)
     }
 
     /// The block moving into `pos`.
@@ -611,6 +623,52 @@ impl World {
             .collect();
         for id in ids {
             self.pistons.remove(id);
+        }
+    }
+}
+
+impl Shares for Pistons {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let mut parts: Vec<Self> = (0..route.parts)
+            .map(|_| Self {
+                next: self.next,
+                came_with: self.next,
+                ..Self::default()
+            })
+            .collect();
+        for event in std::mem::take(&mut self.events) {
+            match route.block(event.0) {
+                0 => self.events.push_back(event),
+                to => {
+                    self.asked.remove(&event);
+                    parts[to - 1].asked.insert(event);
+                    parts[to - 1].events.push_back(event);
+                }
+            }
+        }
+        let leaving = self
+            .movers
+            .iter()
+            .filter(|(_, m)| route.block(m.pos) > 0)
+            .map(|(&id, _)| id);
+        for id in leaving.collect::<Vec<_>>() {
+            if let Some(mover) = self.remove(id) {
+                parts[route.block(mover.pos) - 1].put(id, mover);
+            }
+        }
+        parts
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        self.events.extend(part.events);
+        self.asked.extend(part.asked);
+        for (id, mover) in part.movers {
+            // Other parts numbered theirs alike.
+            if id >= part.came_with {
+                self.add(mover);
+            } else {
+                self.put(id, mover);
+            }
         }
     }
 }

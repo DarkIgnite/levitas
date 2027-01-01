@@ -600,6 +600,16 @@ impl World {
     }
 }
 
+/// Whom it spits at, and the llama it follows in a caravan.
+pub(super) fn knows(mob: &Mob, tell: &mut dyn FnMut(i32)) {
+    let llama = mob.kin.as_ref().and_then(|k| k.downcast_ref::<Llama>());
+    let Some(llama) = llama else { return };
+    if let Some(Foe::Player(id) | Foe::Mob(id)) = llama.foe {
+        tell(id);
+    }
+    llama.caravan.into_iter().for_each(tell);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

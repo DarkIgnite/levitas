@@ -235,7 +235,10 @@ impl World {
     }
 
     /// A mob is gone for good, and with it its scores and its place in a team.
-    pub(super) fn off_the_board(&self, uuid: u128) {
+    pub(super) fn off_the_board(&mut self, uuid: u128) {
+        if self.off_the_board_later(uuid) {
+            return;
+        }
         let name = uuid_string(uuid);
         self.board.with(|b| {
             b.reset(&name, None);

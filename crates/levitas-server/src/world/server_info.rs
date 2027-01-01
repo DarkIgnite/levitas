@@ -722,7 +722,7 @@ async fn fix_light(a: Args<'_>) -> Parsed<i32> {
 impl World {
     /// All loaded chunks, and those that tick: near a player or kept loaded.
     fn chunk_counts(&mut self) -> [usize; 2] {
-        let ticking = self.chunks.keys().filter(|&&c| self.is_ticking(c)).count();
+        let ticking = self.chunks.keys().filter(|&c| self.is_ticking(c)).count();
         [self.chunks.len(), ticking]
     }
 
@@ -761,7 +761,7 @@ impl World {
             }
         }
         for &at in &here {
-            self.light.chunk_loaded(self.chunks.lit(), at);
+            self.light.chunk_loaded(&mut self.chunks, at);
         }
         let span = self.dimension.span();
         for &(x, z) in &here {

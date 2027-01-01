@@ -944,6 +944,7 @@ dependencies = [
  "levitas-pumpkin",
  "levitas-registry",
  "levitas-world",
+ "rayon",
  "reqwest",
  "rsa",
  "rustls",

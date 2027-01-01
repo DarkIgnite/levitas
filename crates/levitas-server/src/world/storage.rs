@@ -1105,9 +1105,10 @@ impl World {
         self.leaving = self
             .chunks
             .keys()
-            .copied()
             .filter(|c| !seen.contains(c) && !self.crossing.holds(*c))
             .collect();
+        // Last ones first.
+        self.leaving.sort_unstable();
         self.leaving_at_once = share(self.leaving.len(), UNLOAD_TICKS / 2);
     }
 

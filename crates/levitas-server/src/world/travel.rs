@@ -387,6 +387,9 @@ impl World {
 
     /// Sends an event to another dimension, without waiting for it.
     pub(super) fn post(&mut self, to: Dimension, event: Event) {
+        let Some(event) = self.posted_later(to, event) else {
+            return;
+        };
         let Some(link) = self.links.get(&to) else {
             return;
         };
@@ -417,6 +420,9 @@ impl World {
 
     /// Sends a message to everyone in every dimension.
     pub(super) fn announce(&mut self, packet: Writer) {
+        if self.announced_later(&packet) {
+            return;
+        }
         let f = frame(packet);
         self.announce_here(&f);
         self.forward(f);

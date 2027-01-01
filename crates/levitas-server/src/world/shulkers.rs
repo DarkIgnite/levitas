@@ -55,7 +55,7 @@ const BULLET_DAMAGE_TYPE: &str = "minecraft:mob_projectile";
 
 /// A shulker bullet in flight.
 pub struct Bullet {
-    pos: [f64; 3],
+    pub(super) pos: [f64; 3],
     vel: [f64; 3],
     shooter: i32,
     /// A player, or a mob (a shulker shooting back at another).

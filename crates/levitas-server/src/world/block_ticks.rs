@@ -13,6 +13,8 @@ use levitas_nbt::{Compound, Tag};
 use levitas_protocol::BlockPos;
 use levitas_registry::BlockInfo;
 
+use super::regions::{Route, Shares};
+
 /// The most ticks that run in one game tick.
 pub const MAX_TICKS: usize = 65_536;
 
@@ -30,6 +32,8 @@ pub struct BlockTicks {
     /// The blocks (by their first state) with a tick waiting.
     waiting: HashSet<(BlockPos, u16)>,
     next: u64,
+    /// In a part of a world: what the next one was when it became one.
+    came_with: u64,
 }
 
 impl BlockTicks {
@@ -107,6 +111,38 @@ impl BlockTicks {
     pub fn drop_chunk(&mut self, chunk: (i32, i32)) {
         self.queue.retain(|_, (pos, _)| pos.chunk() != chunk);
         self.waiting.retain(|(pos, _)| pos.chunk() != chunk);
+    }
+}
+
+impl Shares for BlockTicks {
+    fn share(&mut self, route: &Route) -> Vec<Self> {
+        let mut parts: Vec<Self> = (0..route.parts)
+            .map(|_| Self {
+                next: self.next,
+                came_with: self.next,
+                ..Self::default()
+            })
+            .collect();
+        let leaves = |_: &Turn, (pos, _): &mut (BlockPos, u16)| route.block(*pos) > 0;
+        for (turn, tick) in self.queue.extract_if(.., leaves) {
+            let part = &mut parts[route.block(tick.0) - 1];
+            self.waiting.remove(&tick);
+            part.waiting.insert(tick);
+            part.queue.insert(turn, tick);
+        }
+        parts
+    }
+
+    fn rejoin(&mut self, part: Self) {
+        for (mut turn, tick) in part.queue {
+            // Other parts numbered theirs alike.
+            if turn.number >= part.came_with {
+                turn.number = self.next;
+                self.next += 1;
+            }
+            self.queue.insert(turn, tick);
+        }
+        self.waiting.extend(part.waiting);
     }
 }
 
