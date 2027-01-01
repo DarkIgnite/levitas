@@ -94,7 +94,7 @@ enum Slot {
 /// What [`RoughChunks::ask`] says.
 pub enum Answer {
     Ready(Arc<Rough>),
-    /// Whoever asked is to make it, and then [`RoughChunks::made`] it.
+    /// Whoever asked is to make it, and to [`Promise::keep`] it.
     Yours,
     /// Another area is making it.
     Coming,
@@ -149,7 +149,7 @@ impl RoughChunks {
     }
 
     /// Keeps a chunk for the other areas that need it. `None`: it will not be made.
-    pub fn made(&self, at: (i32, i32), rough: Option<Rough>) {
+    fn made(&self, at: (i32, i32), rough: Option<Rough>) {
         let mut slots = self.slots();
         match rough {
             Some(rough) => {
@@ -202,23 +202,26 @@ impl Slots {
     }
 }
 
-/// The chunks an area promised to make. Should it fail to, others need not wait for them.
-pub struct Promises<'a> {
-    pub kept_in: &'a RoughChunks,
-    pub open: Vec<(i32, i32)>,
+/// That a chunk will be made. Should that fail, others need not wait for it.
+pub struct Promise<'a> {
+    to: &'a RoughChunks,
+    at: (i32, i32),
+    rough: Option<Rough>,
 }
 
-impl Promises<'_> {
-    pub fn keep(&mut self, at: (i32, i32), rough: Rough) {
-        self.open.retain(|&o| o != at);
-        self.kept_in.made(at, Some(rough));
+impl<'a> Promise<'a> {
+    pub fn new(to: &'a RoughChunks, at: (i32, i32)) -> Self {
+        let rough = None;
+        Self { to, at, rough }
+    }
+
+    pub fn keep(mut self, rough: Rough) {
+        self.rough = Some(rough);
     }
 }
 
-impl Drop for Promises<'_> {
+impl Drop for Promise<'_> {
     fn drop(&mut self) {
-        for at in self.open.drain(..) {
-            self.kept_in.made(at, None);
-        }
+        self.to.made(self.at, self.rough.take());
     }
 }

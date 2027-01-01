@@ -5,8 +5,8 @@
 //! its `pumpkin-world` crate as a library and translates each generated chunk. Its block
 //! states and biomes are matched to 26.3's by name and properties.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::hash_map::{Entry, HashMap};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::{block, BlockInfo, SyncedRegistry};
@@ -36,7 +36,7 @@ use pumpkin_world::generation::structure::placement::should_generate_structure;
 use pumpkin_world::world::{BlockAccessor, WorldPortalExt};
 
 mod rough;
-use rough::{areas_of, Answer, Promises, Rough, RoughChunks};
+use rough::{areas_of, Answer, Promise, Rough, RoughChunks};
 
 /// Chunks per side of the square areas generated together.
 pub const AREA: i32 = 8;
@@ -68,6 +68,8 @@ pub struct PumpkinTerrain {
     biome_kind: Kind,
     /// Chunks that the areas next to those made so far need as well.
     rough: RoughChunks,
+    /// The chunks where a structure may start that were looked into.
+    found: Mutex<Sites>,
     /// The pieces of structures already worked out for [`Self::structure_pieces`].
     starts: Mutex<Starts>,
 }
@@ -75,6 +77,9 @@ pub struct PumpkinTerrain {
 /// The lowest and highest blocks of each piece of a structure, by structure and the chunk
 /// it starts in; none where the site does not hold it after all.
 type Starts = HashMap<(StructureKeys, i32, i32), Arc<[[[i32; 3]; 2]]>>;
+
+/// Chunks whose structures were worked out, or are being so by some thread.
+type Sites = HashMap<(i32, i32), Arc<OnceLock<()>>>;
 
 /// How many structures [`PumpkinTerrain::structure_pieces`] keeps before it starts over.
 const KEPT_STARTS: usize = 1024;
@@ -253,6 +258,7 @@ impl PumpkinTerrain {
             biomes,
             biome_kind: Kind::biomes(registry.entries.len()),
             rough: RoughChunks::default(),
+            found: Mutex::default(),
             starts: Mutex::default(),
         }
     }
@@ -327,10 +333,11 @@ impl PumpkinTerrain {
             let side = move |from: i32| from - margin..from + size + margin;
             side(x0).flat_map(move |x| side(z0).map(move |z| (x, z)))
         };
-        let mut promises = Promises {
-            kept_in: &self.rough,
-            open: Vec::new(),
-        };
+        self.find_starts(
+            x0 - ROUGH_MARGIN - 8,
+            z0 - ROUGH_MARGIN - 8,
+            size + 2 * ROUGH_MARGIN + 16,
+        );
         let mut known = Vec::new();
         let mut coming = Vec::new();
         let mut mine = Vec::new();
@@ -341,17 +348,12 @@ impl PumpkinTerrain {
                 mine.push(at);
                 continue;
             }
+            // Asked for one by one, so that areas made at the same time share the work.
             match self.rough.ask(at) {
                 Answer::Ready(rough) => known.push((at, rough)),
                 Answer::Coming => coming.push(at),
-                Answer::Yours => promises.open.push(at),
+                Answer::Yours => self.make_shared(grid, at),
             }
-        }
-        // First those that others may be waiting for.
-        for at in promises.open.clone() {
-            self.advance_rough(grid, at);
-            let rough = Rough::of(grid.proto(at));
-            promises.keep(at, rough);
         }
         for at in mine {
             self.advance_rough(grid, at);
@@ -359,13 +361,8 @@ impl PumpkinTerrain {
         for at in coming {
             match self.rough.wait_for(at) {
                 Answer::Ready(rough) => known.push((at, rough)),
-                // Whoever made it gave up.
-                Answer::Yours | Answer::Coming => {
-                    promises.open.push(at);
-                    self.advance_rough(grid, at);
-                    let rough = Rough::of(grid.proto(at));
-                    promises.keep(at, rough);
-                }
+                // Whoever was making it gave up.
+                Answer::Yours | Answer::Coming => self.make_shared(grid, at),
             }
         }
         for (at, rough) in known {
@@ -376,6 +373,55 @@ impl PumpkinTerrain {
             self.advance(grid, at.0, at.1, StagedChunkEnum::StructureStart, 0);
             self.advance(grid, at.0, at.1, StagedChunkEnum::StructureReferences, 0);
             rough.give_blocks(grid.proto(at));
+        }
+    }
+
+    /// Makes a chunk that [`RoughChunks::ask`] left to this area, and leaves it to others.
+    fn make_shared(&self, grid: &mut Grid, at: (i32, i32)) {
+        let promise = Promise::new(&self.rough, at);
+        self.advance_rough(grid, at);
+        promise.keep(Rough::of(grid.proto(at)));
+    }
+
+    /// Works out the structures that start in a square of chunks, so that no two areas
+    /// work on the same ones at once: villages and the like take long, and reach into
+    /// many chunks. The generator remembers them.
+    fn find_starts(&self, x0: i32, z0: i32, size: i32) {
+        let WorldGenerator::Noise(noise) = &*self.generator else {
+            return;
+        };
+        let starts_one = |&(x, z): &(i32, i32)| {
+            StructureSet::ALL.iter().any(|set| {
+                should_generate_structure(
+                    &set.placement,
+                    &noise.structure_calculator,
+                    x,
+                    z,
+                    &noise.global_structure_cache,
+                )
+            })
+        };
+        let all = (x0..x0 + size).flat_map(|x| (z0..z0 + size).map(move |z| (x, z)));
+        let sites: Vec<(i32, i32)> = all.filter(starts_one).collect();
+        let (new, known): (Vec<_>, Vec<_>) = {
+            let mut found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+            let site = |at| match found.entry(at) {
+                Entry::Vacant(free) => (at, true, Arc::clone(free.insert(Arc::default()))),
+                Entry::Occupied(there) => (at, false, Arc::clone(there.get())),
+            };
+            sites.into_iter().map(site).partition(|&(_, new, _)| new)
+        };
+        // What another area is at comes last: it may be done by then.
+        for ((x, z), _, done) in new.into_iter().chain(known) {
+            done.get_or_init(|| {
+                let proto = ProtoChunk::new(x, z, &self.generator);
+                let mut alone = Cache::new(x, z, 1);
+                alone.chunks.push(PumpkinChunk::Proto(Box::new(proto)));
+                for step in [StagedChunkEnum::Biomes, StagedChunkEnum::StructureStart] {
+                    let light = LightingEngineConfig::Default;
+                    alone.advance(step, &self.generator, &Portals, &light);
+                }
+            });
         }
     }
 

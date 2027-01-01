@@ -2547,6 +2547,7 @@ impl World {
     }
 
     fn paced_tick_since(&mut self, started: std::time::Instant) {
+        self.hurry_generation();
         match self.runner.next(&self.pace) {
             pace::Next::Tick => self.tick(),
             pace::Next::Still => self.still_tick(),
@@ -2891,6 +2892,22 @@ impl World {
             .filter(|_| self.generating.insert(area))
         {
             pool.request(area.0, area.1);
+        }
+    }
+
+    /// Has the workers make what is nearest to players first, and nothing that everybody
+    /// who waited for it left behind: who comes back asks again.
+    fn hurry_generation(&mut self) {
+        let Some(pool) = self
+            .generation
+            .as_ref()
+            .filter(|_| !self.generating.is_empty())
+        else {
+            return;
+        };
+        let players: Vec<(i32, i32)> = self.players.values().map(|p| p.center).collect();
+        for area in pool.look_from(&players, view_distance(), self.terrain.area()) {
+            self.generating.remove(&area);
         }
     }
 
