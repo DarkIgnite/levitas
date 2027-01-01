@@ -110,17 +110,21 @@ impl Readers {
 impl World {
     /// Has a chunk read that is on disk, unless it is being read already. `false` if it is
     /// not there, or if this world does all of its reading at once.
-    pub(super) fn request_saved(&mut self, pos: (i32, i32)) -> bool {
-        if self.reading.contains_key(&pos) {
+    ///
+    /// It may be `needed` by more than players who would see it. Otherwise, should it turn
+    /// out to be unfinished, it is only generated if somebody still looks.
+    pub(super) fn request_saved(&mut self, pos: (i32, i32), needed: bool) -> bool {
+        if let Some((_, for_more)) = self.reading.get_mut(&pos) {
+            *for_more |= needed;
             return true;
         }
         if self.readers.is_none() || !self.storage.has(pos.0, pos.1) {
             return false;
         }
-        self.request_reading(pos)
+        self.request_reading(pos, needed)
     }
 
-    fn request_reading(&mut self, pos: (i32, i32)) -> bool {
+    fn request_reading(&mut self, pos: (i32, i32), needed: bool) -> bool {
         let Some(readers) = &self.readers else {
             return false;
         };
@@ -128,14 +132,16 @@ impl World {
         if readers.jobs.send((pos, self.requests)).is_err() {
             return false; // no reader is left: read it at once
         }
-        self.reading.insert(pos, self.requests);
+        self.reading.insert(pos, (self.requests, needed));
         true
     }
 
     /// Something of a chunk was written: what a worker may be reading of it is old.
     pub(super) fn read_again(&mut self, pos: (i32, i32)) {
-        if self.reading.contains_key(&pos) && !self.request_reading(pos) {
-            self.reading.remove(&pos);
+        if let Some(&(_, needed)) = self.reading.get(&pos) {
+            if !self.request_reading(pos, needed) {
+                self.reading.remove(&pos);
+            }
         }
     }
 
@@ -158,9 +164,10 @@ impl World {
         let mut new = Vec::with_capacity(all.len());
         for found in all {
             let pos = found.pos;
-            if self.reading.get(&pos) != Some(&found.number) {
+            let asked = self.reading.get(&pos);
+            let Some(&(_, needed)) = asked.filter(|(number, _)| *number == found.number) else {
                 continue;
-            }
+            };
             self.reading.remove(&pos);
             if self.chunks.contains_key(&pos) {
                 new.push(pos);
@@ -175,7 +182,7 @@ impl World {
                     new.push(pos);
                 }
                 // It cannot be read, or is unfinished: it is generated instead.
-                None => self.request_generated(pos),
+                None => self.request_generated(pos, needed),
             }
         }
         self.show_new_chunks(&new);
@@ -241,9 +248,12 @@ mod tests {
         w.save_chunk(0, 0);
         w.chunks.clear();
         take_in(&mut w).await;
-        assert!(w.chunks.is_empty(), "the old self is not taken in");
-        assert!(!w.ensure_chunk(0, 0));
-        take_in(&mut w).await;
+        // Both answers may come at once. The old self is not taken in either way.
+        let now = |w: &World| w.chunks.get(&(0, 0)).map(|c| c.get(1, 60, 1));
+        assert!(matches!(now(&w), None | Some(block::DIRT)));
+        if !w.ensure_chunk(0, 0) {
+            take_in(&mut w).await;
+        }
         assert_eq!(w.chunks[&(0, 0)].get(1, 60, 1), block::DIRT);
         // Something saved while a worker reads has it read again.
         w.chunks.clear();

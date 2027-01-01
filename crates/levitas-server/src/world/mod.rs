@@ -1165,11 +1165,12 @@ struct World {
     /// Workers generating chunks for expensive terrain.
     generation: Option<GenerationPool>,
     /// Chunks requested from the workers and not back yet.
-    generating: HashSet<(i32, i32)>,
+    /// With whether more than players who would see them need them.
+    generating: HashMap<(i32, i32), bool>,
     /// Those who read chunks beside the ticks, in worlds of real terrain; the chunks they
     /// are at, each with the number of the request; and how many requests there were.
     readers: Option<reading::Readers>,
-    reading: HashMap<(i32, i32), u64>,
+    reading: HashMap<(i32, i32), (u64, bool)>,
     requests: u64,
     /// Chunks still to save, of some their mobs, and how many of them each tick.
     saving: Vec<((i32, i32), bool)>,
@@ -1372,7 +1373,7 @@ impl World {
             scheduled: block_ticks::BlockTicks::default(),
             terrain,
             generation,
-            generating: HashSet::default(),
+            generating: HashMap::default(),
             readers,
             reading: HashMap::default(),
             requests: 0,
@@ -2807,7 +2808,7 @@ impl World {
         // Nearest first, so the area around the player appears first. Chunks that still
         // have to be generated are sent once they are ready.
         new.sort_by_key(|&(x, z)| (x - cx).pow(2) + (z - cz).pow(2));
-        new.retain(|&(x, z)| self.ensure_chunk(x, z));
+        new.retain(|&(x, z)| self.get_chunk((x, z), false));
         let chunk_frames: Vec<Frame> = new.iter().map(|&(x, z)| self.chunk_frame(x, z)).collect();
 
         let p = self.players.get_mut(&id).expect("player exists");
@@ -2868,14 +2869,20 @@ impl World {
     /// Makes a chunk available if that is quick (in memory, on disk, or cheap terrain);
     /// otherwise asks the workers for it. Returns whether it is available now.
     fn ensure_chunk(&mut self, x: i32, z: i32) -> bool {
+        self.get_chunk((x, z), true)
+    }
+
+    /// Like [`World::ensure_chunk`], for a chunk that may be `needed` even if no player
+    /// is there to see it.
+    fn get_chunk(&mut self, (x, z): (i32, i32), needed: bool) -> bool {
         if self.chunks.contains_key(&(x, z)) {
             return true;
         }
-        if self.request_saved((x, z)) {
+        if self.request_saved((x, z), needed) {
             return false;
         }
         if self.generation.is_some() {
-            self.request_generated((x, z));
+            self.request_generated((x, z), needed);
             return false;
         }
         self.chunk(x, z);
@@ -2883,15 +2890,24 @@ impl World {
     }
 
     /// Asks the workers for the area a chunk is in.
-    fn request_generated(&mut self, (x, z): (i32, i32)) {
+    fn request_generated(&mut self, (x, z): (i32, i32), needed: bool) {
+        use std::collections::hash_map::Entry;
         let size = self.terrain.area();
         let area = (x.div_euclid(size), z.div_euclid(size));
-        if let Some(pool) = self
-            .generation
-            .as_ref()
-            .filter(|_| self.generating.insert(area))
-        {
-            pool.request(area.0, area.1);
+        let Some(pool) = &self.generation else {
+            return;
+        };
+        match self.generating.entry(area) {
+            Entry::Vacant(free) => {
+                free.insert(needed);
+                pool.request(area, needed);
+            }
+            // Asked for by a player's view, which it must outlast now.
+            Entry::Occupied(mut asked) if needed && !asked.get() => {
+                asked.insert(true);
+                pool.need(area);
+            }
+            Entry::Occupied(_) => {}
         }
     }
 

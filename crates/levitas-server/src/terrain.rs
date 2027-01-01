@@ -130,8 +130,8 @@ struct Jobs {
 
 struct Job {
     area: (i32, i32),
-    /// How far it is from the nearest player who waits for it, squared; `None` if no
-    /// player ever did: then something else needs it.
+    /// How far it is from the nearest player who waits for it, squared; `None` if
+    /// something else needs it.
     away: Option<i64>,
 }
 
@@ -193,12 +193,21 @@ impl GenerationPool {
         (GenerationPool { orders }, finished)
     }
 
-    /// Asks for area (`ax`, `az`).
-    pub fn request(&self, ax: i32, az: i32) {
+    /// Asks for an area. If it is not `needed` for more than players to see it, it is only
+    /// made as long as one would.
+    pub fn request(&self, area: (i32, i32), needed: bool) {
         let queue = &self.orders.0;
-        let (area, away) = ((ax, az), None);
+        let away = (!needed).then_some(i64::MAX);
         queue.jobs().waiting.push(Job { area, away });
         queue.changed.notify_one();
+    }
+
+    /// An area asked for before is needed for more than players to see it after all.
+    pub fn need(&self, area: (i32, i32)) {
+        let mut jobs = self.orders.0.jobs();
+        if let Some(job) = jobs.waiting.iter_mut().find(|job| job.area == area) {
+            job.away = None;
+        }
     }
 
     /// Tells where players are, in chunks, and how many chunks far they see; areas are
@@ -207,6 +216,9 @@ impl GenerationPool {
     pub fn look_from(&self, players: &[(i32, i32)], sight: i32, size: i32) -> Vec<(i32, i32)> {
         let mut left = Vec::new();
         self.orders.0.jobs().waiting.retain_mut(|job| {
+            if job.away.is_none() {
+                return true;
+            }
             let first = (job.area.0 * size, job.area.1 * size);
             let along =
                 |from: i32, at: i32| i64::from((from - at).max(at - (from + size - 1)).max(0));
@@ -214,15 +226,11 @@ impl GenerationPool {
                 let (dx, dz) = (along(first.0, x), along(first.1, z));
                 (dx.max(dz) <= i64::from(sight)).then_some(dx * dx + dz * dz)
             });
-            match seen.min() {
-                Some(away) => job.away = Some(away),
-                None if job.away.is_some() => {
-                    left.push(job.area);
-                    return false;
-                }
-                None => {}
+            job.away = seen.min();
+            if job.away.is_none() {
+                left.push(job.area);
             }
-            true
+            job.away.is_some()
         });
         left
     }
@@ -242,7 +250,7 @@ mod tests {
     async fn pool_generates_requested_chunks() {
         let (pool, mut finished) = GenerationPool::start(Arc::new(FlatGenerator::new()), 2);
         for x in 0..4 {
-            pool.request(x, -x);
+            pool.request((x, -x), true);
         }
         let mut got: Vec<(i32, i32)> = Vec::new();
         for _ in 0..4 {
@@ -258,9 +266,9 @@ mod tests {
         let orders = Arc::new(Orders(Arc::clone(&queue)));
         let pool = GenerationPool { orders };
         for x in 0..4 {
-            pool.request(x, 0);
+            pool.request((x, 0), false);
         }
-        pool.request(100, 0);
+        pool.request((100, 0), true);
         // Areas are 8 chunks wide: the player stands in the third.
         assert_eq!(pool.look_from(&[(17, 3)], 10, 8), []);
         // One that no player waits for is needed by something else.
@@ -269,6 +277,11 @@ mod tests {
         // They went on, and the first areas are out of their sight.
         assert_eq!(pool.look_from(&[(30, 3)], 10, 8), [(0, 0), (1, 0)]);
         assert_eq!(queue.next(), Some((3, 0)));
+        // Nobody sees this one any more either, but something came to need it.
+        pool.request((5, 0), false);
+        pool.need((5, 0));
+        assert_eq!(pool.look_from(&[], 10, 8), []);
+        assert_eq!(queue.next(), Some((5, 0)));
         drop(pool);
         assert_eq!(queue.next(), None);
     }
