@@ -961,26 +961,25 @@ impl World {
         }
         let ticks = self.scheduled_ticks_in(x, z);
         let fluid_ticks = self.fluid_ticks_in(x, z);
-        let nbt = anvil::to_nbt(
-            chunk,
-            x,
-            z,
-            entities,
-            ticks,
-            fluid_ticks,
-            self.tick as i64,
-            self.dimension.span(),
-        );
-        let mut nbt = nbt;
-        if let Some(kept) = self.kept.get(&(x, z)) {
-            if let Some(structures) = &kept.structures {
+        let (now, span) = (self.tick as i64, self.dimension.span());
+        let kept = self.kept.get(&(x, z));
+        let structures = kept.and_then(|k| k.structures.clone());
+        let time = kept.and_then(|k| k.inhabited_time.clone());
+        // The thread that writes it does the rest: a copy is made in no time, packing the
+        // blocks is not.
+        let chunk = chunk.clone();
+        self.storage.make_later(x, z, move || {
+            let (entities, ticks) = (entities.clone(), ticks.clone());
+            let fluids = fluid_ticks.clone();
+            let mut nbt = anvil::to_nbt(&chunk, x, z, entities, ticks, fluids, now, span);
+            if let Some(structures) = &structures {
                 nbt.insert("structures", structures.clone());
             }
-            if let Some(time) = &kept.inhabited_time {
+            if let Some(time) = &time {
                 nbt.insert("InhabitedTime", time.clone());
             }
-        }
-        self.storage.write_later(x, z, nbt);
+            nbt
+        });
         self.read_again((x, z));
     }
 

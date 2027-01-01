@@ -19,7 +19,7 @@ levitas-registry.workspace = true
 levitas-world.workspace = true
 aes = "0.8.4"
 cfb8 = "0.8.1"
-flate2 = "1.1.10"
+flate2 = { version = "1.1.10", features = ["zlib-rs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rsa = "0.9.8"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }

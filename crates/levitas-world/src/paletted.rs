@@ -4,6 +4,8 @@
 
 use levitas_protocol::varint;
 
+use crate::hash::HashMap;
+
 /// Sizing rules for one kind of container.
 #[derive(Debug, Clone, Copy)]
 pub struct Kind {
@@ -159,19 +161,98 @@ impl PalettedContainer {
             let bits = bits_for(palette.len()).max(kind.min_bits);
             if bits <= kind.max_indirect_bits {
                 let mut data = PackedArray::new(bits, kind.entries);
-                for (i, &slot) in indices.iter().enumerate() {
-                    data.set(i, u64::from(slot));
-                }
+                data.fill(indices.iter().map(|&slot| u64::from(slot)));
                 Storage::Indirect { palette, data }
             } else {
                 let mut data = PackedArray::new(kind.direct_bits, kind.entries);
-                for (i, &v) in values.iter().enumerate() {
-                    data.set(i, u64::from(v));
-                }
+                data.fill(values.iter().map(|&v| u64::from(v)));
                 Storage::Direct(data)
             }
         };
         Self { kind, storage }
+    }
+
+    /// Builds the container of what was saved: a palette, and in `longs` which of it each
+    /// entry is, packed as [`PalettedContainer::saved`] gives them. The same as
+    /// [`PalettedContainer::from_values`] makes of the values, without unpacking them.
+    /// `None` if the two do not fit.
+    pub fn from_saved(kind: Kind, palette: &[u16], longs: Option<&[i64]>) -> Option<Self> {
+        if palette.len() <= 1 {
+            return Some(Self::single(kind, *palette.first()?));
+        }
+        let bits = bits_for(palette.len()).max(kind.min_bits);
+        let mut saved = PackedArray::new(bits, kind.entries);
+        let longs = longs?;
+        if longs.len() != saved.longs.len() {
+            return None;
+        }
+        for (to, &from) in saved.longs.iter_mut().zip(longs) {
+            *to = from as u64;
+        }
+        let (used, moved) = first_seen(palette, &saved)?;
+        if let [value] = used[..] {
+            return Some(Self::single(kind, value));
+        }
+        let needed = bits_for(used.len()).max(kind.min_bits);
+        let storage = if needed > kind.max_indirect_bits {
+            let mut data = PackedArray::new(kind.direct_bits, kind.entries);
+            data.fill(saved.each().map(|v| u64::from(palette[v as usize])));
+            Storage::Direct(data)
+        } else {
+            let in_order = moved.iter().enumerate().all(|(i, &m)| i == usize::from(m));
+            let data = if in_order && needed == bits {
+                saved.without_padding()
+            } else {
+                let mut data = PackedArray::new(needed, kind.entries);
+                data.fill(saved.each().map(|v| u64::from(moved[v as usize])));
+                data
+            };
+            Storage::Indirect {
+                palette: used,
+                data,
+            }
+        };
+        Some(Self { kind, storage })
+    }
+
+    /// The values there are, in the order they come first, and which of them each entry
+    /// is, packed as vanilla saves it: with as few bits as will do, but `min_bits`. Without
+    /// the latter if there is only one value.
+    pub fn saved(&self, min_bits: u8) -> (Vec<u16>, Option<Vec<i64>>) {
+        let pack = |count: usize, slots: &mut dyn Iterator<Item = u64>| {
+            let mut packed = PackedArray::new(bits_for(count).max(min_bits), self.kind.entries);
+            packed.fill(slots);
+            packed.longs.iter().map(|&l| l as i64).collect()
+        };
+        match &self.storage {
+            Storage::Single(value) => (vec![*value], None),
+            Storage::Indirect { palette, data } => {
+                let (used, moved) = first_seen(palette, data).expect("in the palette");
+                let longs = (used.len() > 1).then(|| {
+                    pack(
+                        used.len(),
+                        &mut data.each().map(|v| u64::from(moved[v as usize])),
+                    )
+                });
+                (used, longs)
+            }
+            Storage::Direct(data) => {
+                let mut used = Vec::new();
+                let mut slots: HashMap<u16, u16> = HashMap::default();
+                let slots: Vec<u16> = data
+                    .each()
+                    .map(|v| {
+                        *slots.entry(v as u16).or_insert_with(|| {
+                            used.push(v as u16);
+                            used.len() as u16 - 1
+                        })
+                    })
+                    .collect();
+                let longs = (used.len() > 1)
+                    .then(|| pack(used.len(), &mut slots.iter().map(|&s| u64::from(s))));
+                (used, longs)
+            }
+        }
     }
 
     /// Every entry's value, in index order.
@@ -239,6 +320,32 @@ impl PalettedContainer {
     }
 }
 
+/// The values of a palette that `data` uses, in the order they come first, and which of them
+/// each place in the palette is now. `None` if it uses places there are not.
+fn first_seen(palette: &[u16], data: &PackedArray) -> Option<(Vec<u16>, Vec<u16>)> {
+    const UNSEEN: u16 = u16::MAX;
+    let mut used: Vec<u16> = Vec::with_capacity(palette.len());
+    let mut moved = vec![UNSEEN; palette.len()];
+    let mut last = u64::MAX;
+    for slot in data.each() {
+        if slot == last {
+            continue; // most are like the one before
+        }
+        last = slot;
+        let to = moved.get_mut(slot as usize)?;
+        if *to == UNSEEN {
+            let value = palette[slot as usize];
+            // Two places may hold the same: unknown blocks are all air.
+            let at = used.iter().position(|&v| v == value);
+            *to = at.unwrap_or_else(|| {
+                used.push(value);
+                used.len() - 1
+            }) as u16;
+        }
+    }
+    Some((used, moved))
+}
+
 /// Fixed-width entries packed into longs, lowest bits first. Entries never straddle two
 /// longs; leftover high bits are padding.
 #[derive(Debug, Clone)]
@@ -284,6 +391,42 @@ impl PackedArray {
         (self.longs[long] >> shift) & self.mask()
     }
 
+    /// All entries in order, as [`PackedArray::for_each`] goes through them.
+    fn each(&self) -> impl Iterator<Item = u64> + '_ {
+        let (mask, per_long) = (self.mask(), u32::from(self.per_long));
+        let bits = u32::from(self.bits);
+        self.longs
+            .iter()
+            .flat_map(move |&long| (0..per_long).map(move |i| (long >> (i * bits)) & mask))
+            .take(usize::from(self.entries))
+    }
+
+    /// Sets all entries, in order.
+    fn fill(&mut self, mut values: impl Iterator<Item = u64>) {
+        let mut left = usize::from(self.entries);
+        for long in &mut self.longs {
+            let here = left.min(usize::from(self.per_long));
+            left -= here;
+            *long = (0..here).fold(0, |long, i| {
+                long | values.next().expect("enough values") << (i * usize::from(self.bits))
+            });
+        }
+    }
+
+    /// The same with nothing in the bits that hold no entry.
+    fn without_padding(mut self) -> Self {
+        let (bits, per_long) = (usize::from(self.bits), usize::from(self.per_long));
+        let keep = |entries: usize| u64::MAX >> (64 - entries * bits);
+        let last = usize::from(self.entries) - (self.longs.len() - 1) * per_long;
+        for long in &mut self.longs {
+            *long &= keep(per_long);
+        }
+        if let Some(long) = self.longs.last_mut() {
+            *long &= keep(last);
+        }
+        self
+    }
+
     /// All entries in order.
     fn for_each(&self, mut f: impl FnMut(usize, u64)) {
         let (mask, per_long) = (self.mask(), usize::from(self.per_long));
@@ -307,7 +450,7 @@ impl PackedArray {
 
     fn repack(&self, bits: u8) -> Self {
         let mut packed = Self::new(bits, usize::from(self.entries));
-        self.for_each(|i, v| packed.set(i, v));
+        packed.fill(self.each());
         packed
     }
 
@@ -372,6 +515,59 @@ mod tests {
         };
         assert_eq!(data.bits, 5);
         assert_eq!(data.longs.len(), 342);
+    }
+
+    /// What is saved and read again is what building it from the values gives, bit by bit,
+    /// whatever was done to it before.
+    #[test]
+    fn what_is_saved_comes_back_as_if_built_anew() {
+        let kind = Kind::blocks();
+        for different in [1u16, 2, 15, 16, 17, 33, 200, 256, 257, 700] {
+            let mut c = PalettedContainer::single(kind, 9);
+            let mut r = 1u32;
+            for _ in 0..9000 {
+                r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                c.set((r >> 20) as usize, (r >> 8) as u16 % different);
+            }
+            let values = c.values();
+            let want = PalettedContainer::from_values(kind, &values);
+            let (palette, longs) = c.saved(4);
+            let mut seen: Vec<u16> = Vec::new();
+            for v in values {
+                if !seen.contains(&v) {
+                    seen.push(v);
+                }
+            }
+            assert_eq!(palette, seen);
+            assert_eq!(longs.is_some(), seen.len() > 1);
+            let got = PalettedContainer::from_saved(kind, &palette, longs.as_deref()).unwrap();
+            assert_eq!(format!("{got:?}"), format!("{want:?}"), "{different}");
+            // Saved by others: in any order, with unused and doubled places.
+            let Some(longs) = longs.filter(|_| palette.len() < 200) else {
+                continue;
+            };
+            let bits = bits_for(palette.len()).max(4);
+            let mut ours = PackedArray::new(bits, 4096);
+            ours.longs = longs.iter().map(|&l| l as u64).collect();
+            let n = palette.len() as u64;
+            let mut theirs: Vec<u16> = palette.iter().rev().copied().collect();
+            theirs.push(1234);
+            theirs.extend(&palette);
+            let mut data = PackedArray::new(bits_for(theirs.len()).max(4), 4096);
+            data.fill(ours.each().enumerate().map(|(i, v)| match i % 3 {
+                0 => n + 1 + v,
+                _ => n - 1 - v,
+            }));
+            let longs: Vec<i64> = data.longs.iter().map(|&l| l as i64).collect();
+            let got = PalettedContainer::from_saved(kind, &theirs, Some(&longs)).unwrap();
+            assert_eq!(format!("{got:?}"), format!("{want:?}"), "{different} mixed");
+            assert!(PalettedContainer::from_saved(kind, &theirs, Some(&longs[1..])).is_none());
+            assert!(PalettedContainer::from_saved(kind, &theirs, None).is_none());
+        }
+        // A place that is not in the palette.
+        let longs = vec![-1i64; 256];
+        assert!(PalettedContainer::from_saved(kind, &[1, 2, 3], Some(&longs)).is_none());
+        assert!(PalettedContainer::from_saved(kind, &[], None).is_none());
     }
 
     #[test]

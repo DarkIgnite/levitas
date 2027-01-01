@@ -286,10 +286,13 @@ struct Shared {
 /// A chunk that could not be written, and why.
 pub type Failure = ((i32, i32), io::Error);
 
+/// Makes the NBT of a chunk, when it is written or read.
+type Making = dyn Fn() -> Compound + Send + Sync;
+
 #[derive(Default)]
 struct Waiting {
     /// The latest of each chunk, with a number no other has.
-    chunks: HashMap<(i32, i32), (u64, Arc<Compound>)>,
+    chunks: HashMap<(i32, i32), (u64, Arc<Making>)>,
     count: u64,
     failures: Vec<Failure>,
 }
@@ -305,10 +308,10 @@ impl Shared {
 
     /// Writes the chunk that waits at `at`, unless another writer was quicker.
     fn write_waiting(&self, at: (i32, i32)) {
-        let Some((number, nbt)) = self.waiting().chunks.get(&at).cloned() else {
+        let Some((number, making)) = self.waiting().chunks.get(&at).cloned() else {
             return;
         };
-        let packed = pack(&nbt);
+        let packed = pack(&making());
         let mut result = self.write_packed(at, number, &packed);
         // Something else may have the file open for a moment.
         for _ in 0..TRIES {
@@ -417,8 +420,8 @@ impl RegionStorage {
     /// The NBT of chunk `(cx, cz)`, if it has been saved.
     pub fn read(&self, cx: i32, cz: i32) -> io::Result<Option<Compound>> {
         let waiting = self.shared.waiting().chunks.get(&(cx, cz)).cloned();
-        if let Some((_, nbt)) = waiting {
-            return Ok(Some(Compound::clone(&nbt)));
+        if let Some((_, making)) = waiting {
+            return Ok(Some(making()));
         }
         let packed = self
             .shared
@@ -445,12 +448,22 @@ impl RegionStorage {
     /// Has a chunk written by another thread. What goes wrong is told by
     /// [`RegionStorage::failures`].
     pub fn write_later(&self, cx: i32, cz: i32, nbt: Compound) {
+        self.make_later(cx, cz, move || nbt.clone());
+    }
+
+    /// Like [`RegionStorage::write_later`], with the NBT made by that other thread too.
+    pub fn make_later(
+        &self,
+        cx: i32,
+        cz: i32,
+        making: impl Fn() -> Compound + Send + Sync + 'static,
+    ) {
         let queue = self.queue.get_or_init(|| self.start_writers());
         {
             let mut waiting = self.shared.waiting();
             waiting.count += 1;
             let number = waiting.count;
-            waiting.chunks.insert((cx, cz), (number, Arc::new(nbt)));
+            waiting.chunks.insert((cx, cz), (number, Arc::new(making)));
         }
         if queue.send((cx, cz)).is_err() {
             self.shared.write_waiting((cx, cz)); // no writer is left

@@ -1,14 +1,14 @@
 //! Per-connection protocol handling up to the play state: handshake, server list status,
 //! login (offline mode) and configuration.
 
+use std::cell::RefCell;
 use std::io;
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::net::IpAddr;
 
 use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
+use flate2::{Compress, Compression, FlushCompress, Status};
 use levitas_protocol::{varint, Reader, Writer, GAME_VERSION, MAX_PACKET_LEN, PROTOCOL_VERSION};
 use levitas_registry::packet::{configuration, login as login_ids};
 use levitas_registry::{SYNCED_REGISTRIES, TAGS};
@@ -52,6 +52,7 @@ impl Conn {
                 writer: BufWriter::new(write),
                 compression: None,
                 cipher: None,
+                ready: Vec::new(),
             },
             compressed: false,
             skin_parts: 0,
@@ -79,6 +80,8 @@ pub struct Outgoing {
     compression: Option<usize>,
     /// Encrypts everything sent, once online mode sets it up.
     cipher: Option<Encryptor>,
+    /// What goes out is made ready here, always in the same memory.
+    ready: Vec<u8>,
 }
 
 impl Outgoing {
@@ -89,14 +92,22 @@ impl Outgoing {
 
     /// Queues an already length-prefixed packet, compressing it if that is on.
     pub async fn write_frame(&mut self, frame: &[u8]) -> io::Result<()> {
-        let mut bytes = match self.compression {
-            Some(threshold) => compress_frame(frame, threshold)?,
-            None => frame.to_vec(),
-        };
-        if let Some(cipher) = self.cipher.as_mut() {
-            encrypt(cipher, &mut bytes);
+        if self.compression.is_none() && self.cipher.is_none() {
+            return self.writer.write_all(frame).await;
         }
-        self.writer.write_all(&bytes).await
+        self.ready.clear();
+        match self.compression {
+            Some(threshold) => compress_frame(frame, threshold, &mut self.ready)?,
+            None => self.ready.extend_from_slice(frame),
+        }
+        if let Some(cipher) = self.cipher.as_mut() {
+            encrypt(cipher, &mut self.ready);
+        }
+        let written = self.writer.write_all(&self.ready).await;
+        if self.ready.capacity() > MOST_KEPT {
+            self.ready = Vec::new();
+        }
+        written
     }
 
     pub async fn flush(&mut self) -> io::Result<()> {
@@ -384,26 +395,54 @@ pub fn write_properties(mut packet: Writer, properties: &[Property]) -> Writer {
     packet
 }
 
-/// A length-prefixed packet in the compressed format: the uncompressed length (0 if
-/// the packet is too short to be worth compressing) and the zlib data.
-pub fn compress_frame(frame: &[u8], threshold: usize) -> io::Result<Vec<u8>> {
+/// How much memory a connection keeps to get packets ready in.
+const MOST_KEPT: usize = 16 * 1024;
+/// How hard packets are compressed. Chunks get a few percent smaller with the usual 6, but
+/// take half as long again.
+const LEVEL: Compression = Compression::new(3);
+
+thread_local! {
+    /// What compressing takes, hundreds of kilobytes that are not set up for each packet.
+    static PACKER: RefCell<Compress> = RefCell::new(Compress::new(LEVEL, true));
+}
+
+/// Adds a length-prefixed packet in the compressed format to `out`: the uncompressed length
+/// (0 if the packet is too short to be worth compressing) and the zlib data.
+pub fn compress_frame(frame: &[u8], threshold: usize, out: &mut Vec<u8>) -> io::Result<()> {
     let mut r = Reader::new(frame);
     let len = r.varint()? as usize;
     let body = &frame[frame.len() - len..];
-    let mut inner = Vec::with_capacity(len + 5);
-    if body.len() >= threshold {
-        varint::write(&mut inner, body.len() as i32);
-        let mut encoder = ZlibEncoder::new(inner, Compression::default());
-        encoder.write_all(body)?;
-        inner = encoder.finish()?;
-    } else {
-        varint::write(&mut inner, 0);
-        inner.extend_from_slice(body);
+    if body.len() < threshold {
+        out.reserve(len + 6);
+        varint::write(out, len as i32 + 1);
+        out.push(0);
+        out.extend_from_slice(body);
+        return Ok(());
     }
-    let mut out = Vec::with_capacity(inner.len() + 5);
-    varint::write(&mut out, inner.len() as i32);
-    out.extend_from_slice(&inner);
-    Ok(out)
+    // The length comes first, but is only known in the end: room is left for the longest.
+    const ROOM: usize = 5;
+    let start = out.len();
+    out.extend_from_slice(&[0; ROOM]);
+    varint::write(out, len as i32);
+    PACKER.with_borrow_mut(|packer| -> io::Result<()> {
+        packer.reset();
+        loop {
+            out.reserve((len / 8).max(256));
+            let read = packer.total_in() as usize;
+            let status = packer.compress_vec(&body[read..], out, FlushCompress::Finish)?;
+            if status == Status::StreamEnd {
+                return Ok(());
+            }
+        }
+    })?;
+    let packed = out.len() - start - ROOM;
+    let mut prefix = Vec::with_capacity(ROOM);
+    varint::write(&mut prefix, packed as i32);
+    let gap = ROOM - prefix.len();
+    out[start + gap..start + ROOM].copy_from_slice(&prefix);
+    out.copy_within(start + gap.., start);
+    out.truncate(out.len() - gap);
+    Ok(())
 }
 
 /// The packet inside a compressed one.
@@ -504,11 +543,19 @@ mod tests {
 
     #[test]
     fn compressed_packets_round_trip() {
-        for size in [10usize, 5000] {
-            let packet = Writer::packet(0x27).bytes(&vec![7u8; size]);
+        let mut rng = crate::rng::Rng::new(5);
+        for size in [10usize, 5000, 400, 300_000] {
+            // The last is noise, and grows a little.
+            let noise = size > 5000;
+            let bytes: Vec<u8> = (0..size)
+                .map(|_| if noise { rng.below(256) as u8 } else { 7 })
+                .collect();
+            let packet = Writer::packet(0x27).bytes(&bytes);
             let frame = packet.into_frame();
-            let compressed = compress_frame(&frame, 256).unwrap();
-            if size > 256 {
+            let mut compressed = vec![1, 2, 3]; // what was there stays
+            compress_frame(&frame, 256, &mut compressed).unwrap();
+            assert_eq!(compressed.drain(..3).as_slice(), [1, 2, 3]);
+            if size > 256 && !noise {
                 assert!(compressed.len() < frame.len() / 4, "long packets shrink");
             }
             // Strip the outer length, as reading a frame does.

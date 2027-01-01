@@ -206,13 +206,13 @@ impl Watched {
         });
         let entities = hash(&|h| {
             for &(x, z) in &chunks {
-                levitas_nbt::to_gzip("", &w.mob_chunk_nbt(x, z)).hash(h);
+                levitas_nbt::to_bytes("", &w.mob_chunk_nbt(x, z)).hash(h);
             }
         });
         let stores = hash(&|h| {
             for &at in &chunks {
                 for (pos, e) in w.block_entities.in_chunk(at) {
-                    levitas_nbt::to_gzip("", &e.to_nbt(pos)).hash(h);
+                    levitas_nbt::to_bytes("", &e.to_nbt(pos)).hash(h);
                 }
             }
         });

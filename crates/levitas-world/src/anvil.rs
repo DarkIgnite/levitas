@@ -6,7 +6,7 @@ use levitas_registry::{block, BlockInfo, SyncedRegistry, DATA_VERSION};
 
 use crate::chunk::{Chunk, Section, Span, MIN_Y, SECTIONS};
 use crate::light::{ChunkLight, LightLayer, LIGHT_SECTIONS};
-use crate::paletted::{bits_for, Kind, PalettedContainer};
+use crate::paletted::{Kind, PalettedContainer};
 
 /// A chunk read from disk.
 pub struct LoadedChunk {
@@ -110,66 +110,29 @@ const FIRST_LIGHT_Y: i32 = (MIN_Y >> 4) - 1;
 
 /// Adds a section's block states and biomes to its saved compound.
 fn add_blocks(saved: &mut Compound, section: &Section) {
-    let states = palette_and_data(&section.blocks().values(), 4, state_nbt);
+    let states = palette_and_data(section.blocks(), 4, state_nbt);
     let biome_names = biomes().entries;
-    let biomes = palette_and_data(&section.biomes().values(), 1, |biome| {
+    let biomes = palette_and_data(section.biomes(), 1, |biome| {
         Tag::String(biome_names[usize::from(biome)].to_owned())
     });
     saved.insert("block_states", states);
     saved.insert("biomes", biomes);
 }
 
-/// A palette (first-seen order) and the packed indices; `data` is left out when the
-/// palette has a single entry, as vanilla does.
-fn palette_and_data(values: &[u16], min_bits: u8, entry: impl Fn(u16) -> Tag) -> Compound {
-    let mut palette: Vec<u16> = Vec::new();
-    let mut indices = Vec::with_capacity(values.len());
-    for &v in values {
-        let slot = palette.iter().position(|&p| p == v).unwrap_or_else(|| {
-            palette.push(v);
-            palette.len() - 1
-        });
-        indices.push(slot as u64);
-    }
-    let mut out = Compound::new().with(
-        "palette",
-        palette.iter().map(|&v| entry(v)).collect::<Vec<_>>(),
-    );
-    if palette.len() > 1 {
-        let bits = bits_for(palette.len()).max(min_bits) as usize;
-        let per_long = 64 / bits;
-        let mut data = vec![0i64; values.len().div_ceil(per_long)];
-        for (i, &slot) in indices.iter().enumerate() {
-            data[i / per_long] |= (slot << ((i % per_long) * bits)) as i64;
-        }
-        out.insert("data", data);
-    }
-    out
-}
-
-/// Unpacks palette indices; `None` if the data does not fit the palette.
-fn unpack(
-    data: Option<&[i64]>,
-    palette_len: usize,
-    entries: usize,
+/// A palette and the packed indices; `data` is left out when the palette has a single
+/// entry, as vanilla does.
+fn palette_and_data(
+    container: &PalettedContainer,
     min_bits: u8,
-) -> Option<Vec<usize>> {
-    if palette_len <= 1 {
-        return Some(vec![0; entries]);
+    entry: impl Fn(u16) -> Tag,
+) -> Compound {
+    let (palette, data) = container.saved(min_bits);
+    let palette: Vec<Tag> = palette.into_iter().map(entry).collect();
+    let out = Compound::new().with("palette", palette);
+    match data {
+        Some(data) => out.with("data", data),
+        None => out,
     }
-    let data = data?;
-    let bits = bits_for(palette_len).max(min_bits) as usize;
-    let per_long = 64 / bits;
-    if data.len() != entries.div_ceil(per_long) {
-        return None;
-    }
-    let mask = (1u64 << bits) - 1;
-    (0..entries)
-        .map(|i| {
-            let slot = ((data[i / per_long] as u64) >> ((i % per_long) * bits)) & mask;
-            (slot < palette_len as u64).then_some(slot as usize)
-        })
-        .collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -230,9 +193,7 @@ pub fn from_nbt(nbt: &Compound) -> Result<Option<LoadedChunk>, ChunkError> {
                 .iter()
                 .any(|t| t.as_compound().is_some_and(|c| c.get("Name").is_some()));
             let palette: Vec<u16> = saved.iter().map(state_from_nbt).collect();
-            let slots = unpack(states.long_array("data"), palette.len(), 4096, 4)?;
-            let values: Vec<u16> = slots.iter().map(|&s| palette[s]).collect();
-            Some(PalettedContainer::from_values(Kind::blocks(), &values))
+            PalettedContainer::from_saved(Kind::blocks(), &palette, states.long_array("data"))
         });
         let biome_container = section.compound("biomes").and_then(|b| {
             let palette: Vec<u16> = b
@@ -244,9 +205,7 @@ pub fn from_nbt(nbt: &Compound) -> Result<Option<LoadedChunk>, ChunkError> {
                         .map_or(plains, |id| id as u16)
                 })
                 .collect();
-            let slots = unpack(b.long_array("data"), palette.len(), 64, 1)?;
-            let values: Vec<u16> = slots.iter().map(|&s| palette[s]).collect();
-            Some(PalettedContainer::from_values(biome_kind(), &values))
+            PalettedContainer::from_saved(biome_kind(), &palette, b.long_array("data"))
         });
         sections[index] = Section::from_parts(
             blocks.unwrap_or_else(|| PalettedContainer::single(Kind::blocks(), block::AIR)),

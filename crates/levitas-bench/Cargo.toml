@@ -15,5 +15,5 @@ path = "src/main.rs"
 levitas-nbt.workspace = true
 levitas-protocol.workspace = true
 levitas-registry.workspace = true
-flate2 = "1.1.10"
+flate2 = { version = "1.1.10", features = ["zlib-rs"] }
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
