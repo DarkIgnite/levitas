@@ -497,7 +497,6 @@ impl World {
         ];
         p.pos = stand;
         p.moved = true;
-        let (yaw, pitch) = (p.yaw, p.pitch);
         if blocks::is_straw_bed(self.block(head)) {
             // Used up: a straw bed falls apart once its sleeper is out of it.
             self.remove_bed(head);
@@ -511,7 +510,7 @@ impl World {
                 .u8(ANIMATION_WAKE_UP),
             None,
         );
-        self.send(id, position_packet(stand, yaw, pitch));
+        self.send_position(id);
     }
 
     /// Counts sleeping time, and skips the night once everyone has slept long enough.

@@ -10,6 +10,7 @@ mod anger;
 mod archaeology;
 mod armadillos;
 mod armor_stands;
+mod arrivals;
 mod arrows;
 mod attributes;
 mod axolotls;
@@ -188,6 +189,7 @@ mod shulkers;
 mod signs;
 mod slots;
 mod sniffers;
+mod spawn_eggs;
 mod spawners;
 mod spears;
 mod spiders;
@@ -406,6 +408,11 @@ pub enum Event {
     },
     Leave {
         id: i32,
+    },
+    /// A client says it is where the teleport of that number put it.
+    Arrived {
+        id: i32,
+        number: i32,
     },
     Move {
         id: i32,
@@ -766,6 +773,7 @@ struct Player {
     /// Until which tick their first move after coming into this dimension has to be near
     /// where they are; none once they made it.
     arrived: Option<u64>,
+    arrival: arrivals::Arrival,
     /// The saved player file as it was read: keys Levitas does not manage (the ender
     /// chest, the recipe book, abilities, ...) are written back unchanged.
     saved_extra: levitas_nbt::Compound,
@@ -915,6 +923,7 @@ impl Player {
             respawn_yaw: 0.0,
             in_dimension: Dimension::Overworld,
             arrived: None,
+            arrival: Default::default(),
             saved_extra: levitas_nbt::Compound::new(),
             sent_attributes: None,
             attributes: Default::default(),
@@ -1506,6 +1515,7 @@ impl World {
             Event::CommandRun(run) => self.carry_on(run),
             Event::Save => self.save_all(),
             Event::Pong { id, ms } => self.ponged(id, ms),
+            Event::Arrived { id, number } => self.teleport_confirmed(id, number),
             Event::Time { day_time, clocks } => self.clock_set(day_time, clocks),
             Event::WorldSpawn(pos, look) => {
                 self.spawn = [
@@ -1536,6 +1546,9 @@ impl World {
                 rot,
                 on_ground,
             } => {
+                if self.moves_elsewhere(id) {
+                    return;
+                }
                 let before = self.players.get(&id).map(|p| p.pos);
                 self.move_player(id, pos, rot, on_ground);
                 if let Some(before) = before {
@@ -1883,9 +1896,7 @@ impl World {
         self.send_entities_to(id);
 
         self.update_view(id);
-        let p = &self.players[&id];
-        let position = position_packet(p.pos, p.yaw, p.pitch);
-        self.send(id, position);
+        self.send_position(id);
         self.send_status(id);
         self.send_time_and_weather(id);
         self.send_permissions(id);
@@ -2572,6 +2583,7 @@ impl World {
         self.still += 1;
         player_looks::end_stale_uses(self);
         self.send_light_changes();
+        self.tick_arrivals();
         self.show_moves();
         player_spears::tick(self);
         self.tick_survival();
@@ -2625,6 +2637,7 @@ impl World {
         self.tick += 1;
         player_looks::end_stale_uses(self);
         self.send_light_changes();
+        self.tick_arrivals();
         self.show_moves();
         // In the order of the wiki (Tick, "Game process"): scheduled block ticks, fluids,
         // random ticks and block events, then entities, then block entities. Redstone
@@ -2778,9 +2791,7 @@ impl World {
             (pos[0] / 16.0).floor() as i32,
             (pos[2] / 16.0).floor() as i32,
         );
-        let (yaw, pitch) = (p.yaw, p.pitch);
-        self.update_view(id);
-        self.send(id, position_packet(pos, yaw, pitch));
+        self.arrives(id);
     }
 
     /// Recenters a player's chunk view, unloading chunks that left the view distance and
@@ -2792,6 +2803,9 @@ impl World {
         let Some(p) = self.players.get(&id) else {
             return;
         };
+        if p.arrival.is_waiting() {
+            return; // the client is still somewhere else
+        }
         let (cx, cz) = p.center;
         let in_view = |&(x, z): &(i32, i32)| {
             (x - cx).abs() <= view_distance() && (z - cz).abs() <= view_distance()
@@ -2993,6 +3007,9 @@ impl World {
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
             let p = &self.players[&id];
+            if p.arrival.is_waiting() {
+                continue; // these come along with where the player is
+            }
             let waiting: Vec<(i32, i32)> = new
                 .iter()
                 .copied()
@@ -3254,9 +3271,9 @@ fn spawn_info(
         .varint(dimension.sea_level())
 }
 
-fn position_packet(pos: [f64; 3], yaw: f32, pitch: f32) -> Writer {
+fn position_packet(number: i32, pos: [f64; 3], yaw: f32, pitch: f32) -> Writer {
     Writer::packet(clientbound::PLAYER_POSITION)
-        .varint(1) // teleport ID
+        .varint(number)
         .f64(pos[0])
         .f64(pos[1])
         .f64(pos[2])

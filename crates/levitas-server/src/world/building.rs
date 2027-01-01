@@ -135,6 +135,7 @@ impl World {
             || self.place_hanging(id, slot, pos, face)
             || self.place_armor_stand(id, slot, pos, face)
             || self.place_crystal(id, slot, pos)
+            || self.egg_on_block(id, slot, pos, face)
         {
             return Used::Item;
         }

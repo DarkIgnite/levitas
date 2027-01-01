@@ -18,7 +18,7 @@ use super::containers::View;
 use super::*;
 use crate::click::{self, Layout};
 use crate::components::full_id;
-use crate::recipes::{ingredient, result, Cooker, Ingredient};
+use crate::recipes::{ingredient, result, shape, Cooker, Ingredient};
 
 /// The recipe displays in protocol order.
 const DISPLAY_SHAPELESS: i32 = 0;
@@ -131,32 +131,10 @@ pub fn names() -> impl Iterator<Item = &'static str> {
         .map(|(n, _)| n.as_str())
 }
 
-/// The slot display of one item, and what it leaves behind if it does.
-fn item_display(w: Writer, item: i32) -> Writer {
-    match crate::click::crafting_remainder(item) {
-        Some(rest) => w
-            .varint(slot_display::WITH_REMAINDER)
-            .varint(slot_display::ITEM)
-            .varint(item)
-            .varint(slot_display::ITEM)
-            .varint(rest),
-        None => w.varint(slot_display::ITEM).varint(item),
-    }
-}
-
-/// The slot display of an ingredient: an item, a tag or a list of items.
+/// The slot display of an ingredient. 26.3 writes all of them as a set of items, which is
+/// either a tag or a list.
 fn ingredient_display(w: Writer, spec: &Value) -> Option<Writer> {
-    if let Some(tag) = spec.as_str().and_then(|s| s.strip_prefix('#')) {
-        return Some(w.varint(slot_display::TAG).string(&full_id(tag)));
-    }
-    let items = ingredient(spec)?;
-    Some(match items[..] {
-        [item] => item_display(w, item),
-        _ => items.iter().fold(
-            w.varint(slot_display::COMPOSITE).varint(items.len() as i32),
-            |w, &item| item_display(w, item),
-        ),
-    })
+    requirement(w.varint(slot_display::TAG), spec)
 }
 
 /// An ingredient as an ID set, for the client to tell what can be made.
@@ -198,19 +176,10 @@ fn entry(r: &Value, group: Option<usize>) -> Option<Entry> {
     let own_result = |w: Writer| Some(stack_display(w, full_result(&r["result"])?));
     match kind {
         "crafting_shaped" => {
-            let rows: Vec<Vec<char>> = r["pattern"]
-                .as_array()?
-                .iter()
-                .map(|row| row.as_str().map(|s| s.chars().collect()))
-                .collect::<Option<_>>()?;
-            width = rows.iter().map(Vec::len).max()?;
-            for row in &rows {
-                for x in 0..width {
-                    cells.push(match row.get(x) {
-                        None | Some(' ') => None,
-                        Some(c) => Some(&r["key"][c.to_string()]),
-                    });
-                }
+            let rows = shape(&r["pattern"])?;
+            width = rows.first()?.len();
+            for c in rows.iter().flatten() {
+                cells.push((*c != ' ').then(|| &r["key"][c.to_string()]));
             }
             display = display
                 .varint(DISPLAY_SHAPED)
@@ -237,15 +206,14 @@ fn entry(r: &Value, group: Option<usize>) -> Option<Entry> {
         }
         "smelting" | "smoking" | "blasting" | "campfire_cooking" => {
             cells = vec![Some(&r["ingredient"])];
-            let (cooker, block, speed) = match kind {
-                "smoking" => (Station::Cooker(Cooker::Smoker), "minecraft:smoker", 2),
+            let (cooker, block) = match kind {
+                "smoking" => (Station::Cooker(Cooker::Smoker), "minecraft:smoker"),
                 "blasting" => (
                     Station::Cooker(Cooker::BlastFurnace),
                     "minecraft:blast_furnace",
-                    2,
                 ),
-                "campfire_cooking" => (Station::None, "minecraft:campfire", 1),
-                _ => (Station::Cooker(Cooker::Furnace), "minecraft:furnace", 1),
+                "campfire_cooking" => (Station::None, "minecraft:campfire"),
+                _ => (Station::Cooker(Cooker::Furnace), "minecraft:furnace"),
             };
             station = cooker;
             let time = r["cookingtime"]
@@ -254,7 +222,7 @@ fn entry(r: &Value, group: Option<usize>) -> Option<Entry> {
             display = ingredient_display(display.varint(DISPLAY_FURNACE), &r["ingredient"])?;
             display = own_result(display.varint(slot_display::ANY_FUEL))?;
             display = station_display(display, block)
-                .varint(time as i32 / speed)
+                .varint(time as i32)
                 .f32(r["experience"].as_f64().unwrap_or(0.0) as f32);
         }
         "stonecutting" => {
@@ -272,9 +240,14 @@ fn entry(r: &Value, group: Option<usize>) -> Option<Entry> {
             }
             display = match kind {
                 "smithing_transform" => own_result(display)?,
-                // Shown as the armor it goes on: clients have a display of their own for
-                // trims, whose layout is not certain, and no book shows either.
-                _ => ingredient_display(display, &r["base"])?,
+                _ => {
+                    // The armor, the material, then the pattern.
+                    let patterns = SyncedRegistry::get("minecraft:trim_pattern")?;
+                    let pattern = patterns.id_of(&full_id(r["pattern"].as_str()?))?;
+                    let w = display.varint(slot_display::SMITHING_TRIM);
+                    let w = ingredient_display(w, &r["base"])?;
+                    ingredient_display(w, &r["addition"])?.varint(pattern + 1)
+                }
             };
             display = station_display(display, "minecraft:smithing_table");
         }
@@ -875,8 +848,18 @@ mod tests {
                 k if k == slot_display::ITEM => {
                     r.varint().unwrap();
                 }
-                k if k == slot_display::TAG => {
-                    r.string(256).unwrap();
+                k if k == slot_display::TAG => match r.varint().unwrap() {
+                    0 => {
+                        r.string(256).unwrap();
+                    }
+                    n => (1..n).for_each(|_| {
+                        r.varint().unwrap();
+                    }),
+                },
+                k if k == slot_display::SMITHING_TRIM => {
+                    display(r);
+                    display(r);
+                    assert!(r.varint().unwrap() > 0, "a pattern of the registry");
                 }
                 k if k == slot_display::WITH_REMAINDER || k == slot_display::DYED => {
                     display(r);
@@ -946,6 +929,40 @@ mod tests {
             }
         }
         assert!(read > 1300, "{read}");
+    }
+
+    /// As recorded from a vanilla 26.3 server: an ingredient is always shown by the set of
+    /// items it may be, never as a lone item or a bare tag name.
+    #[test]
+    fn displays_are_laid_out_as_a_vanilla_server_writes_them() {
+        let shown = |name: &str| {
+            let e = book().entries[usize::from(id_of(name).unwrap())].as_ref();
+            e.unwrap().display.clone()
+        };
+        let item = |name: &str| {
+            let w = Writer::raw().varint(slot_display::TAG).varint(2);
+            w.varint(ItemInfo::id_of(name).unwrap()).into_bytes()
+        };
+        // One wide, for all the blanks its pattern has on both sides.
+        let mace = shown("minecraft:mace");
+        let mut start = vec![DISPLAY_SHAPED as u8, 1, 2, 2];
+        start.extend(item("minecraft:heavy_core"));
+        start.extend(item("minecraft:breeze_rod"));
+        assert_eq!(mace[..start.len()], start);
+        let chest = shown("minecraft:chest");
+        let mut start = vec![
+            DISPLAY_SHAPED as u8,
+            3,
+            3,
+            9,
+            slot_display::TAG as u8,
+            0,
+            16,
+        ];
+        start.extend(b"minecraft:planks");
+        assert_eq!(chest[..start.len()], start);
+        let trim = shown("minecraft:coast_armor_trim_smithing_template_smithing_trim");
+        assert!(trim.contains(&(slot_display::SMITHING_TRIM as u8)));
     }
 
     #[test]

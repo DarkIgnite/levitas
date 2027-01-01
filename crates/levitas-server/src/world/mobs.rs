@@ -3680,6 +3680,10 @@ impl World {
             self.name_mob(id, target, slot);
             return;
         }
+        if held.ends_with("_spawn_egg") {
+            self.egg_on_mob(id, target, slot);
+            return;
+        }
         if matches!(mob.kind, MobKind::Wolf | MobKind::Cat | MobKind::Ocelot) {
             self.use_on_wolf(id, target, slot, held);
             return;

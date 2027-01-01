@@ -187,18 +187,12 @@ impl Recipes {
         }
         match kind {
             "minecraft:crafting_shaped" => {
-                let pattern: Vec<&str> = recipe["pattern"]
-                    .as_array()?
-                    .iter()
-                    .map(|row| row.as_str())
-                    .collect::<Option<_>>()?;
+                let pattern = shape(&recipe["pattern"])?;
                 let key = recipe["key"].as_object()?;
-                let width = pattern.iter().map(|r| r.chars().count()).max()?;
+                let width = pattern.first()?.len();
                 let mut cells = Vec::new();
                 for row in &pattern {
-                    let mut chars: Vec<char> = row.chars().collect();
-                    chars.resize(width, ' ');
-                    for c in chars {
+                    for &c in row {
                         cells.push(match c {
                             ' ' => None,
                             c => Some(ingredient(key.get(&c.to_string())?)?),
@@ -766,6 +760,27 @@ fn assign(ingredients: &[Ingredient], items: &[i32], used: &mut [bool]) -> bool 
     false
 }
 
+/// The rows of a shaped recipe's pattern, all as wide as the widest, without the blank
+/// rows and columns around the shape: a mace (`" # "`, `" I "`) is one wide.
+pub fn shape(pattern: &Value) -> Option<Vec<Vec<char>>> {
+    let mut rows: Vec<Vec<char>> = pattern
+        .as_array()?
+        .iter()
+        .map(|row| row.as_str().map(|s| s.chars().collect()))
+        .collect::<Option<_>>()?;
+    let width = rows.iter().map(Vec::len).max()?;
+    rows.iter_mut().for_each(|r| r.resize(width, ' '));
+    let filled = |r: &Vec<char>| r.iter().any(|&c| c != ' ');
+    let (top, bottom) = (
+        rows.iter().position(filled)?,
+        rows.iter().rposition(filled)?,
+    );
+    let rows = &rows[top..=bottom];
+    let used = |x: &usize| rows.iter().any(|r| r[*x] != ' ');
+    let (left, right) = ((0..width).find(used)?, (0..width).rev().find(used)?);
+    Some(rows.iter().map(|r| r[left..=right].to_vec()).collect())
+}
+
 /// An ingredient: an item ID, a `#tag`, or a list of those.
 pub fn ingredient(value: &Value) -> Option<Ingredient> {
     let mut items = Vec::new();
@@ -1084,6 +1099,21 @@ mod tests {
         assert_eq!(r.craft(&axe, 3), wooden_axe);
         assert_eq!(r.craft(&mirrored, 3), wooden_axe);
         assert!(r.craft(&grid(3, &[(0, p), (8, s)]), 3).is_empty());
+    }
+
+    #[test]
+    fn patterns_with_blank_edges_are_crafted_like_any_other() {
+        let r = Recipes::load();
+        let (rod, core) = ("minecraft:breeze_rod", "minecraft:heavy_core");
+        let (shard, copper) = ("minecraft:amethyst_shard", "minecraft:copper_ingot");
+        // The data pack writes both as " X ", three wide; any column will do.
+        for x in 0..3 {
+            let mace = grid(3, &[(x, core), (x + 3, rod)]);
+            assert_eq!(r.craft(&mace, 3), Stack::new(item("minecraft:mace"), 1));
+            let glass = grid(3, &[(x, shard), (x + 3, copper), (x + 6, copper)]);
+            let spyglass = Stack::new(item("minecraft:spyglass"), 1);
+            assert_eq!(r.craft(&glass, 3), spyglass);
+        }
     }
 
     #[test]

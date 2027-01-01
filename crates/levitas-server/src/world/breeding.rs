@@ -178,58 +178,19 @@ impl World {
         ];
         let partner_kind = self.mobs[&pid].kind;
         let kind = World::foal_kind(mob.kind, partner_kind).unwrap_or(mob.kind);
-        let mut baby = Mob::new(kind, at, &mut self.rng);
-        baby.age = BABY_AGE;
-        super::natural_spawning::keep(&mut baby);
-        if let Some(partner) = self.mobs.get(&pid) {
-            super::kin::baby_made(&mut self.rng, mob, partner, &mut baby);
-        }
-        // A foal takes after its parents, and is born tame.
-        if let (Some(a), Some(b)) = (mob.horse.clone(), self.mobs[&pid].horse.clone()) {
-            self.foal_stats(&mut baby, &a, &b);
-            baby.health = baby.max_health();
-            baby.owner = mob.owner;
-            if kind == MobKind::Horse && self.rng.below(2) == 0 {
-                baby.variant = self.mobs[&pid].variant;
-            } else if kind == MobKind::Horse {
-                baby.variant = mob.variant;
-            }
-        }
+        let Some(partner) = self.mobs.take(pid) else {
+            return;
+        };
+        let mut baby = self.offspring(kind, at, mob, &partner);
+        self.mobs.put(pid, partner);
         if mob.kind == MobKind::Villager {
-            // Parents eat their 12 food points; the baby dresses for where it is born.
+            // Parents eat their 12 food points.
             if let Some(v) = mob.villager.as_mut() {
                 v.eat(super::village_life::FOOD_TO_BREED);
             }
             if let Some(v) = self.mobs.get_mut(&pid).and_then(|m| m.villager.as_mut()) {
                 v.eat(super::village_life::FOOD_TO_BREED);
             }
-            let biome = self
-                .biome_at(
-                    at[0].floor() as i32,
-                    at[1].floor() as i32,
-                    at[2].floor() as i32,
-                )
-                .unwrap_or_default();
-            baby.villager = Some(Box::new(super::villagers::Villager::new(
-                super::villagers::kind_for_biome(biome),
-            )));
-        }
-        if matches!(mob.kind, MobKind::Wolf | MobKind::Cat) {
-            // A tamed wolf's pup is tamed to the same owner.
-            baby.owner = mob.owner.or(self.mobs[&pid].owner);
-            baby.sitting = false;
-            baby.health = baby.max_health();
-        }
-        if mob.kind == MobKind::Sheep {
-            baby.color = if self.rng.below(2) == 0 {
-                mob.color
-            } else {
-                self.mobs[&pid].color
-            };
-        }
-        if kind == MobKind::Axolotl {
-            let other = self.mobs[&pid].variant;
-            baby.variant = self.axolotl_baby_variant(mob.variant, other);
         }
         if kind == MobKind::Fox {
             let other = &self.mobs[&pid];
@@ -280,6 +241,56 @@ impl World {
             let xp = 1 + self.rng.below(7) as i32;
             self.spawn_xp(at, xp);
         }
+    }
+
+    /// A baby of two parents (or of one, from its spawn egg), taking after them.
+    pub(super) fn offspring(
+        &mut self,
+        kind: MobKind,
+        at: [f64; 3],
+        mob: &Mob,
+        partner: &Mob,
+    ) -> Mob {
+        let mut baby = Mob::new(kind, at, &mut self.rng);
+        baby.age = BABY_AGE;
+        super::natural_spawning::keep(&mut baby);
+        super::kin::baby_made(&mut self.rng, mob, partner, &mut baby);
+        // A foal takes after its parents, and is born tame.
+        if let (Some(a), Some(b)) = (mob.horse.as_ref(), partner.horse.as_ref()) {
+            self.foal_stats(&mut baby, a, b);
+            baby.health = baby.max_health();
+            baby.owner = mob.owner;
+            if kind == MobKind::Horse && self.rng.below(2) == 0 {
+                baby.variant = partner.variant;
+            } else if kind == MobKind::Horse {
+                baby.variant = mob.variant;
+            }
+        }
+        if kind == MobKind::Villager {
+            // It dresses for where it is born.
+            let cell = super::block_index::cell_of(at);
+            let biome = self.biome_at(cell.x, cell.y, cell.z).unwrap_or_default();
+            baby.villager = Some(Box::new(super::villagers::Villager::new(
+                super::villagers::kind_for_biome(biome),
+            )));
+        }
+        if matches!(kind, MobKind::Wolf | MobKind::Cat) {
+            // A tamed wolf's pup is tamed to the same owner.
+            baby.owner = mob.owner.or(partner.owner);
+            baby.sitting = false;
+            baby.health = baby.max_health();
+        }
+        if kind == MobKind::Sheep {
+            baby.color = if self.rng.below(2) == 0 {
+                mob.color
+            } else {
+                partner.color
+            };
+        }
+        if kind == MobKind::Axolotl {
+            baby.variant = self.axolotl_baby_variant(mob.variant, partner.variant);
+        }
+        baby
     }
 
     /// Where the nearest player holding this animal's food stands, if one is close.

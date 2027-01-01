@@ -79,7 +79,18 @@ async fn read_until(client: &mut TcpStream, id: i32) -> Vec<u8> {
         loop {
             let packet = read_frame(client).await.unwrap();
             let mut r = Reader::new(&packet);
-            if r.varint().unwrap() == id {
+            let got = r.varint().unwrap();
+            if got == play::clientbound::PLAYER_POSITION {
+                // As any client does; its moves do not count before.
+                let accept = Writer::packet(play::serverbound::ACCEPT_TELEPORTATION).varint(
+                    Reader::new(&packet[packet.len() - r.remaining()..])
+                        .varint()
+                        .unwrap(),
+                );
+                let accept = [0.0; 3].into_iter().fold(accept, Writer::f64);
+                send(client, accept.f32(0.0).f32(0.0)).await;
+            }
+            if got == id {
                 return packet[packet.len() - r.remaining()..].to_vec();
             }
         }

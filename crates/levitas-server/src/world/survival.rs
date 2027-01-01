@@ -764,6 +764,7 @@ impl World {
         );
         // The client throws away its chunks and entities on respawn.
         p.loaded.clear();
+        p.arrival.left();
         let (mode, previous) = (p.mode, p.previous_mode);
 
         let death = p.last_death;
@@ -782,7 +783,7 @@ impl World {
                 .f32(0.0),
         );
         self.update_view(id);
-        self.send(id, position_packet(spawn, yaw, 0.0));
+        self.send_position(id);
         self.send_status(id);
         self.send_time_and_weather(id);
         self.send_entities_to(id);
@@ -965,6 +966,7 @@ impl World {
         }
         if self.use_bucket(id, hand)
             || self.place_boat(id, hand)
+            || self.egg_on_liquid(id, hand)
             || self.fill_bottle(id, hand)
             || self.boost_with_rocket(id, hand)
             || self.start_ranged(id, hand)

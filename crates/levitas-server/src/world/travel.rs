@@ -159,6 +159,7 @@ impl World {
         }
         // The client forgets its chunks and entities when it changes dimension.
         player.loaded.clear();
+        player.arrival.left();
         player.sent_attributes = None;
         player.digging = None;
         player.eating = None;
@@ -269,7 +270,6 @@ impl World {
         p.arrived = Some(until);
         p.yaw = p.yaw.rem_euclid(360.0);
         let p = &self.players[&id];
-        let (pos, yaw, pitch) = (p.pos, p.yaw, p.pitch);
         let mode = (p.mode, p.previous_mode);
         let respawn = spawn_info(
             Writer::packet(clientbound::RESPAWN),
@@ -286,7 +286,7 @@ impl World {
                 .f32(0.0),
         );
         self.update_view(id);
-        self.send(id, position_packet(pos, yaw, pitch));
+        self.send_position(id);
         self.send_status(id);
         self.send_time_and_weather(id);
         self.send_entities_to(id);

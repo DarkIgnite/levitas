@@ -211,7 +211,7 @@ fn use_item(w: &mut World, pos: BlockPos, facing: Dir, slot: usize, stack: Stack
                 Outcome::Nothing,
             )
         }
-        _ if name.ends_with("_spawn_egg") => hatch(w, front, name, stack),
+        _ if name.ends_with("_spawn_egg") => hatch(w, front, stack),
         _ if super::boats::boat_kind(name).is_some() => {
             used_if(launch_boat(w, front, facing, name, state), Outcome::Dropped)
         }
@@ -541,25 +541,12 @@ fn build(w: &mut World, front: BlockPos, state: u16, name: &str, facing: Dir) ->
 }
 
 /// A spawn egg's mob comes out in front.
-fn hatch(w: &mut World, front: BlockPos, name: &str, stack: Stack) -> Outcome {
-    let Some(kind) = name.strip_suffix("_spawn_egg").and_then(MobKind::from_name) else {
-        return Outcome::Dropped;
-    };
-    let at = middle(front);
-    let biome = w.biome_at(front.x, front.y, front.z).unwrap_or_default();
-    let mut mob = if kind == MobKind::Villager {
-        super::villagers::summoned(at, biome, &mut w.rng)
+fn hatch(w: &mut World, front: BlockPos, stack: Stack) -> Outcome {
+    if w.hatch_egg(&stack, middle(front), None) {
+        Outcome::Silent
     } else {
-        super::natural_spawning::new_animal(w, kind, at, biome)
-    };
-    super::equipment::finalize_spawn(w, &mut mob);
-    if stack.name.is_some() {
-        mob.name = stack.name;
-        mob.persistent = true;
+        Outcome::Dropped
     }
-    w.mobs.insert(next_entity_id(), mob);
-    super::vibrations::entity_placed(w, None, at);
-    Outcome::Silent
 }
 
 /// Sets a boat on the water in front, or under the air there.

@@ -950,8 +950,9 @@ async fn a_first_visit_ends_beyond_a_gateway() {
     let inside = super::block_index::centre(gate);
     w.teleport(player, [inside[0], f64::from(gate.y), inside[2]]);
     let away = |w: &World| {
-        let at = w.players[&player].pos;
-        at[0].hypot(at[2]) > 700.0
+        let p = &w.players[&player];
+        // And there, not waiting for the place.
+        p.pos[0].hypot(p.pos[2]) > 700.0 && !p.arrival.is_waiting()
     };
     run(&mut w, &away, "it led nowhere");
     let at = w.players[&player].pos;

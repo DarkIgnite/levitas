@@ -151,11 +151,15 @@ async fn read_loop(
 }
 
 /// Turns a serverbound play packet into a world event. Packets the server does not act
-/// on yet (teleport confirmations, keep-alive replies, settings, ...) give `None`.
+/// on yet (keep-alive replies, settings, ...) give `None`.
 fn decode(id: i32, packet: &[u8]) -> io::Result<Option<Event>> {
     let mut r = Reader::new(packet);
     let on_ground = |flags: u8| flags & 1 != 0;
     let event = match r.varint()? {
+        serverbound::ACCEPT_TELEPORTATION => Event::Arrived {
+            id,
+            number: r.varint()?,
+        },
         serverbound::MOVE_PLAYER_POS => {
             let pos = [r.f64()?, r.f64()?, r.f64()?];
             Event::Move {
