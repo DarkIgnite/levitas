@@ -270,9 +270,7 @@ impl World {
         let viewers: Vec<i32> = mob.viewers.iter().copied().collect();
         let f = frame(update_packet(id, &new));
         for pid in viewers {
-            if let Some(p) = self.players.get_mut(&pid) {
-                p.deliver(&f);
-            }
+            self.deliver_to(pid, &f);
         }
     }
 
@@ -290,9 +288,7 @@ impl World {
         let viewers: Vec<i32> = mob.viewers.iter().copied().collect();
         let f = frame(remove_packet(id, effect));
         for pid in viewers {
-            if let Some(p) = self.players.get_mut(&pid) {
-                p.deliver(&f);
-            }
+            self.deliver_to(pid, &f);
         }
         true
     }

@@ -49,6 +49,21 @@ pub struct Tiles<T> {
     len: usize,
 }
 
+/// One tile of them.
+pub struct Apart<'a, T> {
+    pub at: (i32, i32),
+    tile: &'a mut Tile<T>,
+}
+
+impl<T> Apart<'_, T> {
+    /// What is in it, in order.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = ((i32, i32), &mut T)> {
+        let at = self.at;
+        let there = self.tile.there.iter_mut().enumerate();
+        there.filter_map(move |(i, t)| Some((position(at, i), t.as_mut()?)))
+    }
+}
+
 /// The chunks themselves.
 pub type Chunks = Tiles<Chunk>;
 
@@ -136,6 +151,17 @@ impl<T> Tiles<T> {
             );
         }
         order
+    }
+
+    /// Each tile on its own, in order, for several threads to change what is in them.
+    pub fn apart(&mut self) -> Vec<Apart<'_, T>> {
+        let mut tiles: Vec<_> = self
+            .tiles
+            .iter_mut()
+            .map(|(&at, tile)| Apart { at, tile })
+            .collect();
+        tiles.sort_unstable_by_key(|t| t.at);
+        tiles
     }
 
     /// The tiles with something in them, and how much.

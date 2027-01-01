@@ -201,9 +201,7 @@ impl World {
         for packet in spawn_packets(id, &item) {
             let f = frame(packet);
             for &pid in &viewers {
-                if let Some(p) = self.players.get_mut(&pid) {
-                    p.deliver(&f);
-                }
+                self.deliver_to(pid, &f);
             }
         }
         self.items.insert(id, item);
@@ -307,7 +305,9 @@ impl World {
     pub(super) fn tick_items(&mut self) {
         let ids: Vec<i32> = self.items.keys().copied().collect();
         for id in ids {
-            let mut item = self.items.remove(&id).expect("item exists");
+            let Some(mut item) = self.items.take(id) else {
+                continue;
+            };
             if item.age != AGELESS {
                 item.age += 1;
             }
@@ -336,7 +336,7 @@ impl World {
             if item.pickup_delay == 0 && self.pick_up(id, &mut item) {
                 continue;
             }
-            self.items.insert(id, item);
+            self.items.put(id, item);
         }
     }
 

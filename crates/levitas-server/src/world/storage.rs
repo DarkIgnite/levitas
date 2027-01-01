@@ -1089,6 +1089,9 @@ impl World {
         self.list_unseen_chunks();
         self.leaving_at_once = self.leaving.len();
         self.unload_some();
+        // Whoever opens the world again right away finds it all.
+        self.storage.flush();
+        self.entity_storage.flush();
     }
 
     /// Lists the chunks that no player has loaded, for [`World::unload_some`] to let go
@@ -1124,6 +1127,7 @@ impl World {
             .fight_chunks()
             .chain(self.forced_and_around())
             .collect();
+        let riding = self.riding_mobs();
         for (x, z) in some {
             let seen = self.players.values().any(|p| p.loaded.contains(&(x, z)))
                 || kept.contains(&(x, z))
@@ -1131,7 +1135,7 @@ impl World {
             if seen || !self.chunks.contains_key(&(x, z)) {
                 continue;
             }
-            self.unload_mobs(x, z);
+            self.unload_entities((x, z), &riding);
             if self.dirty.contains(&(x, z)) {
                 self.save_chunk(x, z);
             }

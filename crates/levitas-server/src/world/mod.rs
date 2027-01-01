@@ -3103,10 +3103,14 @@ impl World {
     }
 
     fn send(&mut self, id: i32, packet: Writer) {
-        let f = frame(packet);
+        self.deliver_to(id, &frame(packet));
+    }
+
+    /// Delivers a frame that others may get as well.
+    pub(super) fn deliver_to(&mut self, id: i32, f: &Frame) {
         match self.players.get_mut(&id) {
-            Some(p) => p.deliver(&f),
-            None => self.send_later(id, &f),
+            Some(p) => p.deliver(f),
+            None => self.send_later(id, f),
         }
     }
 

@@ -101,9 +101,7 @@ impl World {
         falling.viewers = self.watchers_of(chunk_of(falling.pos));
         let f = frame(spawn_packet(id, &falling));
         for &pid in &falling.viewers {
-            if let Some(p) = self.players.get_mut(&pid) {
-                p.deliver(&f);
-            }
+            self.deliver_to(pid, &f);
         }
         self.falling_blocks.insert(id, falling);
         self.remove_block_entity(pos); // suspicious sand has one

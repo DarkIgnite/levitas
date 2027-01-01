@@ -17,6 +17,16 @@ impl Rng {
         Self::new(nanos)
     }
 
+    /// One of many that come from the same number, each for another place.
+    pub fn for_place(seed: u64, (x, z): (i32, i32)) -> Self {
+        // splitmix64, so that places next to each other have nothing in common.
+        let place = u64::from(x as u32) << 32 | u64::from(z as u32);
+        let mut n = seed ^ place.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        n = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        Self::new(n ^ (n >> 31))
+    }
+
     /// xorshift64*
     pub fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;

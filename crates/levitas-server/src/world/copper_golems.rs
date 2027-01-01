@@ -1010,7 +1010,8 @@ impl World {
                 chests.entry(pos.chunk()).or_default().push(pos);
             }
         }
-        let next = self.tick + INDEX_EVERY;
+        // Of a part of the world it is not all there is.
+        let next = self.tick + if self.in_parts() { 1 } else { INDEX_EVERY };
         let s = shared(self);
         s.chests = chests;
         s.index_at = next;

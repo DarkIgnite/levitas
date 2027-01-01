@@ -215,6 +215,9 @@ pub(super) fn item_data(id: i32, t: &Thrown) -> Writer {
 impl World {
     /// The ender pearls the player `owner` has in flight here are gone.
     pub(super) fn pearls_vanish(&mut self, owner: u128) {
+        if self.pearls_gone_later(owner) {
+            return; // they may be anywhere
+        }
         let gone: Vec<i32> = self
             .thrown
             .iter()

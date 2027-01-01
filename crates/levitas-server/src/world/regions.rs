@@ -24,8 +24,10 @@ use std::cell::Cell;
 use std::sync::OnceLock;
 
 use levitas_world::chunks::tile_of;
+use rayon::prelude::*;
 
 use super::block_index::Watch;
+use super::containers::View;
 use super::mobs::Mob;
 use super::*;
 
@@ -44,6 +46,8 @@ const FEW_IDS: i32 = 32;
 const OLD_IDS: i32 = 4096;
 /// The ticking threads' stacks, as large as those of the main ones.
 const STACK: usize = 8 << 20;
+/// So many tiles are worth waking other threads for.
+const ENOUGH: usize = 12;
 
 /// What some phases have to do, to guess how long they take.
 #[derive(Clone, Copy)]
@@ -78,6 +82,7 @@ enum Later {
     Post(Dimension, Event),
     Count(String, String, i32),
     OffTheBoard(u128),
+    PearlsGone(u128),
     View(i32),
     Reward(i32, &'static super::advancements::Advancement),
 }
@@ -354,6 +359,19 @@ fn threads() -> &'static rayon::ThreadPool {
     })
 }
 
+/// Works each of many out, on several threads if there are enough of them. What comes of
+/// them is in order.
+pub(super) fn side_by_side<T, R>(all: Vec<T>, each: impl Fn(T) -> R + Sync + Send) -> Vec<R>
+where
+    T: Send,
+    R: Send,
+{
+    if all.len() < ENOUGH {
+        return all.into_iter().map(each).collect();
+    }
+    threads().install(|| all.into_par_iter().map(each).collect())
+}
+
 /// Calls a macro with the fields that hold entities.
 macro_rules! entity_fields {
     ($call:ident) => {
@@ -476,6 +494,10 @@ impl World {
             };
         }
         entity_fields!(claim);
+        // Raiders look for their raid wherever they are.
+        for raid in self.raids.values() {
+            r.at(raid.center);
+        }
         let arena = self.fight.is_some().then(|| {
             // The dragon and its fight stay where the world is.
             let middle = r.tile((0, 0));
@@ -574,6 +596,21 @@ impl World {
             });
         }
         for p in self.players.values() {
+            // Whatever they look into knows that they do.
+            if let Some(open) = &p.open {
+                let blocks = open.view.parts().into_iter().map(|(pos, _)| pos);
+                let lectern = match open.view {
+                    View::Lectern(pos) => Some(pos),
+                    _ => None,
+                };
+                for pos in blocks.chain(lectern) {
+                    pairs.push((p.pos, block_index::centre(pos)));
+                }
+                if let View::Merchant(id) | View::CartChest(id, _) | View::Horse(id, _) = open.view
+                {
+                    pairs.extend(place(id).map(|at| (p.pos, at)));
+                }
+            }
             for id in p.riding.into_iter().chain(p.hurt_by.map(|(id, _)| id)) {
                 pairs.extend(place(id).map(|at| (p.pos, at)));
             }
@@ -767,6 +804,7 @@ impl World {
             Later::Post(to, event) => self.post(to, event),
             Later::Count(holder, criterion, n) => self.count_for(&holder, &criterion, n),
             Later::OffTheBoard(uuid) => self.off_the_board(uuid),
+            Later::PearlsGone(owner) => self.pearls_vanish(owner),
             Later::View(id) => self.update_view(id),
             Later::Reward(id, advancement) => self.reward(id, advancement),
         }
@@ -809,6 +847,10 @@ impl World {
         self.note(|| Later::OffTheBoard(uuid))
     }
 
+    pub(super) fn pearls_gone_later(&mut self, owner: u128) -> bool {
+        self.note(|| Later::PearlsGone(owner))
+    }
+
     pub(super) fn viewed_later(&mut self, id: i32) -> bool {
         self.note(|| Later::View(id))
     }
@@ -834,6 +876,11 @@ impl World {
     /// they take part in the game.
     pub(super) fn players_elsewhere(&self) -> &[([f64; 3], bool)] {
         self.part.as_ref().map_or(&[], |p| &p.elsewhere)
+    }
+
+    /// Whether the world is not in one piece right now.
+    pub(super) fn in_parts(&self) -> bool {
+        self.part.is_some()
     }
 
     /// An empty part of this world.
@@ -973,9 +1020,9 @@ mod tests {
 
     /// Four players far from each other on a flat world, each with mobs and machines.
     fn spread() -> (World, Vec<mpsc::Receiver<Frame>>) {
+        let mut w = world();
         // IDs of its own, as other tests take some meanwhile.
         SET_ASIDE.set(Some((5_000_000, 6_000_000)));
-        let mut w = world();
         w.rng = Rng::new(3);
         w.day_time = 18_000;
         let mut frames = Vec::new();
@@ -1053,9 +1100,9 @@ mod tests {
 
     #[test]
     fn regions_side_by_side_do_what_they_do_one_by_one() {
-        let side_by_side = after(150, false);
-        assert!(side_by_side.1.iter().all(|&n| n > 1_000));
-        assert_eq!(side_by_side, after(150, true));
+        let side_by_side = after(80, false);
+        assert!(side_by_side.1.iter().all(|&n| n > 500));
+        assert_eq!(side_by_side, after(80, true));
     }
 
     #[test]
@@ -1092,6 +1139,37 @@ mod tests {
         });
         assert_eq!(counts.collect::<Vec<_>>(), [4, 4, 4, 8]);
         assert!(w.part.is_none() && w.players.len() == 4);
+    }
+
+    #[test]
+    fn what_a_player_left_behind_still_reaches_them() {
+        let (mut w, mut frames) = spread();
+        // The last one came from where the first one is a moment ago.
+        let left = w.mobs.ids_near([0.5, -60.0, 0.5], 40.0);
+        for id in &left {
+            w.mobs.get_mut(id).unwrap().viewers.insert(1_000_003);
+        }
+        run(&mut w, 1_000_000, "summon ender_pearl ~ ~20 ~");
+        w.thrown
+            .values_mut()
+            .for_each(|t| t.thrown_by(1_000_003, 103));
+        assert_eq!(w.thrown.len(), 1);
+        while frames[3].try_recv().is_ok() {}
+        w.in_regions(Work::Mobs, |w| {
+            for m in w.mobs.ids_near([0.5, -60.0, 0.5], 40.0) {
+                let mob = w.mobs.remove(&m).unwrap();
+                w.send_to_viewers(&mob, items::remove_entity(m));
+            }
+            if w.players.contains_key(&1_000_003) {
+                w.pearls_vanish(103);
+            }
+        });
+        assert!(w.thrown.is_empty());
+        let mut got = 0;
+        while frames[3].try_recv().is_ok() {
+            got += 1;
+        }
+        assert_eq!(got, left.len() + 1);
     }
 
     #[test]

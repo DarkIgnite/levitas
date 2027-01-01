@@ -20,28 +20,34 @@ const LEVEL_EVENT_BONE_MEAL: i32 = 1505;
 
 impl World {
     pub(super) fn tick_random(&mut self) {
-        let mut picks = Vec::new();
         let speed = crate::rules::int("random_tick_speed").clamp(0, 4096);
-        for (cx, cz) in self.chunks.in_order() {
-            let chunk = self.chunks.get_mut(&(cx, cz)).expect("listed");
-            for (s, section) in chunk.ticking_sections(ticks_randomly) {
-                for _ in 0..speed {
-                    let r = self.rng.below(4096) as usize;
-                    let (x, y, z) = (r & 15, r >> 8, (r >> 4) & 15);
-                    let state = section.get(x, y, z);
-                    if ticks_randomly(state) {
-                        let pos = BlockPos::new(
-                            cx * 16 + x as i32,
-                            MIN_Y + (s * 16 + y) as i32,
-                            cz * 16 + z as i32,
-                        );
-                        picks.push((pos, state));
+        // Looking up so many blocks all over the place takes longer than what follows, and
+        // changes nothing: it is done tile by tile, each with dice of its own.
+        let seed = self.rng.next_u64();
+        let picks = super::regions::side_by_side(self.chunks.apart(), |mut tile| {
+            let mut rng = Rng::for_place(seed, tile.at);
+            let mut picks = Vec::new();
+            for ((cx, cz), chunk) in tile.iter_mut() {
+                for (s, section) in chunk.ticking_sections(ticks_randomly) {
+                    for _ in 0..speed {
+                        let r = rng.below(4096) as usize;
+                        let (x, y, z) = (r & 15, r >> 8, (r >> 4) & 15);
+                        let state = section.get(x, y, z);
+                        if ticks_randomly(state) {
+                            let pos = BlockPos::new(
+                                cx * 16 + x as i32,
+                                MIN_Y + (s * 16 + y) as i32,
+                                cz * 16 + z as i32,
+                            );
+                            picks.push((pos, state));
+                        }
                     }
                 }
             }
-        }
+            picks
+        });
         let mut last = None;
-        for (pos, state) in picks {
+        for (pos, state) in picks.into_iter().flatten() {
             // Chunk by chunk, so each is asked about once.
             let (chunk, surrounded) = last.unwrap_or(((i32::MIN, 0), false));
             let surrounded = if chunk == pos.chunk() {

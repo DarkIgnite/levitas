@@ -3156,9 +3156,7 @@ impl World {
     pub(super) fn send_to_viewers(&mut self, mob: &Mob, packet: Writer) {
         let frame = frame(packet);
         for id in &mob.viewers {
-            if let Some(p) = self.players.get_mut(id) {
-                p.deliver(&frame);
-            }
+            self.deliver_to(*id, &frame);
         }
     }
 
@@ -3860,9 +3858,7 @@ impl World {
             target, true,
         ));
         for vid in viewers {
-            if let Some(p) = self.players.get_mut(&vid) {
-                p.deliver(&frame);
-            }
+            self.deliver_to(vid, &frame);
         }
         self.play_sound_at("minecraft:entity.zombie_villager.cure", pos, 1.0, 1.0, None);
         self.add_mob_effect(
@@ -4029,6 +4025,9 @@ impl World {
             self.save_mob_chunk(x, z);
         }
         self.mob_chunks = chunks.into_iter().collect();
+        // Tests open the world again right away.
+        #[cfg(test)]
+        self.entity_storage.flush();
     }
 
     /// The loaded chunks that have mobs or items, or had some when they were last saved.
@@ -4063,15 +4062,30 @@ impl World {
         self.read_again((x, z));
     }
 
-    /// Saves and removes the mobs of a chunk that is being unloaded.
+    /// The mobs that ride something, which go along with it.
+    pub(super) fn riding_mobs(&self) -> Vec<i32> {
+        let riding = |m: &Mob| m.vehicle.is_some() || super::jockeys::mount_of(m).is_some();
+        let all = self.mobs.iter().filter(|(_, m)| riding(m));
+        all.map(|(&id, _)| id).collect()
+    }
+
+    #[cfg(test)]
     pub(super) fn unload_mobs(&mut self, x: i32, z: i32) {
+        self.unload_entities((x, z), &self.riding_mobs());
+    }
+
+    /// Saves and removes the mobs and other entities of a chunk that is being unloaded,
+    /// with the IDs of those [`World::riding_mobs`].
+    pub(super) fn unload_entities(&mut self, (x, z): (i32, i32), riding: &[i32]) {
         let had_mobs = self.mob_chunks.remove(&(x, z));
-        let ids: Vec<i32> = self
-            .mobs
-            .iter()
-            .filter(|(_, m)| super::jockeys::save_chunk(self, m) == (x, z))
-            .map(|(&id, _)| id)
-            .collect();
+        let here = self.mobs.in_chunk((x, z)).map(|(&id, _)| id);
+        let mut ids: Vec<i32> = here.chain(riding.iter().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.retain(|id| {
+            let mob = self.mobs.get(id);
+            mob.is_some_and(|m| super::jockeys::save_chunk(self, m) == (x, z))
+        });
         let item_ids: Vec<i32> = self
             .items
             .iter()
