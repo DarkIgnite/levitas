@@ -16,7 +16,8 @@
 //! the block is put in its place right away. Pushing entities along is up to
 //! [`super::piston_push`].
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use levitas_world::hash::HashSet;
+use std::collections::{BTreeMap, VecDeque};
 
 use levitas_nbt::Compound;
 use levitas_registry::{block_entity_type, STATE_BLOCK};

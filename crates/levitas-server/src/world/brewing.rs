@@ -3,11 +3,12 @@
 //! then turns the bottles and uses the ingredient up. Splash potions thrown at players
 //! give them the potion's effects, weaker the farther away they land.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 
 use levitas_nbt::Compound;
 use levitas_registry::{block_entity_type, mob_effect, Effect};
 
+use super::block_entities::Kind;
 use super::*;
 use crate::potions::{self, BREW_TICKS, FUEL_USES};
 
@@ -85,8 +86,9 @@ impl World {
     pub(super) fn tick_brewing(&mut self) {
         let mut updates = Vec::new();
         let mut brewed = Vec::new();
-        for (&pos, entity) in self.block_entities.iter_mut() {
-            let BlockEntity::Brewing(b) = entity else {
+        let all: Vec<BlockPos> = self.block_entities.of_kind(Kind::Brewing).collect();
+        for pos in all {
+            let Some(BlockEntity::Brewing(b)) = self.block_entities.get_mut(&pos) else {
                 continue;
             };
             let mut changed = Vec::new();

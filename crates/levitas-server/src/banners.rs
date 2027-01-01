@@ -4,7 +4,7 @@
 //! custom names: a stack holds the handle of its layers (`Stack::patterns`). Each layer
 //! is a pattern from the `minecraft:banner_pattern` registry and a dye colour.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use levitas_nbt::{Compound, Tag};
@@ -50,7 +50,7 @@ fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(|| {
         Mutex::new(Store {
             all: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
         })
     })
 }

@@ -9,6 +9,7 @@
 use levitas_nbt::Compound;
 use levitas_registry::block;
 
+use super::block_entities::Kind;
 use super::dimension::Dimension;
 use super::mobs::{Mob, MobKind};
 use super::*;
@@ -33,7 +34,7 @@ impl Spawner {
         Spawner {
             mob,
             delay: MIN_DELAY,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         }
     }
 
@@ -105,20 +106,15 @@ impl World {
         for pos in found {
             let mob = generated_mob(self.dimension, pos);
             self.block_entities
-                .entry(pos)
-                .or_insert_with(|| BlockEntity::Spawner(Spawner::new(mob)));
+                .or_insert_with(pos, || BlockEntity::Spawner(Spawner::new(mob)));
         }
     }
 
     pub(super) fn tick_spawners(&mut self) {
-        let ready: Vec<(BlockPos, MobKind)> = self
-            .block_entities
-            .iter_mut()
-            .filter_map(|(&pos, e)| match e {
-                BlockEntity::Spawner(s) => Some((pos, s)),
-                _ => None,
-            })
-            .filter_map(|(pos, s)| {
+        let all: Vec<BlockPos> = self.block_entities.of_kind(Kind::Spawner).collect();
+        let ready: Vec<(BlockPos, MobKind)> = all
+            .into_iter()
+            .filter_map(|pos| {
                 let centre = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
                 let near = self.players.values().any(|p| {
                     p.takes_part()
@@ -131,6 +127,9 @@ impl World {
                 if !near {
                     return None;
                 }
+                let Some(BlockEntity::Spawner(s)) = self.block_entities.get_mut(&pos) else {
+                    return None;
+                };
                 s.delay = s.delay.saturating_sub(1);
                 (s.delay == 0).then_some((pos, s.mob))
             })

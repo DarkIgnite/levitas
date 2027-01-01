@@ -150,7 +150,7 @@ pub fn portal_survives(state: u16, pos: BlockPos, get: &mut impl FnMut(BlockPos)
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use levitas_world::hash::HashMap;
 
     use super::*;
     use levitas_registry::block;
@@ -160,7 +160,7 @@ mod tests {
         let obsidian = BlockInfo::by_name("minecraft:obsidian")
             .unwrap()
             .default_state;
-        let mut blocks = HashMap::new();
+        let mut blocks = HashMap::default();
         for x in 0..4 {
             for y in 0..5 {
                 let edge_x = x == 0 || x == 3;

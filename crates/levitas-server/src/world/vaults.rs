@@ -156,8 +156,7 @@ impl World {
     fn vault(&mut self, pos: BlockPos) -> Option<&mut Vault> {
         let entity = self
             .block_entities
-            .entry(pos)
-            .or_insert_with(|| BlockEntity::Vault(Box::default()));
+            .or_insert_with(pos, || BlockEntity::Vault(Box::default()));
         match entity {
             BlockEntity::Vault(v) => Some(v),
             _ => None,

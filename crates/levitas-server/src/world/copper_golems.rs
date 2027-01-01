@@ -38,11 +38,12 @@
 //!   `next_weather_age` (-1 not yet rolled, -2 waxed) and the held item in
 //!   `equipment.mainhand`.
 
-use std::collections::{HashMap, HashSet};
+use levitas_world::hash::{HashMap, HashSet};
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::{item_has_tag, menu, STATE_BLOCK};
 
+use super::block_entities::Kind;
 use super::containers::View;
 use super::copper::oxidizes_now;
 use super::mobs::{yaw_towards, Mob, MobKind};
@@ -375,9 +376,9 @@ fn chest_storage() -> Option<BlockEntity> {
 
 /// A copper chest Levitas made no storage for gets some.
 fn ensure_storage(w: &mut World, pos: BlockPos) {
-    if let std::collections::hash_map::Entry::Vacant(e) = w.block_entities.entry(pos) {
+    if !w.block_entities.contains_key(&pos) {
         if let Some(entity) = chest_storage() {
-            e.insert(entity);
+            w.block_entities.insert(pos, entity);
         }
     }
 }
@@ -999,11 +1000,8 @@ impl World {
         if shared_ref(self).is_some_and(|s| s.index_at > self.tick) {
             return;
         }
-        let mut chests: HashMap<(i32, i32), Vec<BlockPos>> = HashMap::new();
-        for (&pos, entity) in &self.block_entities {
-            if !matches!(entity, BlockEntity::Chest(_)) {
-                continue;
-            }
+        let mut chests: HashMap<(i32, i32), Vec<BlockPos>> = HashMap::default();
+        for pos in self.block_entities.of_kind(Kind::Chest) {
             let Some(state) = self.loaded_block(pos) else {
                 continue;
             };

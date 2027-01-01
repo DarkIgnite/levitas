@@ -317,7 +317,7 @@ impl World {
         let out = self
             .kin_state
             .entry(STATE_KEY)
-            .or_insert_with(|| Box::new(Out::new()));
+            .or_insert_with(|| Box::new(Out::default()));
         if let Some(out) = out.downcast_mut::<Out>() {
             out.retain(|_, &mut t| t > now);
             out.insert(mob, until);

@@ -1,6 +1,7 @@
 //! A small, fast pseudo-random generator for gameplay randomness (drops, item motion).
 //! Not for anything security-related.
 
+#[derive(Clone, Debug)]
 pub struct Rng(u64);
 
 impl Rng {

@@ -215,13 +215,13 @@ mod tests {
         assert!((980..=1300).contains(&deep) && (80..=100).contains(&deep_burst));
         let depth = w.sulfur_water_depth(sulfur).unwrap();
         let (cycle, _) = geyser_rhythm(sulfur, depth);
-        let states: std::collections::HashSet<&str> = (0..cycle)
+        let states: levitas_world::hash::HashSet<&str> = (0..cycle)
             .map(|t| {
                 w.tick = t;
                 w.sulfur_state(sulfur)
             })
             .collect();
-        assert_eq!(states, ["erupting", "dormant"].into());
+        assert_eq!(states, ["erupting", "dormant"].into_iter().collect());
         // Five blocks of water is too deep.
         for y in -58..=-56 {
             w.set_block(BlockPos::new(4, y, 4), water);

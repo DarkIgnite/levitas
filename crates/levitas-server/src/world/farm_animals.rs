@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn wolves_roll_every_sound_variant() {
         let (mut w, _) = world_with_player();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = levitas_world::hash::HashSet::default();
         for _ in 0..500 {
             let wolf = Mob::new(MobKind::Wolf, [3.5, -60.0, 3.5], &mut w.rng);
             seen.insert(sound_family(&wolf));
@@ -383,7 +383,7 @@ mod tests {
         let mut b = Mob::new(MobKind::Cow, [3.5, -60.0, 3.5], &mut w.rng);
         a.variant = variant_id(MobKind::Cow, WARM);
         b.variant = variant_id(MobKind::Cow, COLD);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = levitas_world::hash::HashSet::default();
         for _ in 0..100 {
             let mut baby = Mob::new(MobKind::Cow, [3.5, -60.0, 3.5], &mut w.rng);
             baby_made(&mut w.rng, &a, &b, &mut baby);

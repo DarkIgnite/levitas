@@ -5,7 +5,7 @@
 //! the server. Typing in an anvil's name box sends every prefix, so the interner is
 //! capped; past the cap, new names are not taken.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 

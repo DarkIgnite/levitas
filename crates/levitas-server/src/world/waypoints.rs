@@ -220,7 +220,8 @@ impl World {
         }
         for p in self.players.values_mut() {
             let reach = p.attribute(attribute::WAYPOINT_RECEIVE_RANGE, 6e7);
-            let mut shown: Waypoints = HashMap::with_capacity(p.waypoints.len());
+            let mut shown: Waypoints =
+                HashMap::with_capacity_and_hasher(p.waypoints.len(), Default::default());
             for t in &all {
                 let d = [0, 1, 2].map(|i| t.pos[i] - p.pos[i]);
                 let away = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();

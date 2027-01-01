@@ -11,7 +11,8 @@
 //! back and bottom of stairs. Light does not pass through such a full face, in either
 //! direction, so a bottom slab shades the block beneath it but not the ones beside it.
 
-use std::collections::{HashMap, VecDeque};
+use crate::hash::HashMap;
+use std::collections::VecDeque;
 
 use levitas_registry::{block, BlockInfo};
 
@@ -301,8 +302,8 @@ impl LightEngine {
 /// around it; [`LightEngine::chunk_loaded`] then lets light across its borders.
 pub fn light_alone(chunk: Chunk, sky: bool) -> Chunk {
     let at = (0, 0);
-    let mut chunks = HashMap::from([(at, chunk)]);
-    let mut changed = HashMap::new();
+    let mut chunks = HashMap::from_iter([(at, chunk)]);
+    let mut changed = HashMap::default();
     let mut queue = VecDeque::new();
     let chunk = chunks.get_mut(&at).expect("just put in");
     chunk.light = ChunkLight::full_sky();
@@ -481,7 +482,7 @@ mod tests {
     /// A 3x3 chunk world of stone up to y = 63 with daylight above it, lit as the
     /// generator would.
     fn stone_world() -> HashMap<(i32, i32), Chunk> {
-        let mut chunks = HashMap::new();
+        let mut chunks = HashMap::default();
         for cx in -1..=1 {
             for cz in -1..=1 {
                 let mut chunk = Chunk::empty(0, Palette::biomes(64));
@@ -521,7 +522,7 @@ mod tests {
     }
 
     fn light(chunks: &HashMap<(i32, i32), Chunk>, kind: Kind, pos: [i32; 3]) -> u8 {
-        let mut changed = HashMap::new();
+        let mut changed = HashMap::default();
         let mut chunks = chunks.clone();
         Access {
             chunks: &mut chunks,

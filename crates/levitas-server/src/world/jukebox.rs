@@ -6,13 +6,14 @@
 //! take one out once its song is over. A flower pot takes a flower, sapling, mushroom,
 //! fern, bamboo or cactus, which comes back out when the pot is used again.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::OnceLock;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::SyncedRegistry;
 use serde_json::Value;
 
+use super::block_entities::Kind;
 use super::*;
 use crate::blocks;
 
@@ -137,8 +138,7 @@ impl World {
             return false;
         }
         self.block_entities
-            .entry(pos)
-            .or_insert_with(|| BlockEntity::Jukebox(Box::default()));
+            .or_insert_with(pos, || BlockEntity::Jukebox(Box::default()));
         let Some(BlockEntity::Jukebox(j)) = self.block_entities.get_mut(&pos) else {
             return false;
         };
@@ -230,8 +230,9 @@ impl World {
         }
         let mut start = Vec::new();
         let mut ended = Vec::new();
-        for (&pos, e) in &mut self.block_entities {
-            let BlockEntity::Jukebox(j) = e else {
+        let all: Vec<BlockPos> = self.block_entities.of_kind(Kind::Jukebox).collect();
+        for pos in all {
+            let Some(BlockEntity::Jukebox(j)) = self.block_entities.get_mut(&pos) else {
                 continue;
             };
             let Some(song) = song_of(j.items[0]) else {

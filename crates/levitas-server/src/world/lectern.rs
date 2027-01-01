@@ -45,7 +45,7 @@ impl Lectern {
         Lectern {
             items: [nbt.compound("Book").map_or(Stack::EMPTY, Stack::from_nbt)],
             page: nbt.int("Page").unwrap_or(0).max(0) as i32,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         }
     }
 
@@ -79,8 +79,7 @@ impl World {
             return false;
         }
         self.block_entities
-            .entry(pos)
-            .or_insert_with(|| BlockEntity::Lectern(Box::default()));
+            .or_insert_with(pos, || BlockEntity::Lectern(Box::default()));
         let has_book = matches!(self.block_entities.get(&pos), Some(BlockEntity::Lectern(l)) if !l.items[0].is_empty());
         if has_book {
             self.open_lectern(id, pos);

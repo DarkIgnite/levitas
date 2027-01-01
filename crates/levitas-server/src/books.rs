@@ -4,7 +4,7 @@
 //! names: a stack holds the index of its contents (`Stack::book`). Each distinct book
 //! is stored once for the life of the server; past a cap, new contents are not kept.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use levitas_nbt::{Compound, Tag};
@@ -37,7 +37,7 @@ fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(|| {
         Mutex::new(Store {
             books: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
         })
     })
 }

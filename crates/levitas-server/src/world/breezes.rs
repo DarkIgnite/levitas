@@ -25,7 +25,7 @@
 //! Its movement is its own (`tick` returns `true`, so the shared walking never runs):
 //! gravity, collisions and knockback are worked out here, so falls never add up.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::f64::consts::PI;
 
 use levitas_nbt::Compound;
@@ -928,7 +928,7 @@ impl World {
 
     /// Moves the wind charges in flight; returns those still flying.
     fn tick_wind_charges(&mut self, flying: HashMap<i32, Charge>) -> HashMap<i32, Charge> {
-        let mut kept = HashMap::new();
+        let mut kept = HashMap::default();
         for (cid, mut c) in flying {
             c.age += 1;
             if c.pos[1] > f64::from(MAX_Y + 30) {

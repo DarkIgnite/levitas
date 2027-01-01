@@ -3,7 +3,7 @@
 //! through, and break the blocks they still have strength for. Entities nearby take
 //! damage and are thrown back by how close they are.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 
 use super::*;
 use levitas_registry::sound_id;
@@ -199,7 +199,7 @@ impl World {
 
     /// The blocks an explosion breaks.
     fn blast_rays(&mut self, centre: [f64; 3], power: f32) -> HashSet<BlockPos> {
-        let mut destroyed = HashSet::new();
+        let mut destroyed = HashSet::default();
         let last = RAYS_PER_SIDE - 1;
         for i in 0..RAYS_PER_SIDE {
             for j in 0..RAYS_PER_SIDE {

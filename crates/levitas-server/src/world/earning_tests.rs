@@ -669,7 +669,7 @@ fn fires(trigger: &str, w: &mut World, id: i32, c: &Compound) {
 fn every_advancement_on_the_screen_can_be_earned() {
     let mut open = Vec::new();
     let all = displayed_criteria();
-    let shown: std::collections::HashSet<&str> = all.iter().map(|c| c.0).collect();
+    let shown: levitas_world::hash::HashSet<&str> = all.iter().map(|c| c.0).collect();
     assert_eq!(shown.len(), 126);
     let (mut w, id, mut frames) = world();
     for (advancement, name, trigger, conditions) in all {

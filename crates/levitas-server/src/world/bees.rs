@@ -19,6 +19,7 @@
 
 use levitas_nbt::{Compound, Tag};
 
+use super::block_entities::Kind;
 use super::containers::BlockEntity;
 use super::mobs::{Mob, MobKind};
 use super::*;
@@ -97,7 +98,7 @@ impl Beehive {
             .collect();
         Beehive {
             bees,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         }
     }
 
@@ -384,12 +385,11 @@ impl World {
 
     fn find_hive(&self, at: [f64; 3]) -> Option<BlockPos> {
         self.block_entities
-            .iter()
-            .filter(|(pos, e)| {
-                matches!(e, BlockEntity::Beehive(h) if h.bees.len() < CAPACITY)
-                    && distance(centre(**pos), at) <= f64::from(HIVE_RANGE)
+            .of_kind(Kind::Beehive)
+            .filter(|pos| {
+                distance(centre(*pos), at) <= f64::from(HIVE_RANGE)
+                    && matches!(self.block_entities.get(pos), Some(BlockEntity::Beehive(h)) if h.bees.len() < CAPACITY)
             })
-            .map(|(pos, _)| *pos)
             .min_by(|a, b| distance(centre(*a), at).total_cmp(&distance(centre(*b), at)))
     }
 
@@ -466,9 +466,8 @@ impl World {
         let day = self.is_daytime_for_bees();
         let hives: Vec<BlockPos> = self
             .block_entities
-            .iter()
-            .filter(|(_, e)| matches!(e, BlockEntity::Beehive(h) if !h.bees.is_empty()))
-            .map(|(p, _)| *p)
+            .of_kind(Kind::Beehive)
+            .filter(|pos| matches!(self.block_entities.get(pos), Some(BlockEntity::Beehive(h)) if !h.bees.is_empty()))
             .collect();
         for pos in hives {
             let leaving: Vec<Compound> = match self.block_entities.get_mut(&pos) {

@@ -381,7 +381,7 @@ impl Listener {
             coming: None,
             deaf_until: 0,
             warning_level: 0,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         }
     }
 
@@ -676,8 +676,7 @@ impl World {
         let now = self.tick;
         let entity = self
             .block_entities
-            .entry(pos)
-            .or_insert_with(|| BlockEntity::Listener(Box::new(Listener::new(kind))));
+            .or_insert_with(pos, || BlockEntity::Listener(Box::new(Listener::new(kind))));
         let BlockEntity::Listener(l) = entity else {
             return;
         };

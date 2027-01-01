@@ -126,8 +126,8 @@ fn holds_bat(state: u16) -> bool {
 }
 
 /// The biomes whose ambient spawns hold bats, with their group size.
-fn bat_biomes() -> &'static std::collections::HashMap<String, u32> {
-    static BIOMES: std::sync::OnceLock<std::collections::HashMap<String, u32>> =
+fn bat_biomes() -> &'static levitas_world::hash::HashMap<String, u32> {
+    static BIOMES: std::sync::OnceLock<levitas_world::hash::HashMap<String, u32>> =
         std::sync::OnceLock::new();
     BIOMES.get_or_init(|| {
         let biomes: serde_json::Map<String, serde_json::Value> =

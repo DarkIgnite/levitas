@@ -11,7 +11,7 @@
 //! Portions of entity metadata and particle layout adapted from Pumpkin
 //! (`crates/pumpkin-core/src/entity/area_effect_cloud.rs`), Copyright the Pumpkin contributors, GPL-3.0.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 
 use levitas_protocol::Writer;
 use levitas_registry::packet::play::clientbound;
@@ -75,7 +75,7 @@ impl AreaEffectCloud {
             harm: 0.0,
             color,
             owner,
-            reapplication_map: HashMap::new(),
+            reapplication_map: HashMap::default(),
             last_sent_radius: DEFAULT_RADIUS,
         }
     }
@@ -103,7 +103,7 @@ impl AreaEffectCloud {
             harm,
             color: 0xCC00CC,
             owner: None,
-            reapplication_map: HashMap::new(),
+            reapplication_map: HashMap::default(),
             last_sent_radius: radius,
         }
     }

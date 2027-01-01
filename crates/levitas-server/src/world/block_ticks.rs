@@ -6,7 +6,8 @@
 //! block has at most one tick waiting at a time, and at most 65,536 run in a game tick;
 //! the rest wait for the next one.
 
-use std::collections::{BTreeMap, HashSet};
+use levitas_world::hash::HashSet;
+use std::collections::BTreeMap;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_protocol::BlockPos;

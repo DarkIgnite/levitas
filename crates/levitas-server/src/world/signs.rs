@@ -3,7 +3,7 @@
 //! sacs make it glow (ink sacs undo that), and honeycomb waxes the sign so it can no
 //! longer be changed.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::block_entity_type;
@@ -110,7 +110,7 @@ impl Sign {
             waxed: false,
             allow_op_features: false,
             editor: None,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         }
     }
 

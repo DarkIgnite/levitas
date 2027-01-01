@@ -1,7 +1,7 @@
 //! Small value types shared by many packets.
 
 /// A block position, sent as one long: x (26 bits), z (26 bits), y (12 bits).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockPos {
     pub x: i32,
     pub y: i32,

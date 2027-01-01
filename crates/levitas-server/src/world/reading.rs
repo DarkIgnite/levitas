@@ -169,7 +169,7 @@ impl World {
             match self.keep_chunk(pos, found.chunk) {
                 Some(chunk) => {
                     self.chunks.insert(pos, chunk);
-                    self.light.chunk_loaded(&mut self.chunks, pos);
+                    self.light.chunk_loaded(self.chunks.lit(), pos);
                     self.keep_mobs(pos, found.mobs);
                     super::kin::chunk_loaded(self, pos);
                     new.push(pos);
@@ -380,7 +380,7 @@ mod tests {
             let chunk = w.keep_chunk(pos, Ok(Some(SavedChunk { nbt, loaded })));
             w.chunks.insert(pos, chunk.unwrap());
             lap(3);
-            w.light.chunk_loaded(&mut w.chunks, pos);
+            w.light.chunk_loaded(w.chunks.lit(), pos);
             kin::chunk_loaded(&mut w, pos);
             lap(4);
             w.load_mobs(pos.0, pos.1);

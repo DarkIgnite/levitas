@@ -6,7 +6,7 @@
 //! So the entries live here, in one place, shared by the dimensions of a server (a
 //! [`TabList`] handle each), rather than in each dimension's players.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 use std::sync::{Arc, Mutex};
 
 use super::dimension::Dimension;

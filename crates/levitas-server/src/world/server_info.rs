@@ -761,7 +761,7 @@ impl World {
             }
         }
         for &at in &here {
-            self.light.chunk_loaded(&mut self.chunks, at);
+            self.light.chunk_loaded(self.chunks.lit(), at);
         }
         let span = self.dimension.span();
         for &(x, z) in &here {

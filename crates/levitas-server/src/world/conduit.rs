@@ -3,12 +3,13 @@
 //! (underwater breathing, night vision, increased mining speed) to players in water or
 //! rain within range, and attacks nearby hostile mobs when framed by a full 42 blocks.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::packet::play::clientbound;
 use levitas_registry::{block, block_entity_type, mob_effect, BlockInfo, Effect};
 
+use super::block_entities::Kind;
 use super::*;
 use crate::blocks::fluid::{fluid_at, Fluid};
 
@@ -116,14 +117,7 @@ impl World {
     /// Ticks conduits: applies Conduit Power to nearby submerged/raining players every 80 ticks,
     /// and attacks hostile mobs every 40 ticks when fully framed (42 blocks).
     pub(super) fn tick_conduits(&mut self) {
-        let conduit_positions: Vec<BlockPos> = self
-            .block_entities
-            .iter()
-            .filter_map(|(&pos, entity)| match entity {
-                BlockEntity::Conduit(_) => Some(pos),
-                _ => None,
-            })
-            .collect();
+        let conduit_positions: Vec<BlockPos> = self.block_entities.of_kind(Kind::Conduit).collect();
 
         for pos in conduit_positions {
             let mut tick_timer = 0;
@@ -374,7 +368,7 @@ mod tests {
             active: true,
             frame_count: 42,
             target_mob: Some(123),
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
             tick_timer: 0,
         };
 
@@ -457,7 +451,7 @@ mod tests {
                 active: false,
                 frame_count: 0,
                 target_mob: None,
-                viewers: HashSet::new(),
+                viewers: HashSet::default(),
                 tick_timer: CONDUIT_PULSE_TICKS - 1,
             })),
         );

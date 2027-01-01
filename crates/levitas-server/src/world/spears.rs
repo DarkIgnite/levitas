@@ -1210,7 +1210,7 @@ mod tests {
         let mut w = flat_world();
         let alice = join(&mut w, [6.5, -60.0, 0.5]);
         let id = armed(&mut w, MobKind::Zombie, IRON, [0.5, -60.0, 0.5]);
-        let mut looks = std::collections::HashSet::new();
+        let mut looks = levitas_world::hash::HashSet::default();
         run(&mut w, 60, |w| {
             looks.extend(w.mobs[&id].spear.as_ref().and_then(|c| c.looked));
             false

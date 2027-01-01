@@ -12,7 +12,7 @@
 //! field still says what the component did: renaming an item with a styled name leaves
 //! the new name.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::fmt;
 use std::sync::{Mutex, OnceLock, RwLock};
 
@@ -89,7 +89,7 @@ fn store() -> &'static Mutex<Store> {
     static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
     STORE.get_or_init(|| {
         Mutex::new(Store {
-            index: HashMap::new(),
+            index: HashMap::default(),
             bytes: 0,
         })
     })

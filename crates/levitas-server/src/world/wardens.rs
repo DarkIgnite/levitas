@@ -46,7 +46,7 @@
 //! - Shown with its poses (emerging, digging, sniffing, roaring) and its anger level;
 //!   saved as vanilla: `anger.suspects` with `anger` and `uuid`.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 
 use levitas_nbt::{Compound, Tag};
 

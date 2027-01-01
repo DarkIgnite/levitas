@@ -318,7 +318,7 @@ mod tests {
         let blocks = grow(Tree::Poplar, base, &mut roll);
         let logs = blocks.iter().filter(|(_, s)| is_log(*s)).count();
         assert!((7..=9).contains(&logs));
-        let colours: std::collections::HashSet<&str> = blocks
+        let colours: levitas_world::hash::HashSet<&str> = blocks
             .iter()
             .filter(|(_, s)| is_leaves(*s))
             .map(|(_, s)| name(*s))

@@ -29,7 +29,7 @@
 //!   star. Players who see it get a purple boss bar.
 //! - Saved as vanilla: `Invul`.
 
-use std::collections::{HashMap, HashSet};
+use levitas_world::hash::{HashMap, HashSet};
 
 use levitas_nbt::Compound;
 
@@ -821,7 +821,7 @@ fn sync(w: &mut World, state: &mut State, id: i32, mob: &Mob, wi: &mut Wither) {
     let progress = (shown / mob.max_health()).clamp(0.0, 1.0);
     let bar = state.bars.entry(id).or_insert_with(|| Bar {
         uuid: mob.uuid ^ 0x5749_5448_4552_0000_0000_0000_0000_0000,
-        shown: HashSet::new(),
+        shown: HashSet::default(),
         progress,
         pos: mob.pos,
     });

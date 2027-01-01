@@ -10,7 +10,7 @@
 //! mistake (`earning_tests.rs` proves that every shown one can be earned). Where an advancement sits on the
 //! screen is worked out here: one column per level of the tree, one row per leaf.
 
-use std::collections::{HashMap, HashSet};
+use levitas_world::hash::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -338,9 +338,9 @@ impl Tree {
         for kids in &mut children {
             kids.sort_by(|&a, &b| list[a].id.cmp(&list[b].id));
         }
-        let mut by_trigger: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
-        let mut by_item: HashMap<i32, Vec<(usize, usize)>> = HashMap::new();
-        let mut by_recipe: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        let mut by_trigger: HashMap<String, Vec<(usize, usize)>> = HashMap::default();
+        let mut by_item: HashMap<i32, Vec<(usize, usize)>> = HashMap::default();
+        let mut by_recipe: HashMap<String, Vec<(usize, usize)>> = HashMap::default();
         let mut inventories = Vec::new();
         for (a, adv) in list.iter().enumerate() {
             for (c, crit) in adv.criteria.iter().enumerate() {
@@ -586,6 +586,9 @@ impl Progress {
 }
 
 fn now_millis() -> i64 {
+    if cfg!(test) {
+        return 1_800_000_000_000; // so that the same happens in every run
+    }
     std::time::UNIX_EPOCH
         .elapsed()
         .map_or(0, |d| d.as_millis() as i64)
@@ -1378,7 +1381,7 @@ mod tests {
         );
         assert_eq!((r.x, s.x), (0.0, 1.0));
         // No two advancements of a tab share a spot.
-        let mut spots = HashSet::new();
+        let mut spots = HashSet::default();
         for (i, a) in t.list.iter().enumerate() {
             let Some(d) = &a.display else { continue };
             let mut top = i;

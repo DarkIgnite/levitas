@@ -2,6 +2,7 @@
 
 pub mod anvil;
 pub mod chunk;
+pub mod hash;
 pub mod light;
 pub mod lighting;
 pub mod lz4;

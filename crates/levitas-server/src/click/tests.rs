@@ -58,7 +58,7 @@ impl Test {
             used: None,
             choice: self.choice,
             trades: Vec::new(),
-            maps: std::collections::HashMap::new(),
+            maps: levitas_world::hash::HashMap::default(),
             rename: None,
             crafted: Vec::new(),
             known: None,

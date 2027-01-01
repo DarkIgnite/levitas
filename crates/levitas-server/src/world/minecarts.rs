@@ -8,7 +8,7 @@
 //! give off power while a cart is on them; powered and activator rails take power from
 //! redstone, and pass it along up to 8 rails of their kind.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::entity_type;
@@ -662,7 +662,7 @@ impl World {
 
     pub(super) fn tick_minecarts(&mut self) {
         let ids: Vec<i32> = self.carts.keys().copied().collect();
-        let mut occupied = HashSet::new();
+        let mut occupied = HashSet::default();
         for id in ids {
             let mut cart = self.carts.remove(&id).expect("listed");
             cart.damage = (cart.damage - 1.0).max(0.0);

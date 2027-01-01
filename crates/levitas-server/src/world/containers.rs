@@ -8,6 +8,7 @@
 use levitas_nbt::Compound;
 use levitas_registry::{block_entity_type, menu, BlockInfo, STATE_BLOCK};
 
+use super::block_entities::Kind;
 use super::*;
 use crate::blocks;
 use crate::click;
@@ -328,7 +329,7 @@ impl BlockEntity {
             }
             "minecraft:banner" => BlockEntity::Banner(Box::new(Banner {
                 patterns: nbt.list("patterns").and_then(crate::banners::from_nbt),
-                viewers: HashSet::new(),
+                viewers: HashSet::default(),
             })),
             id @ ("minecraft:sign" | "minecraft:hanging_sign") => BlockEntity::Sign(Box::new(
                 super::signs::Sign::read_nbt(id == "minecraft:hanging_sign", nbt),
@@ -391,7 +392,7 @@ impl BlockEntity {
             Some(BlockEntity::Chest(Chest {
                 kind,
                 items: vec![Stack::EMPTY; slots].into_boxed_slice(),
-                viewers: HashSet::new(),
+                viewers: HashSet::default(),
                 cooldown: 0,
                 name: None,
                 unopened: None,
@@ -417,11 +418,11 @@ impl BlockEntity {
             }))),
             "minecraft:bell" => Some(BlockEntity::Plain(Plain {
                 kind: block_entity_type::BELL,
-                viewers: HashSet::new(),
+                viewers: HashSet::default(),
             })),
             "minecraft:daylight_detector" => Some(BlockEntity::Plain(Plain {
                 kind: block_entity_type::DAYLIGHT_DETECTOR,
-                viewers: HashSet::new(),
+                viewers: HashSet::default(),
             })),
             // Levitas gave those of soul campfires a name of their own until 2027.
             "minecraft:campfire" | "minecraft:soul_campfire" => {
@@ -817,7 +818,7 @@ impl World {
         for (part, _) in view.parts() {
             let part_state = self.block(part);
             if let Some(entity) = BlockEntity::for_block(part_state) {
-                self.block_entities.entry(part).or_insert(entity);
+                self.block_entities.or_insert_with(part, || entity);
             }
             if let Some(entity) = self.block_entities.get_mut(&part).filter(|_| !unseen) {
                 let viewers = entity.viewers_mut();
@@ -1142,7 +1143,7 @@ impl World {
             .and_then(|p| p.open.as_ref())
             .and_then(|o| o.rename.clone());
         // The cartography table needs to know the scale and lock of the maps in play.
-        let mut maps = std::collections::HashMap::new();
+        let mut maps = levitas_world::hash::HashMap::default();
         if layout == click::Layout::Cartography {
             let carried = self.players.get(&id).map(|p| p.inventory.carried);
             let ids: Vec<i32> = slots
@@ -1641,9 +1642,8 @@ impl World {
         cz: i32,
     ) -> Vec<(BlockPos, i32, Option<Compound>)> {
         self.block_entities
-            .iter()
-            .filter(|(pos, _)| pos.chunk() == (cx, cz))
-            .map(|(&pos, e)| (pos, e.type_id(), e.network_data()))
+            .in_chunk((cx, cz))
+            .map(|(pos, e)| (pos, e.type_id(), e.network_data()))
             .chain(self.movers_shown((cx, cz)))
             .chain(self.portals_shown((cx, cz)))
             .collect()
@@ -1669,8 +1669,9 @@ impl World {
     pub(super) fn tick_furnaces(&mut self) {
         let mut lit_changes = Vec::new();
         let mut updates = Vec::new();
-        for (&pos, entity) in self.block_entities.iter_mut() {
-            let BlockEntity::Furnace(f) = entity else {
+        let all: Vec<BlockPos> = self.block_entities.of_kind(Kind::Furnace).collect();
+        for pos in all {
+            let Some(BlockEntity::Furnace(f)) = self.block_entities.get_mut(&pos) else {
                 continue;
             };
             let was_lit = f.burn_left > 0;

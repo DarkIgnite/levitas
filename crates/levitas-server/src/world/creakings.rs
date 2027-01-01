@@ -34,7 +34,8 @@
 //!   or loaded from disk), when placed, and when random-ticked.
 //! - Entity data: can move (16), is active (17), is tearing down (18), home position (19).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use levitas_world::hash::{HashMap, HashSet};
+use std::collections::VecDeque;
 
 use levitas_nbt::Compound;
 use levitas_registry::collision_boxes;
@@ -946,7 +947,7 @@ impl World {
         let taxicab =
             |p: BlockPos| (p.x - heart.x).abs() + (p.y - heart.y).abs() + (p.z - heart.z).abs();
         let mut logs = Vec::new();
-        let mut seen = HashSet::from([heart]);
+        let mut seen = HashSet::from_iter([heart]);
         let mut queue = VecDeque::from([heart]);
         while let Some(at) = queue.pop_front() {
             for d in Dir::ALL {

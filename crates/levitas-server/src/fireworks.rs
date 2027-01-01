@@ -5,7 +5,7 @@
 //! Stacks are `Copy`, so the contents are interned here and a stack keeps a handle
 //! (`Stack::firework`).
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use levitas_nbt::{Compound, Tag};
@@ -47,7 +47,7 @@ fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(|| {
         Mutex::new(Store {
             all: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
         })
     })
 }

@@ -8,7 +8,7 @@
 //! Clearing all waves grants Hero of the Village, giving substantial discounts on trades.
 //! If all villagers perish, the raid is lost and the raiders celebrate.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 use std::fs;
 
 use levitas_nbt::{Compound, Tag};
@@ -263,12 +263,12 @@ impl World {
             total_waves,
             bad_omen_level,
             state: RaidState::Warmup { ticks: 40 },
-            raiders: HashSet::new(),
+            raiders: HashSet::default(),
             initial_wave_raiders: 0,
-            participating_players: HashSet::new(),
-            raider_killers: HashSet::new(),
+            participating_players: HashSet::default(),
+            raider_killers: HashSet::default(),
             spawned_wave: false,
-            away: HashSet::new(),
+            away: HashSet::default(),
         };
 
         let in_range_players: Vec<i32> = self
@@ -298,7 +298,7 @@ impl World {
         };
         let kinds = wave_composition(wave, bad_omen);
         let count = kinds.len();
-        let mut new_raiders = HashSet::new();
+        let mut new_raiders = HashSet::default();
         let base_angle = self.rng.f64() * std::f64::consts::TAU;
 
         for (i, kind) in kinds.into_iter().enumerate() {
@@ -601,7 +601,7 @@ impl World {
                                 r.raider_killers.clone(),
                             )
                         } else {
-                            (Vec::new(), HashSet::new())
+                            (Vec::new(), HashSet::default())
                         };
                         for pid in players {
                             self.send(pid, boss_bar_title(boss_bar, "Raid - Victory"));
@@ -931,7 +931,7 @@ impl World {
                 total_waves: c.int("TotalWaves").unwrap_or(5).max(1) as u32,
                 bad_omen_level: c.int("Omen").unwrap_or(0).max(0) as u32,
                 state: c.compound("State").map_or(RaidState::Over, state_from_nbt),
-                raiders: HashSet::new(),
+                raiders: HashSet::default(),
                 away: c
                     .list("Raiders")
                     .unwrap_or_default()
@@ -942,8 +942,8 @@ impl World {
                     })
                     .collect(),
                 initial_wave_raiders: c.int("WaveSize").unwrap_or(0).max(0) as usize,
-                participating_players: HashSet::new(),
-                raider_killers: HashSet::new(),
+                participating_players: HashSet::default(),
+                raider_killers: HashSet::default(),
                 spawned_wave: c.int("SpawnedWave").unwrap_or(0) != 0,
             };
             self.next_raid_id = self.next_raid_id.max(id + 1);

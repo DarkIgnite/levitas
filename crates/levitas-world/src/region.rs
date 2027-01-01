@@ -5,7 +5,7 @@
 //! compression byte and the compressed NBT. Chunks over 255 sectors go to an external
 //! `c.<x>.<z>.mcc` file and set the compression byte's high bit.
 
-use std::collections::HashMap;
+use crate::hash::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -393,7 +393,7 @@ impl RegionStorage {
             shared: Arc::new(Shared {
                 regions: Mutex::new(Regions {
                     dir: dir.into(),
-                    files: HashMap::new(),
+                    files: HashMap::default(),
                 }),
                 waiting: Mutex::default(),
                 written: Condvar::new(),

@@ -6,7 +6,7 @@
 //! nearest lightning rod within 128 blocks, or else to a living thing standing near the
 //! spot. Lightning sets fire, hurts and ignites what is near and changes some mobs.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::OnceLock;
 
 use levitas_registry::{collision_boxes, entity_type, BIOMES_JSON};
@@ -122,7 +122,7 @@ impl World {
         let thundering = self.weather.is_thundering();
         let mut columns = Vec::new();
         let mut strikes = Vec::new();
-        for &(cx, cz) in self.chunks.keys() {
+        for &(cx, cz) in self.chunks.in_order() {
             if self.rng.below(PRECIPITATION_CHANCE) == 0 {
                 let r = self.rng.below(256) as i32;
                 columns.push((cx * 16 + (r & 15), cz * 16 + (r >> 4)));

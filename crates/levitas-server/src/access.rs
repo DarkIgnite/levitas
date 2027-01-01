@@ -6,7 +6,7 @@
 //! level, 1 to 4, which says what commands they may use (Minecraft Wiki, Permission
 //! level); other players have level 0.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::fs;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -142,7 +142,7 @@ fn lists() -> &'static RwLock<Lists> {
             bans: Vec::new(),
             ip_bans: Vec::new(),
             whitelist_on: false,
-            addresses: HashMap::new(),
+            addresses: HashMap::default(),
         })
     })
 }

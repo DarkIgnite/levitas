@@ -13,7 +13,8 @@
 //! a player's click), and what a change brings about comes before the changes noted after
 //! it. Nothing depends on the order of a hash map, so a machine always runs the same.
 
-use std::collections::{HashSet, VecDeque};
+use levitas_world::hash::HashSet;
+use std::collections::VecDeque;
 
 use levitas_nbt::Compound;
 
@@ -479,7 +480,7 @@ impl World {
             return;
         }
         // The dust touched so far: its power before and now.
-        let mut touched: HashMap<BlockPos, (u8, u8)> = HashMap::new();
+        let mut touched: HashMap<BlockPos, (u8, u8)> = HashMap::default();
         let mut order = vec![start];
         let mut by_power: [Vec<BlockPos>; MAX_POWER as usize + 1] = Default::default();
         touched.insert(start, (power, target));
@@ -544,7 +545,7 @@ impl World {
         }
         self.circuits.laying_dust = false;
         // Then everything within two blocks of the dust hears of it, once.
-        let mut heard = HashSet::new();
+        let mut heard = HashSet::default();
         let mut next = Vec::new();
         for &pos in &order {
             self.wake_observers(pos);

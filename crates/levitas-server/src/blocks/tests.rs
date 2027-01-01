@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 
 use levitas_protocol::BlockPos;
 use levitas_registry::{block, BlockInfo};
@@ -11,7 +11,7 @@ struct World(HashMap<BlockPos, u16>);
 
 impl World {
     fn new() -> Self {
-        World(HashMap::new())
+        World(HashMap::default())
     }
 
     fn get(&self, pos: BlockPos) -> u16 {

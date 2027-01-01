@@ -11,7 +11,7 @@
 //! a stack holds a handle (`Stack::bucket`). They are saved as they are and sent to
 //! clients, which show a tropical fish's kind in the bucket's tooltip.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use levitas_nbt::{Compound, Tag};
@@ -68,7 +68,7 @@ fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(|| {
         Mutex::new(Store {
             all: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
         })
     })
 }

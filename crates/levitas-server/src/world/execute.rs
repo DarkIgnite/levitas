@@ -7,7 +7,7 @@
 //! go. Only a condition that is a function has a stack of its own; how deep those may go
 //! is limited.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -478,7 +478,7 @@ fn written_out(name: &str, body: &Body, with: &Compound) -> Parsed<Arc<Vec<Arc<C
         return Ok(plain.clone());
     }
     let mut out = Vec::with_capacity(body.steps.len());
-    let mut written: HashMap<&str, String> = HashMap::new();
+    let mut written: HashMap<&str, String> = HashMap::default();
     for step in &body.steps {
         let pieces = match step {
             Step::Ready(command) => {

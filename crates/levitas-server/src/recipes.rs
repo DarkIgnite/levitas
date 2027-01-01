@@ -2,7 +2,7 @@
 //! mirrored), shapeless, smelting, stonecutting and smithing recipes are supported;
 //! special recipes are handled by `craft_special`.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 
 use levitas_protocol::Writer;
 use levitas_registry::packet::play::clientbound;
@@ -145,10 +145,10 @@ impl Recipes {
             serde_json::from_str(RECIPES_JSON).expect("recipes are valid JSON");
         let mut recipes = Recipes {
             names: all.keys().cloned().collect(),
-            special: HashMap::new(),
+            special: HashMap::default(),
             shaped: Vec::new(),
             shapeless: Vec::new(),
-            cooking: HashMap::new(),
+            cooking: HashMap::default(),
             stonecutting: Vec::new(),
             smithing: Vec::new(),
             transmute: Vec::new(),

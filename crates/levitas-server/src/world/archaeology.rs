@@ -9,6 +9,7 @@
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::block_entity_type;
 
+use super::block_entities::Kind;
 use super::*;
 use crate::blocks::{self, offset, prop, with, Dir};
 
@@ -46,7 +47,7 @@ impl Default for Pot {
         Pot {
             sherds: [brick; 4],
             items: [Stack::EMPTY],
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         }
     }
 }
@@ -314,14 +315,10 @@ impl World {
         let now = self.tick;
         let settling: Vec<BlockPos> = self
             .block_entities
-            .iter()
-            .filter_map(|(&pos, e)| match e {
-                BlockEntity::Brushable(b)
-                    if b.strokes > 0 && now - b.last_brushed >= SETTLE_TICKS =>
-                {
-                    Some(pos)
-                }
-                _ => None,
+            .of_kind(Kind::Brushable)
+            .filter(|pos| {
+                matches!(self.block_entities.get(pos), Some(BlockEntity::Brushable(b))
+                    if b.strokes > 0 && now - b.last_brushed >= SETTLE_TICKS)
             })
             .collect();
         for pos in settling {

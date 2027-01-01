@@ -945,9 +945,8 @@ impl World {
         };
         let mut entities: Vec<Compound> = self
             .block_entities
-            .iter()
-            .filter(|(pos, _)| pos.chunk() == (x, z))
-            .map(|(&pos, e)| e.to_nbt(pos))
+            .in_chunk((x, z))
+            .map(|(pos, e)| e.to_nbt(pos))
             .collect();
         entities.extend(self.comparators_nbt((x, z)));
         entities.extend(self.movers_nbt((x, z)));
@@ -1137,7 +1136,7 @@ impl World {
                 self.save_chunk(x, z);
             }
             self.chunks.remove(&(x, z));
-            self.block_entities.retain(|pos, _| pos.chunk() != (x, z));
+            self.block_entities.remove_chunk((x, z));
             self.portals_leave((x, z));
             super::block_index::chunk_unloaded(self, (x, z));
             self.kept.remove(&(x, z));

@@ -6,7 +6,8 @@
 //! otherwise sideways towards the nearest way down. See [`crate::blocks::fluid`] for
 //! the rules about levels and which blocks fluid may enter.
 
-use std::collections::{BTreeMap, HashSet};
+use levitas_world::hash::HashSet;
+use std::collections::BTreeMap;
 
 use levitas_nbt::{Compound, Tag};
 

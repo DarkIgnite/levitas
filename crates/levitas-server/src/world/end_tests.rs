@@ -190,12 +190,12 @@ fn the_dragon_dies_leaves_its_treasures_and_comes_back_for_four_crystals() {
     }
     w.save_fight();
     w.save_mobs();
-    let chunks = std::mem::take(&mut w.chunks);
+    let mut chunks = std::mem::take(&mut w.chunks);
     drop(w);
     let mut w = end_in(&dir);
     let load: Vec<(i32, i32)> = chunks.keys().copied().collect();
-    for (at, chunk) in chunks {
-        w.chunks.insert(at, chunk);
+    for at in &load {
+        w.chunks.insert(*at, chunks.remove(at).unwrap());
     }
     for (x, z) in load {
         w.load_mobs(x, z);
@@ -258,7 +258,7 @@ fn the_dragon_goes_through_its_phases() {
     let mut w = end_in(&temp_dir());
     arena(&mut w);
     let player = join(&mut w, [10.5, 61.0, 0.5]);
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut lost = false;
     for i in 0..200_000 {
         if i == 3000 {

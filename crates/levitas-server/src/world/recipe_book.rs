@@ -7,7 +7,7 @@
 //! each recipe never changes, so it is written once for all players; a player only has a
 //! bit for each recipe known and each not looked at yet.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::sync::OnceLock;
 
 use levitas_nbt::Tag;

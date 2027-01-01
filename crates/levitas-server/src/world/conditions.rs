@@ -11,8 +11,8 @@
 //! What a predicate asks that Levitas does not know fails, so nothing is granted by
 //! mistake.
 
+use levitas_world::hash::HashMap;
 use std::cell::{Cell, OnceCell};
-use std::collections::HashMap;
 use std::sync::{mpsc, Arc};
 
 use levitas_nbt::Tag;

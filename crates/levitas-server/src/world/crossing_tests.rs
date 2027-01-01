@@ -245,7 +245,7 @@ async fn every_kind_of_entity_goes_through_whole() {
             vel: [0.0; 3],
             fall_distance: 0.0,
             age: 3,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         },
     );
     w.spawn_xp(IN_PORTAL, 3);

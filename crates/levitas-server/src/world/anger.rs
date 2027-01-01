@@ -35,7 +35,7 @@ fn grudges(w: &World) -> Option<&Grudges> {
 fn grudges_mut(w: &mut World) -> &mut Grudges {
     w.kin_state
         .entry(STATE_KEY)
-        .or_insert_with(|| Box::new(Grudges::new()))
+        .or_insert_with(|| Box::new(Grudges::default()))
         .downcast_mut()
         .expect("only this module stores it")
 }

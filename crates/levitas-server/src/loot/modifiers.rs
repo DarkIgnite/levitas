@@ -8,7 +8,7 @@
 //! `exploration_map` are drawn once the container is in its place (`villagers.rs`), and
 //! taken out if there is nothing to show.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::{ItemInfo, TagRegistry};
@@ -79,7 +79,7 @@ fn smelted(item: i32) -> Option<i32> {
     let made = MADE.get_or_init(|| {
         let all: serde_json::Map<String, Value> =
             serde_json::from_str(levitas_registry::RECIPES_JSON).expect("recipes are valid JSON");
-        let mut made = HashMap::new();
+        let mut made = HashMap::default();
         for recipe in all.values() {
             if recipe["type"].as_str().map(full_id).as_deref() != Some("minecraft:smelting") {
                 continue;

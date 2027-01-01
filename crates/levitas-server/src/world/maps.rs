@@ -8,7 +8,7 @@
 //! `data/minecraft/maps/<id>.dat` (since 26.1), the last ID given out kept in
 //! `data/minecraft/maps/last_id.dat` for all dimensions.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -583,7 +583,7 @@ impl World {
     /// Draws the maps players hold and sends them what changed and where everyone is.
     pub(super) fn tick_maps(&mut self) {
         let here = self.dimension.name();
-        let mut held: HashMap<i32, Vec<i32>> = HashMap::new();
+        let mut held: HashMap<i32, Vec<i32>> = HashMap::default();
         for (&pid, p) in &self.players {
             if !p.alive {
                 continue;
@@ -598,7 +598,7 @@ impl World {
             }
         }
         // Maps in item frames: their markers, and the players near enough to see them.
-        let mut framed: HashMap<i32, Vec<(BlockPos, f32)>> = HashMap::new();
+        let mut framed: HashMap<i32, Vec<(BlockPos, f32)>> = HashMap::default();
         for h in self.hanging.values() {
             if let super::hanging::What::Frame { item, .. } = h.what {
                 if let Some(id) = item.map_id {

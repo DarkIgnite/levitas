@@ -26,8 +26,9 @@
 //! as long as the space in front of the wall is clear all the way up. They never climb
 //! along the underside of blocks.
 
+use levitas_world::hash::HashMap;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 use std::sync::OnceLock;
 
 use levitas_registry::{collision_boxes, BLOCK_STATE_COUNT};
@@ -443,7 +444,7 @@ impl World {
             world: self,
             height,
             rules,
-            spots: HashMap::new(),
+            spots: HashMap::default(),
         }
         .work_out(pos)
     }
@@ -473,7 +474,7 @@ impl World {
             world: self,
             height,
             rules,
-            spots: HashMap::new(),
+            spots: HashMap::default(),
         };
         let estimate = |p: BlockPos| {
             ((p.x - to.x).unsigned_abs()
@@ -482,8 +483,8 @@ impl World {
                 * WALK
         };
         let mut open = BinaryHeap::new();
-        let mut cost: HashMap<BlockPos, u32> = HashMap::new();
-        let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
+        let mut cost: HashMap<BlockPos, u32> = HashMap::default();
+        let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::default();
         open.push(Reverse((estimate(from), 0u32, (from.x, from.y, from.z))));
         cost.insert(from, 0);
         let mut best = (estimate(from), from);

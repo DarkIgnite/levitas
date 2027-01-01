@@ -386,7 +386,7 @@ pub struct Window<'a> {
     pub trades: Vec<Trade>,
     /// The scale and locked state of the maps in the window, by map ID, for the
     /// cartography table.
-    pub maps: std::collections::HashMap<i32, (u8, bool)>,
+    pub maps: levitas_world::hash::HashMap<i32, (u8, bool)>,
     /// The name typed into an anvil's box.
     pub rename: Option<&'a str>,
     /// Results taken from a crafting grid, stonecutter or smithing table, for the

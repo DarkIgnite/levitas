@@ -185,7 +185,7 @@ impl Fight {
             dragon_uuid: None,
             kept: None,
             boss_bar,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
             held: false,
             waited: 0,
             spikes: None,

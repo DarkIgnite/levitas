@@ -7,7 +7,8 @@
 //! (`/data ... storage`). Clients are told only of the objectives shown somewhere, as in
 //! vanilla. It is saved with the world as `data/minecraft/scoreboard.dat`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use levitas_world::hash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};

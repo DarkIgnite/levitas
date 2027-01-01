@@ -173,7 +173,7 @@ impl World {
 
     /// The items that are in hoppers' reach at all, by the blocks they touch.
     fn items_by_block(&self) -> ItemsByBlock {
-        let mut map = ItemsByBlock::new();
+        let mut map = ItemsByBlock::default();
         for (&id, item) in &self.items {
             let p = item.pos();
             let span = |v: f64, below: f64, above: f64| {

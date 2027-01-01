@@ -5,8 +5,8 @@
 
 mod modifiers;
 
+use levitas_world::hash::HashMap;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use levitas_registry::{
@@ -98,7 +98,7 @@ impl LootTables {
                 .map(|(name, table)| (name, normalize(table, &predicates)))
                 .collect()
         };
-        let mut others = HashMap::new();
+        let mut others = HashMap::default();
         for (folder, json) in levitas_registry::OTHER_LOOT_JSON {
             let tables: serde_json::Map<String, Value> =
                 serde_json::from_str(json).expect("loot tables are valid JSON");

@@ -3,12 +3,13 @@
 //! status effects (Speed, Haste, Resistance, Jump Boost, Strength, Regeneration) to
 //! players within range every 4 seconds (80 ticks).
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::packet::play::clientbound;
 use levitas_registry::{block, block_entity_type, block_has_tag, mob_effect, BlockInfo, Effect};
 
+use super::block_entities::Kind;
 use super::*;
 use crate::world::containers::View;
 
@@ -167,14 +168,7 @@ pub fn is_valid_secondary(level: i32, primary: Option<i32>, secondary: i32) -> b
 impl World {
     /// Pulses beacon effects to players within range every 80 ticks (4 seconds).
     pub(super) fn tick_beacons(&mut self) {
-        let beacon_positions: Vec<BlockPos> = self
-            .block_entities
-            .iter()
-            .filter_map(|(&pos, entity)| match entity {
-                BlockEntity::Beacon(_) => Some(pos),
-                _ => None,
-            })
-            .collect();
+        let beacon_positions: Vec<BlockPos> = self.block_entities.of_kind(Kind::Beacon).collect();
 
         for pos in beacon_positions {
             let mut should_pulse = false;
@@ -465,7 +459,7 @@ mod tests {
             secondary: Some(mob_effect::REGENERATION),
             custom_name: Some("Super Beacon"),
             lock: Some("SecretKey".to_owned()),
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
             tick_timer: 0,
         };
 
@@ -542,7 +536,7 @@ mod tests {
                 secondary: None,
                 custom_name: None,
                 lock: None,
-                viewers: HashSet::new(),
+                viewers: HashSet::default(),
                 tick_timer: 0,
             })),
         );

@@ -44,11 +44,11 @@ impl Portals {
     pub(super) fn load(folder: &Path) -> Portals {
         let poi = folder.join("poi");
         let mut portals = Portals {
-            away: HashMap::new(),
+            away: HashMap::default(),
             poi: poi
                 .is_dir()
                 .then(|| (poi.clone(), RegionStorage::new(&poi))),
-            looked: HashSet::new(),
+            looked: HashSet::default(),
             changed: false,
         };
         let Some(nbt) = fs::read(folder.join(PORTALS_FILE))

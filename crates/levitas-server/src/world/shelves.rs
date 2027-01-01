@@ -9,7 +9,7 @@
 //! first), and using any of them swaps all their slots with the right end of the hotbar.
 //! A comparator reads the filled slots as 1, 2 and 4 added up.
 
-use std::collections::HashSet;
+use levitas_world::hash::HashSet;
 
 use levitas_nbt::Compound;
 use levitas_registry::{block_entity_type, item_has_tag};
@@ -46,7 +46,7 @@ impl Shelf {
             items: vec![Stack::EMPTY; slots].into_boxed_slice(),
             last: None,
             low: false,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         })
     }
 
@@ -158,7 +158,7 @@ impl World {
             return false;
         }
         if let Some(entity) = BlockEntity::for_block(state) {
-            self.block_entities.entry(pos).or_insert(entity);
+            self.block_entities.or_insert_with(pos, || entity);
         }
         let column = ((across(face, cursor) * 3.0) as usize).min(2);
         if !books {
@@ -254,7 +254,7 @@ impl World {
         let mut hotbar = HOTBAR + 9 - SHELF_SLOTS * shelves.len();
         for &q in &shelves {
             if let Some(entity) = BlockEntity::for_block(self.block(q)) {
-                self.block_entities.entry(q).or_insert(entity);
+                self.block_entities.or_insert_with(q, || entity);
             }
             if let (Some(BlockEntity::Shelf(shelf)), Some(p)) =
                 (self.block_entities.get_mut(&q), self.players.get_mut(&id))

@@ -121,7 +121,7 @@ impl ItemEntity {
             pickup_delay: nbt.int("PickupDelay").unwrap_or(0).max(0) as u32,
             thrower: None,
             brought_by: None,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         })
     }
 }
@@ -194,7 +194,7 @@ impl World {
             pickup_delay,
             thrower: None,
             brought_by: None,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         };
         item.viewers = self.watchers_of(chunk_of(pos));
         let viewers: Vec<i32> = item.viewers.iter().copied().collect();

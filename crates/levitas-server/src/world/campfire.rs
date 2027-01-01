@@ -4,6 +4,7 @@
 
 use levitas_nbt::{Compound, Tag};
 
+use super::block_entities::Kind;
 use super::*;
 use crate::blocks::{self, prop, with};
 use crate::recipes::Cooker;
@@ -110,12 +111,7 @@ impl World {
 
     /// Food cooks on lit campfires and cools on unlit ones; cooked food pops off.
     pub(super) fn tick_campfires(&mut self) {
-        let positions: Vec<BlockPos> = self
-            .block_entities
-            .iter()
-            .filter(|(_, e)| matches!(e, BlockEntity::Campfire(_)))
-            .map(|(&pos, _)| pos)
-            .collect();
+        let positions: Vec<BlockPos> = self.block_entities.of_kind(Kind::Campfire).collect();
         for pos in positions {
             let Some(state) = self.loaded_block(pos) else {
                 continue;

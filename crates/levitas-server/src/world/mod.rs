@@ -16,6 +16,7 @@ mod axolotls;
 mod bats;
 mod beacon;
 mod bees;
+mod block_entities;
 mod block_index;
 mod block_ticks;
 mod boats;
@@ -33,6 +34,7 @@ mod caravans;
 mod cats;
 mod cauldron;
 mod chorus;
+mod chunks;
 mod clouds;
 mod combat;
 mod command_attributes;
@@ -78,6 +80,7 @@ mod end_fight;
 mod end_portal;
 #[cfg(test)]
 mod end_tests;
+mod entities;
 mod entity_data;
 mod equipment;
 mod execute;
@@ -189,6 +192,8 @@ mod spears;
 mod spiders;
 mod sponges;
 mod stats;
+#[cfg(test)]
+mod steady_tests;
 mod storage;
 mod stores;
 mod sulfur;
@@ -222,7 +227,7 @@ mod zombie_horsemen;
 
 pub use admin::STOP;
 
-use std::collections::{HashMap, HashSet};
+use levitas_world::hash::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
@@ -866,7 +871,7 @@ impl Player {
             mode: gamemodes::default(),
             previous_mode: None,
             camera: None,
-            counted: HashMap::new(),
+            counted: HashMap::default(),
             followed: None,
             heard: 0,
             pos: spawn,
@@ -879,7 +884,7 @@ impl Player {
                 (spawn[0] / 16.0).floor() as i32,
                 (spawn[2] / 16.0).floor() as i32,
             ),
-            loaded: HashSet::new(),
+            loaded: HashSet::default(),
             inventory: Inventory::new(),
             held: 0,
             health: MAX_HEALTH,
@@ -952,7 +957,7 @@ impl Player {
             looks: Default::default(),
             shown_pose: (0, 0),
             last_death: None,
-            known_maps: HashSet::new(),
+            known_maps: HashSet::default(),
             advancements: advancements::Progress::default(),
             stats: stats::Stats::default(),
             hurt_by: None,
@@ -1042,7 +1047,7 @@ struct World {
     /// Whether a search for a structure or biome is under way.
     searching: command_runs::Busy,
     /// Markers, interactions and displays.
-    stills: HashMap<i32, entity_data::Still>,
+    stills: entities::Entities<entity_data::Still>,
     /// Nether portals in the chunks not in memory, for travellers to come out of.
     portals: portal_index::Portals,
     /// Who and what is on the way between this dimension and the others.
@@ -1055,7 +1060,7 @@ struct World {
     storage: RegionStorage,
     /// Mobs are saved apart from blocks, in `entities/` region files like vanilla.
     entity_storage: RegionStorage,
-    mobs: HashMap<i32, mobs::Mob>,
+    mobs: entities::Entities<mobs::Mob>,
     /// The mob whose turn it is: `tick_mobs` takes it out of `mobs` meanwhile.
     acting: Option<mobs::Acting>,
     /// The projectile that hits right now, while its damage is dealt (`deeds.rs`).
@@ -1075,8 +1080,8 @@ struct World {
     scarers: Vec<(i32, mobs::MobKind, [f64; 3])>,
     /// Players hurt since foxes last looked, and by whom (`foxes.rs`).
     fox_defences: Vec<(i32, i32)>,
-    arrows: HashMap<i32, arrows::Arrow>,
-    orbs: HashMap<i32, experience::XpOrb>,
+    arrows: entities::Entities<arrows::Arrow>,
+    orbs: entities::Entities<experience::XpOrb>,
     /// Loaded chunks that held mobs at the last save, so emptied ones are saved too.
     mob_chunks: HashSet<(i32, i32)>,
     /// Saved entities Levitas does not handle (horses, cats, chest minecarts, ...), by
@@ -1088,7 +1093,7 @@ struct World {
     structure_spawns: mobs::StructureSpawns,
     /// Monuments and pillager outposts found near each chunk monsters tried to spawn in.
     structure_cache: HashMap<(i32, i32), Vec<StructureSite>>,
-    chunks: HashMap<(i32, i32), Chunk>,
+    chunks: chunks::Chunks,
     /// Chunks changed since they were last saved.
     dirty: HashSet<(i32, i32)>,
     /// What saved chunks hold that Levitas does not handle, written back unchanged.
@@ -1097,15 +1102,15 @@ struct World {
     /// never saved, so the original stays as it was.
     unreadable: HashSet<(i32, i32)>,
     spawn: [f64; 3],
-    players: HashMap<i32, Player>,
-    items: HashMap<i32, ItemEntity>,
-    falling_blocks: HashMap<i32, falling::FallingBlock>,
+    players: entities::Entities<Player>,
+    items: entities::Entities<ItemEntity>,
+    falling_blocks: entities::Entities<falling::FallingBlock>,
     /// Lit TNT waiting to explode.
-    tnt: HashMap<i32, tnt::PrimedTnt>,
-    fireballs: HashMap<i32, fireballs::Fireball>,
+    tnt: entities::Entities<tnt::PrimedTnt>,
+    fireballs: entities::Entities<fireballs::Fireball>,
     /// Ender pearls, snowballs and eggs in flight.
-    thrown: HashMap<i32, thrown::Thrown>,
-    bullets: HashMap<i32, shulkers::Bullet>,
+    thrown: entities::Entities<thrown::Thrown>,
+    bullets: entities::Entities<shulkers::Bullet>,
     /// Crafters whose mouths are open.
     open_crafters: Vec<BlockPos>,
     /// The container broken last, until its item drops (`shulker_boxes.rs`).
@@ -1117,31 +1122,31 @@ struct World {
     block_index: block_index::BlockIndex,
     vibrations: vibrations::Vibrations,
     /// Fishing bobbers out, by entity ID.
-    bobbers: HashMap<i32, fishing::Bobber>,
+    bobbers: entities::Entities<fishing::Bobber>,
     /// Lightning bolts on show: their entity IDs and the tick they go.
     bolts: Vec<(conditions::Subject, u64)>,
     /// Where structures are, as far as anyone asked (`conditions.rs`).
     structure_spots: std::cell::RefCell<conditions::StructureSpots>,
-    pub area_effect_clouds: HashMap<i32, clouds::AreaEffectCloud>,
+    pub area_effect_clouds: entities::Entities<clouds::AreaEffectCloud>,
     pub raids: HashMap<u32, raids::Raid>,
-    pub evoker_fangs: HashMap<i32, raids::EvokerFang>,
+    pub evoker_fangs: entities::Entities<raids::EvokerFang>,
     pub next_raid_id: u32,
-    boats: HashMap<i32, boats::Boat>,
-    carts: HashMap<i32, minecarts::Cart>,
+    boats: entities::Entities<boats::Boat>,
+    carts: entities::Entities<minecarts::Cart>,
     /// Firework rockets in flight.
-    rockets: HashMap<i32, rockets::Rocket>,
+    rockets: entities::Entities<rockets::Rocket>,
     /// Bells rung lately, and until when villagers near them hide.
     bell_alarms: Vec<(BlockPos, u64)>,
     /// Ticks until phantoms next try to find sleepless players.
     phantom_timer: u32,
     /// Item frames and paintings.
-    hanging: HashMap<i32, hanging::Hanging>,
-    armor_stands: HashMap<i32, armor_stands::ArmorStand>,
-    crystals: HashMap<i32, crystals::Crystal>,
+    hanging: entities::Entities<hanging::Hanging>,
+    armor_stands: entities::Entities<armor_stands::ArmorStand>,
+    crystals: entities::Entities<crystals::Crystal>,
     gateways: gateways::Gateways,
     /// Detector rails a cart is powering.
     detectors: HashSet<BlockPos>,
-    eyes: HashMap<i32, end_portal::EyeOfEnder>,
+    eyes: entities::Entities<end_portal::EyeOfEnder>,
     /// The End's dragon fight, once started.
     fight: Option<end_fight::Fight>,
     /// Blocks changed this tick, for redstone to look around.
@@ -1150,7 +1155,7 @@ struct World {
     circuits: redstone::Circuits,
     /// Pistons about to move and the blocks on their way.
     pistons: piston::Pistons,
-    block_entities: HashMap<BlockPos, BlockEntity>,
+    block_entities: block_entities::BlockEntities,
     scheduled: block_ticks::BlockTicks,
     terrain: Arc<dyn Terrain>,
     /// Workers generating chunks for expensive terrain.
@@ -1259,8 +1264,8 @@ impl World {
             .then(|| reading::Readers::start(&storage, &entity_storage, dimension.has_sky()));
         let world = Self {
             dimension,
-            links: HashMap::new(),
-            forwarders: HashMap::new(),
+            links: HashMap::default(),
+            forwarders: HashMap::default(),
             tab: tablist::TabList::default(),
             board: Default::default(),
             glance: Default::default(),
@@ -1270,14 +1275,14 @@ impl World {
             runner: Default::default(),
             forced: forced_chunks::load(&folder),
             searching: Default::default(),
-            stills: HashMap::new(),
+            stills: entities::Entities::default(),
             portals: portal_index::Portals::load(&folder),
             border: border::Border::load(&folder),
             crossing: Default::default(),
             orders: Default::default(),
             storage,
             entity_storage,
-            mobs: HashMap::new(),
+            mobs: entities::Entities::default(),
             scarers: Vec::new(),
             fox_defences: Vec::new(),
             acting: None,
@@ -1286,65 +1291,65 @@ impl World {
             head_due: false,
             smashing: false,
             retaliations: Vec::new(),
-            arrows: HashMap::new(),
-            orbs: HashMap::new(),
-            mob_chunks: HashSet::new(),
-            kept_entities: HashMap::new(),
-            unreadable_entities: HashSet::new(),
+            arrows: entities::Entities::default(),
+            orbs: entities::Entities::default(),
+            mob_chunks: HashSet::default(),
+            kept_entities: HashMap::default(),
+            unreadable_entities: HashSet::default(),
             biome_spawns: mobs::BiomeSpawns::load(),
             structure_spawns: mobs::StructureSpawns::load(),
-            structure_cache: HashMap::new(),
+            structure_cache: HashMap::default(),
             dir,
-            chunks: HashMap::new(),
-            dirty: HashSet::new(),
+            chunks: chunks::Chunks::default(),
+            dirty: HashSet::default(),
             spawn: [
                 f64::from(level.spawn[0]) + 0.5,
                 f64::from(level.spawn[1]),
                 f64::from(level.spawn[2]) + 0.5,
             ],
-            players: HashMap::new(),
-            items: HashMap::new(),
-            falling_blocks: HashMap::new(),
-            tnt: HashMap::new(),
-            fireballs: HashMap::new(),
-            thrown: HashMap::new(),
-            bullets: HashMap::new(),
+            players: entities::Entities::default(),
+            items: entities::Entities::default(),
+            falling_blocks: entities::Entities::default(),
+            tnt: entities::Entities::default(),
+            fireballs: entities::Entities::default(),
+            thrown: entities::Entities::default(),
+            bullets: entities::Entities::default(),
             open_crafters: Vec::new(),
             broken: None,
-            kin_state: HashMap::new(),
+            kin_state: HashMap::default(),
             block_index: Default::default(),
             vibrations: Default::default(),
-            bobbers: HashMap::new(),
+            bobbers: entities::Entities::default(),
             bolts: Vec::new(),
             structure_spots: Default::default(),
-            area_effect_clouds: HashMap::new(),
-            raids: HashMap::new(),
-            evoker_fangs: HashMap::new(),
+            area_effect_clouds: entities::Entities::default(),
+            raids: HashMap::default(),
+            evoker_fangs: entities::Entities::default(),
             next_raid_id: 1,
-            boats: HashMap::new(),
-            carts: HashMap::new(),
-            rockets: HashMap::new(),
+            boats: entities::Entities::default(),
+            carts: entities::Entities::default(),
+            rockets: entities::Entities::default(),
             bell_alarms: Vec::new(),
             phantom_timer: 1200,
-            hanging: HashMap::new(),
-            armor_stands: HashMap::new(),
-            crystals: HashMap::new(),
+            hanging: entities::Entities::default(),
+            armor_stands: entities::Entities::default(),
+            crystals: entities::Entities::default(),
             gateways: gateways::Gateways::default(),
-            detectors: HashSet::new(),
-            eyes: HashMap::new(),
+            detectors: HashSet::default(),
+            eyes: entities::Entities::default(),
             fight: None,
             redstone_dirty: Vec::new(),
             circuits: redstone::Circuits::default(),
             pistons: piston::Pistons::default(),
-            block_entities: HashMap::new(),
-            kept: HashMap::new(),
-            unreadable: HashSet::new(),
+            block_entities: block_entities::BlockEntities::default(),
+            kept: HashMap::default(),
+            unreadable: HashSet::default(),
             scheduled: block_ticks::BlockTicks::default(),
             terrain,
             generation,
-            generating: HashSet::new(),
+            generating: HashSet::default(),
             readers,
-            reading: HashMap::new(),
+            reading: HashMap::default(),
             requests: 0,
             saving: Vec::new(),
             saving_at_once: 0,
@@ -1363,7 +1368,7 @@ impl World {
             rng: Rng::from_time(),
             tick: level.time.max(0) as u64,
             still: 0,
-            maps: HashMap::new(),
+            maps: HashMap::default(),
         };
         let mut world = world;
         world.load_raids();
@@ -2798,14 +2803,14 @@ impl World {
             match self.load_chunk(x, z) {
                 Some(chunk) => {
                     self.chunks.insert((x, z), chunk);
-                    self.light.chunk_loaded(&mut self.chunks, (x, z));
+                    self.light.chunk_loaded(self.chunks.lit(), (x, z));
                     self.load_mobs(x, z);
                     kin::chunk_loaded(self, (x, z));
                 }
                 None if self.terrain.is_cheap() => {
                     // Cheap terrain is only saved once changed, but its mobs always are.
                     self.chunks.insert((x, z), self.terrain.generate(x, z));
-                    self.light.chunk_loaded(&mut self.chunks, (x, z));
+                    self.light.chunk_loaded(self.chunks.lit(), (x, z));
                     self.load_mobs(x, z);
                     kin::chunk_loaded(self, (x, z));
                 }
@@ -2899,7 +2904,7 @@ impl World {
         }
         // Light runs across the borders with chunks loaded before.
         for &pos in &new {
-            self.light.chunk_loaded(&mut self.chunks, pos);
+            self.light.chunk_loaded(self.chunks.lit(), pos);
             kin::chunk_loaded(self, pos);
         }
         self.spawn_structure_mobs(&structure_mobs);
@@ -3028,7 +3033,7 @@ impl World {
             self.block_index.changed(pos, old, state);
         }
         self.light
-            .block_changed(&mut self.chunks, [pos.x, pos.y, pos.z], old, state);
+            .block_changed(self.chunks.lit(), [pos.x, pos.y, pos.z], old, state);
         self.fluids_changed_around(pos);
     }
 

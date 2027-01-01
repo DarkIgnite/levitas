@@ -4,7 +4,7 @@
 //! The client asks for them when its statistics screen opens; they are saved in
 //! `players/stats/<uuid>.json` as vanilla saves them.
 
-use std::collections::HashMap;
+use levitas_world::hash::HashMap;
 use std::fs;
 use std::path::PathBuf;
 

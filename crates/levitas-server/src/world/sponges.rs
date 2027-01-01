@@ -52,7 +52,7 @@ impl World {
         {
             return;
         }
-        let mut seen = HashSet::from([sponge]);
+        let mut seen = HashSet::from_iter([sponge]);
         let mut queue = VecDeque::from([(sponge, 0u8)]);
         let mut soaked = Vec::new();
         'search: while let Some((from, steps)) = queue.pop_front() {

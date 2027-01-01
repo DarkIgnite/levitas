@@ -926,7 +926,7 @@ mod tests {
         w.mobs.insert(a, parent);
         assert_eq!(w.mobs.len(), 3, "a baby");
         assert!(w.mobs.values().any(|m| m.age < 0));
-        let family: Vec<Mob> = std::mem::take(&mut w.mobs).into_values().collect();
+        let family: Vec<Mob> = w.mobs.drain().map(|(_, m)| m).collect();
         for mut m in family {
             m.pos = [500.5, -60.0, 0.5];
             assert!(!w.despawns(&m), "stays however far the player is");

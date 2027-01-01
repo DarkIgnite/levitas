@@ -457,7 +457,7 @@ impl World {
         if self.crossing.tags.is_empty() && self.crossing.icons.is_empty() {
             return;
         }
-        let mut there = HashSet::new();
+        let mut there = HashSet::default();
         self.each_entity(false, &mut |s| {
             there.insert(s.id);
         });
@@ -480,7 +480,7 @@ fn keep_seats(old: &mut mobs::Mob, new: &mut mobs::Mob) {
     happy_ghasts::keep_riders(old, new);
 }
 
-fn replace<T>(map: &mut HashMap<i32, T>, id: i32, new: Option<T>) -> bool {
+fn replace<T>(map: &mut super::entities::Entities<T>, id: i32, new: Option<T>) -> bool {
     let made = new.is_some();
     if let Some(new) = new {
         map.insert(id, new);

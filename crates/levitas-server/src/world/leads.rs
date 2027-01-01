@@ -51,7 +51,7 @@
 //!   or drops its lead if the fence is gone. A trader llama saved on its wandering
 //!   trader's lead follows that trader again.
 
-use std::collections::{HashMap, HashSet};
+use levitas_world::hash::{HashMap, HashSet};
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::{block_has_tag, entity_type};
@@ -965,8 +965,8 @@ impl World {
         self.show_ghast_holders();
 
         // Knots with nothing tied to them go.
-        let mut used = HashSet::new();
-        let mut fences = HashSet::new();
+        let mut used = HashSet::default();
+        let mut fences = HashSet::default();
         for id in state(self).into_iter().flat_map(|s| s.leashed.keys()) {
             match self.leash_of(*id) {
                 Some(Leash::Knot { id: knot, .. }) => {

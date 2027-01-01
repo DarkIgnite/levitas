@@ -7,7 +7,7 @@
 //! first generated, in groups chosen from the biome's spawn list, and are saved in the
 //! vanilla `entities/` region files.
 
-use std::collections::{HashMap, HashSet};
+use levitas_world::hash::{HashMap, HashSet};
 
 use levitas_nbt::{Compound, Tag};
 use levitas_registry::{collision_boxes, entity_type, SyncedRegistry, BIOMES_JSON, DATA_VERSION};
@@ -1383,7 +1383,7 @@ impl Mob {
             volley: 0,
             sent_pos: pos,
             sent_angles: (0, 0),
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
             vehicle: None,
             villager: match kind {
                 MobKind::Villager | MobKind::ZombieVillager => Some(Box::new(
@@ -2235,7 +2235,7 @@ impl World {
     }
 
     /// The y of the highest block in a column that is not air or leaves.
-    fn surface_y(&self, x: i32, z: i32) -> Option<i32> {
+    pub(super) fn surface_y(&self, x: i32, z: i32) -> Option<i32> {
         let chunk = self.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
         (MIN_Y..MAX_Y).rev().find(|&y| {
@@ -3942,7 +3942,7 @@ impl World {
 
     /// Mobs and dropped items in a chunk being saved or unloaded, in the vanilla entity
     /// chunk form.
-    fn mob_chunk_nbt(&self, cx: i32, cz: i32) -> Compound {
+    pub(super) fn mob_chunk_nbt(&self, cx: i32, cz: i32) -> Compound {
         let mut entities: Vec<Tag> = self
             .mobs
             .iter()
@@ -4862,7 +4862,7 @@ mod path_tests {
         let spawns = BiomeSpawns::load();
         let mut rng = Rng::from_time();
         let mut seen = |biome: &str| {
-            let mut kinds = std::collections::HashSet::new();
+            let mut kinds = levitas_world::hash::HashSet::default();
             for _ in 0..2000 {
                 if let Some((kind, _)) = spawns.pick_monster(biome, &mut rng) {
                     kinds.insert(kind);

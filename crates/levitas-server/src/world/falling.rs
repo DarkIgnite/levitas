@@ -95,7 +95,7 @@ impl World {
             vel: [0.0, 0.0, 0.0],
             fall_distance: 0.0,
             age: 0,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         };
         let mut falling = falling;
         falling.viewers = self.watchers_of(chunk_of(falling.pos));
@@ -358,7 +358,7 @@ impl FallingBlock {
                 .or_else(|| nbt.float("FallDistance")) // before 1.21.5
                 .unwrap_or(0.0),
             age: nbt.int("Time").unwrap_or(0).max(0) as u32,
-            viewers: HashSet::new(),
+            viewers: HashSet::default(),
         })
     }
 

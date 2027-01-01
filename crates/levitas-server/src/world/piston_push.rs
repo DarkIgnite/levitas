@@ -80,7 +80,7 @@ impl Step {
     fn new(w: &World) -> Step {
         let mut step = Step {
             pushers: Vec::new(),
-            cells: HashMap::new(),
+            cells: HashMap::default(),
             around: Bounds {
                 lo: [f64::MAX; 3],
                 hi: [f64::MIN; 3],

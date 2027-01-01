@@ -7,7 +7,8 @@
 //! those of `#minecraft:tick` every tick, both from the overworld, and so do scheduled
 //! ones. Without any, a tick costs a look at two flags.
 
-use std::collections::{BTreeMap, HashSet};
+use levitas_world::hash::HashSet;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -281,7 +282,7 @@ impl Functions {
         let l = self.lock();
         let mut names = Vec::new();
         if tag {
-            l.members(id, &mut names, &mut HashSet::new());
+            l.members(id, &mut names, &mut HashSet::default());
         } else {
             names.push(id.to_owned());
         }

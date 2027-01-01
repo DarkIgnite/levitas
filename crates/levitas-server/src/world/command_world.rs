@@ -640,7 +640,7 @@ impl World {
 
     /// The nearest block of a kind within reach that is loaded.
     fn nearest_poi(&self, wanted: &str, at: BlockPos) -> Option<(BlockPos, String)> {
-        let mut fits: HashMap<u16, Option<&'static str>> = HashMap::new();
+        let mut fits: HashMap<u16, Option<&'static str>> = HashMap::default();
         let fits = std::cell::RefCell::new(&mut fits);
         let poi = |state: u16| -> Option<&'static str> {
             *fits.borrow_mut().entry(state).or_insert_with(|| {
@@ -648,7 +648,9 @@ impl World {
             })
         };
         let mut best: Option<(i64, BlockPos, &str)> = None;
-        for (&(x, z), chunk) in &self.chunks {
+        let mut chunks: Vec<_> = self.chunks.iter().collect();
+        chunks.sort_unstable_by_key(|(at, _)| **at);
+        for (&(x, z), chunk) in chunks {
             let off = |c: i32, v: i32| (c * 16 - v).max(v - c * 16 - 15).max(0);
             if off(x, at.x) > POI_REACH || off(z, at.z) > POI_REACH {
                 continue;
