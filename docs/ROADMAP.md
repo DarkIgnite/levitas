@@ -943,7 +943,9 @@ Known gaps, all small:
 
 - [x] CI: fmt, clippy and tests on every push (`.github/workflows/ci.yml` runs the data
       generator with Java 25, caching `generated/`, then fmt, clippy and the tests)
-- [ ] Region-based parallel ticking (see ARCHITECTURE.md)
+- [x] Region-based parallel ticking (`world/regions.rs`, see ARCHITECTURE.md): with 50
+      players flying apart a tick takes 32 ms instead of 132, where Leaf takes 130. Known
+      gap: players close to each other are one region, which mostly ticks on one thread
 - [x] Benchmarks against Leaf: memory per player, tick time, chunk throughput
       ([BENCHMARKS.md](BENCHMARKS.md); `tools/bench.py` with the bots of
       `crates/levitas-bench`). What the first runs showed is fixed: chunks are read, lit

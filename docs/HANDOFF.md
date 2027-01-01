@@ -252,16 +252,25 @@ will need their own importers.
 ## 7. What to do next
 
 Phases 1 to 12 are done. What is left is Phase 13 in [ROADMAP.md](ROADMAP.md): the plugin
-API and the economy the owner wants for their server, and the infrastructure items. Each
-finished phase lists its known gaps there. The benchmarks are done
-([BENCHMARKS.md](BENCHMARKS.md)): with 50 players far apart ticks take about 130 ms, as
-in Leaf, and mobs are the largest part of it, so parallel ticking is worth it for that, and
-the plugin API should not assume that one thread owns the world. Before Phase 13, an evening with a real 26.3
+API and the economy the owner wants for their server. Each finished phase lists its known
+gaps there. Benchmarks ([BENCHMARKS.md](BENCHMARKS.md)) and parallel ticking are done: with
+50 players far apart a tick takes 32 ms, in Leaf 130. The plugin API must not assume that
+one thread owns the world: regions tick at the same time. Before Phase 13, an evening with a real 26.3
 client on what Phase 11 brought would be worth more than any further test: item components,
 dialogs, the locator bar, scoreboards and spectators were never seen by one.
 
 ## 8. Known gaps and pitfalls
 
+- **Regions (2027-01-01).** In `in_regions` a `World` may be only a part of one. Code that
+  runs there and looks for something far away (a player by ID, a mob, a raid, a block entity)
+  may not find it: either have the regions join (`kin::acquaintances`, `join_acquainted`) or
+  leave it for later (`note`, `send_later`, `deliver_to`). A new field of `World` must say in
+  `world/regions.rs` how it is shared out and put together again. New entity IDs come from
+  `next_entity_ids`. Optimizations must not change any game mechanic: compare before and
+  after with `world/steady_tests.rs`.
+- **Terrain (2027-01-01).** `levitas_pumpkin::AREA` stays 8: with smaller areas trees and
+  geodes across borders come out differently. Areas are dropped from the queue when no
+  player sees them any more; ask with `needed` (as `ensure_chunk` does) for anything else.
 - **Loading and saving (2027-01-01).** Never read, light or write a chunk, or look for a
   structure, in the middle of a tick: `ensure_chunk` asks the readers (`world/reading.rs`)
   and returns `false`, `write_later` hands chunks to the writers, `begin_saving` and

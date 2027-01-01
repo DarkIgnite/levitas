@@ -56,7 +56,7 @@ what is missing in each one.
 | 11. Everything else (commands, config, ...) | 100% | `██████████` |
 | 12. World generation | 100% | `██████████` |
 | 13. Plugins and economy | 0% | `░░░░░░░░░░` |
-| Infrastructure (CI, parallel ticking, benchmarks) | 67% | `██████▋░░░` |
+| Infrastructure (CI, parallel ticking, benchmarks) | 100% | `██████████` |
 | **Overall** | **~97%** | `█████████▋` |
 
 ## What works today

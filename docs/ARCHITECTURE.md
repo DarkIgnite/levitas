@@ -35,14 +35,19 @@ Planned later: `levitas-entity` (ECS components and systems), `levitas-plugin-ap
 
 - **Network:** `tokio` runtime. One task per connection for reading/decoding; outgoing
   packets are queued per player and flushed once per tick in batches.
-- **World task (today):** one task owns all chunks and players. Connection tasks send it
+- **World task:** one task owns all chunks and players. Connection tasks send it
   events over a channel and receive ready-to-write packet frames (`Arc<[u8]>`, shared
-  between recipients), so world state needs no locks. Splitting it into regions is the
-  next step below.
-- **Game ticks:** 20 TPS. The world is split into regions (groups of chunks). Each tick,
-  independent regions are ticked in parallel on a worker pool (`rayon`). Regions that are
-  close to each other are merged so that interactions inside one tick stay single-threaded.
-- **Chunk I/O and generation:** off the tick threads. Workers generate areas, readers
+  between recipients), so world state needs no locks.
+- **Game ticks:** 20 TPS. For the heavy parts of a tick (blocks, mobs, other entities) the
+  world falls apart into regions (`world/regions.rs`): tiles of 8x8 chunks that lie within
+  two tiles of each other are one, and so are those whose entities know of each other (who
+  hunts, rides, trades with or looks into what). The heaviest stays in the world, each of
+  the others becomes a `World` of its own that a pool of threads (`rayon`) ticks; then they
+  come together again. What one of them has to tell players elsewhere, or do to the whole
+  world, waits until then (`Later`), in an order that does not depend on the threads.
+  Nothing is split when it is not worth the 1 ms that takes.
+- **Chunk I/O and generation:** off the tick threads. Workers generate areas, those
+  nearest to players first, and share the chunks around their borders; readers
   (`world/reading.rs`) read, unpack and light saved chunks, and writers (in
   `RegionStorage`) pack and write them; a chunk that waits to be written is read from
   memory. The world takes in what is ready between and before its ticks.
