@@ -35,25 +35,25 @@ use pumpkin_world::generation::proto_chunk::ProtoChunk;
 use pumpkin_world::generation::structure::placement::should_generate_structure;
 use pumpkin_world::world::{BlockAccessor, WorldPortalExt};
 
+mod rough;
+use rough::{areas_of, Answer, Promises, Rough, RoughChunks};
+
 /// Chunks per side of the square areas generated together.
 pub const AREA: i32 = 8;
 
-/// How far around an area each step must run so the area's own chunks come out
-/// complete: features (trees, ores, structures) of the chunks next to it reach into it,
-/// those features need their neighbors' terrain, and terrain surfaces need their
+/// How far around an area chunks are made up to their caves, and how far biomes are
+/// worked out: features (trees, ores, structures) of the chunks next to the area reach
+/// into it, those features need their neighbors' terrain, and terrain surfaces need their
 /// neighbors' biomes.
-const STEPS: [(StagedChunkEnum, i32, i32); 8] = [
+const ROUGH_MARGIN: i32 = 2;
+const MARGIN: i32 = ROUGH_MARGIN + 1;
+
+/// The steps that turn the rough chunks of an area into whole ones.
+const LAST_STEPS: [(StagedChunkEnum, i32, i32); 2] = [
     // (step, margin around the area, radius of chunks the step reads and writes)
-    (StagedChunkEnum::Biomes, 3, 0),
-    (StagedChunkEnum::StructureStart, 3, 0),
-    (StagedChunkEnum::StructureReferences, 3, 0),
-    (StagedChunkEnum::Noise, 2, 0),
-    (StagedChunkEnum::Surface, 2, 1),
-    (StagedChunkEnum::Carvers, 2, 0),
     (StagedChunkEnum::Features, 1, 1),
     (StagedChunkEnum::Lighting, 0, 1),
 ];
-const MARGIN: i32 = 3;
 
 /// Terrain of one dimension for one seed.
 pub struct PumpkinTerrain {
@@ -66,6 +66,8 @@ pub struct PumpkinTerrain {
     /// The biome registry index of every Pumpkin biome, by Pumpkin biome ID.
     biomes: Box<[u16]>,
     biome_kind: Kind,
+    /// Chunks that the areas next to those made so far need as well.
+    rough: RoughChunks,
     /// The pieces of structures already worked out for [`Self::structure_pieces`].
     starts: Mutex<Starts>,
 }
@@ -250,6 +252,7 @@ impl PumpkinTerrain {
             states,
             biomes,
             biome_kind: Kind::biomes(registry.entries.len()),
+            rough: RoughChunks::default(),
             starts: Mutex::default(),
         }
     }
@@ -283,7 +286,8 @@ impl PumpkinTerrain {
                 grid.chunks.push(Some(PumpkinChunk::Proto(Box::new(proto))));
             }
         }
-        for (step, margin, radius) in STEPS {
+        self.make_rough(&mut grid, (x0, z0), size);
+        for (step, margin, radius) in LAST_STEPS {
             for x in x0 - margin..x0 + size + margin {
                 for z in z0 - margin..z0 + size + margin {
                     self.advance(&mut grid, x, z, step, radius);
@@ -314,6 +318,79 @@ impl PumpkinTerrain {
             }
         }
         out
+    }
+
+    /// Brings the chunks of an area and around it up to their caves. Those that other areas
+    /// need too are made once.
+    fn make_rough(&self, grid: &mut Grid, (x0, z0): (i32, i32), size: i32) {
+        let around = |margin: i32| {
+            let side = move |from: i32| from - margin..from + size + margin;
+            side(x0).flat_map(move |x| side(z0).map(move |z| (x, z)))
+        };
+        let mut promises = Promises {
+            kept_in: &self.rough,
+            open: Vec::new(),
+        };
+        let mut known = Vec::new();
+        let mut coming = Vec::new();
+        let mut mine = Vec::new();
+        for at in around(ROUGH_MARGIN) {
+            // Chunks of no other area are not worth remembering. Nor are any if this is
+            // not an area like the others.
+            if size != AREA || areas_of(at) == 1 {
+                mine.push(at);
+                continue;
+            }
+            match self.rough.ask(at) {
+                Answer::Ready(rough) => known.push((at, rough)),
+                Answer::Coming => coming.push(at),
+                Answer::Yours => promises.open.push(at),
+            }
+        }
+        // First those that others may be waiting for.
+        for at in promises.open.clone() {
+            self.advance_rough(grid, at);
+            let rough = Rough::of(grid.proto(at));
+            promises.keep(at, rough);
+        }
+        for at in mine {
+            self.advance_rough(grid, at);
+        }
+        for at in coming {
+            match self.rough.wait_for(at) {
+                Answer::Ready(rough) => known.push((at, rough)),
+                // Whoever made it gave up.
+                Answer::Yours | Answer::Coming => {
+                    promises.open.push(at);
+                    self.advance_rough(grid, at);
+                    let rough = Rough::of(grid.proto(at));
+                    promises.keep(at, rough);
+                }
+            }
+        }
+        for (at, rough) in known {
+            let proto = grid.proto(at);
+            if proto.stage < StagedChunkEnum::Biomes {
+                rough.give_biomes(proto);
+            }
+            self.advance(grid, at.0, at.1, StagedChunkEnum::StructureStart, 0);
+            self.advance(grid, at.0, at.1, StagedChunkEnum::StructureReferences, 0);
+            rough.give_blocks(grid.proto(at));
+        }
+    }
+
+    /// Makes one chunk up to its caves.
+    fn advance_rough(&self, grid: &mut Grid, (x, z): (i32, i32)) {
+        for nx in x - 1..=x + 1 {
+            for nz in z - 1..=z + 1 {
+                self.advance(grid, nx, nz, StagedChunkEnum::Biomes, 0);
+            }
+        }
+        self.advance(grid, x, z, StagedChunkEnum::StructureStart, 0);
+        self.advance(grid, x, z, StagedChunkEnum::StructureReferences, 0);
+        self.advance(grid, x, z, StagedChunkEnum::Noise, 0);
+        self.advance(grid, x, z, StagedChunkEnum::Surface, 1);
+        self.advance(grid, x, z, StagedChunkEnum::Carvers, 0);
     }
 
     /// Runs one generation step on chunk (`x`, `z`), lending it the chunks around it.
@@ -416,6 +493,14 @@ struct Grid {
 impl Grid {
     fn index(&self, x: i32, z: i32) -> usize {
         ((x - self.x0) * self.size + (z - self.z0)) as usize
+    }
+
+    fn proto(&mut self, (x, z): (i32, i32)) -> &mut ProtoChunk {
+        let i = self.index(x, z);
+        match &mut self.chunks[i] {
+            Some(PumpkinChunk::Proto(proto)) => proto,
+            _ => unreachable!("generation stops before the full stage"),
+        }
     }
 }
 
@@ -760,6 +845,76 @@ mod tests {
             }
         }
         assert!(checked > 0, "no plants generated");
+    }
+
+    /// What an area is made of: its blocks, biomes, light and where block entities are.
+    fn contents(area: Vec<Generated>) -> Vec<String> {
+        let one = |g: Generated| {
+            let c = &g.chunk;
+            let mut blocks = Vec::new();
+            for y in MIN_Y..MAX_Y {
+                for i in 0..256 {
+                    blocks.push(c.get(i & 15, y, i >> 4));
+                }
+            }
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            blocks.hash(&mut h);
+            let biomes: Vec<_> = c.sections().iter().map(|s| s.biomes()).collect();
+            format!("{:?} {biomes:?}", c.light).hash(&mut h);
+            // What is in them differs even between two runs of the same area.
+            let mut places: Vec<_> = (g.block_entities.iter())
+                .map(|b| [b.int("x"), b.int("y"), b.int("z")])
+                .collect();
+            places.sort_unstable();
+            places.hash(&mut h);
+            format!("{:?} {:x}", g.pos, h.finish())
+        };
+        area.into_iter().map(one).collect()
+    }
+
+    /// An area comes out the same whether its neighbours left it their rough chunks or
+    /// not, and none are kept for longer than they are of use.
+    #[test]
+    fn areas_share_their_borders_and_stay_the_same() {
+        let size = 2;
+        let alone = |x, z| contents(PumpkinTerrain::new(5).generate_area(x, z));
+        let together = PumpkinTerrain::new(5);
+        let all: Vec<(i32, i32)> = (0..size * size).map(|i| (i / size, i % size)).collect();
+        let (alone, shared): (Vec<_>, Vec<_>) = std::thread::scope(|s| {
+            let jobs: Vec<_> = all
+                .iter()
+                .map(|&(x, z)| {
+                    let together = &together;
+                    let one = s.spawn(move || alone(x, z));
+                    (one, s.spawn(move || contents(together.generate_area(x, z))))
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|(a, b)| (a.join().unwrap(), b.join().unwrap()))
+                .unzip()
+        });
+        assert_eq!(alone, shared);
+        // All 256 around the corner they share are needed by these four only: gone.
+        for at in [(7, 7), (8, 8), (6, 9)] {
+            assert!(!together.rough.holds(at), "{at:?}");
+        }
+        assert!(
+            together.rough.holds((0, 0)),
+            "for the areas on the other side"
+        );
+    }
+
+    /// Times areas next to each other, one after another.
+    #[test]
+    #[ignore = "a measurement"]
+    fn time_areas() {
+        let terrain = PumpkinTerrain::new(5);
+        for (x, z) in [(40, 40), (40, 41), (41, 40), (41, 41)] {
+            let start = std::time::Instant::now();
+            let area = contents(terrain.generate_area(x, z));
+            println!("{:?} {}", start.elapsed(), area[9]);
+        }
     }
 
     /// Trees are whole even where they cross a chunk border: right below the top of an
